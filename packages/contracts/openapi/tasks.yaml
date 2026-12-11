@@ -1,0 +1,102 @@
+openapi: 3.1.0
+info:
+  title: Tunako Tasks API
+  version: 0.1.0
+  description: |
+    Tasks. A task is viewable by every member of the organization. `source` is the URN of the object the
+    task was created from (a chat message in journey 1). Creating emits `app.tunako.tasks.task.created`,
+    completing emits `app.tunako.tasks.task.completed`, both through the outbox.
+servers:
+  - url: http://localhost:5102
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          {
+            description: Alive.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
+          }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/tasks:
+    get:
+      operationId: listTasks
+      summary: All tasks of the organization, newest first
+      responses:
+        "200":
+          description: Tasks.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Task" } } } }
+    post:
+      operationId: createTask
+      summary: Create a task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1 }
+                assigneeId: { type: string }
+                sourceUrn: { type: string, description: URN of the object the task comes from. }
+                dueOn: { type: string, format: date, description: "Due date, YYYY-MM-DD." }
+      responses:
+        "201":
+          description: The created task.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Task" } } }
+  /api/tasks/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getTask
+      summary: One task
+      responses:
+        "200":
+          {
+            description: The task.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Task" } } },
+          }
+        "404": { description: Unknown task. }
+  /api/tasks/{id}/complete:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: completeTask
+      summary: Mark a task done (idempotent)
+      responses:
+        "200":
+          {
+            description: The completed task.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Task" } } },
+          }
+        "404": { description: Unknown task. }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Health:
+      type: object
+      properties: { status: { const: ok }, app: { type: string } }
+    Task:
+      type: object
+      required: [id, urn, title, state, createdBy, createdAt]
+      properties:
+        id: { type: string }
+        urn: { type: string, examples: ["urn:tunako:acme:tasks:task:9b1d..."] }
+        title: { type: string }
+        state: { enum: [open, done] }
+        createdBy: { type: string }
+        assigneeId: { type: [string, "null"] }
+        sourceUrn: { type: [string, "null"] }
+        dueOn: { type: [string, "null"], format: date, description: "Due date, YYYY-MM-DD." }
+        createdAt: { type: string, format: date-time }
+        completedAt: { type: [string, "null"], format: date-time }
+        completedBy: { type: [string, "null"] }

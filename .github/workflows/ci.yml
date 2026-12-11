@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx biome ci .
+      - run: npx vitest run --root scripts
+      # The README's app table is generated from the manifest.
+      - run: node scripts/readme-table.mjs --check
+      # The four shared services, from the same file developers use. GitHub service containers cannot pass
+      # a command (NATS needs `-js`, OpenFGA needs `run`) nor mount stack/postgres/init.sql.
+      - run: npm run stack:services
+      - run: npm test
+      - if: failure()
+        run: docker compose -f stack/compose.yaml logs --no-color
+      - if: always()
+        run: npm run stack:down

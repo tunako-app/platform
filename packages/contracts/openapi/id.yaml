@@ -1,0 +1,49 @@
+openapi: 3.1.0
+info:
+  title: Tunako ID API
+  version: 0.1.0
+  description: |
+    Tunako ID is a node-oidc-provider; its standard endpoints are served as OIDC discovery says
+    (`/.well-known/openid-configuration`, `/auth`, `/token`, `/jwks`, `/session/end`). Only the
+    non-standard endpoint is described here. Access tokens are RS256 JWTs: iss http://localhost:5100,
+    aud urn:tunako:api, claims sub, org, name, email.
+servers:
+  - url: http://localhost:5100
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          {
+            description: Alive.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
+          }
+  /api/users:
+    get:
+      operationId: listUsers
+      summary: The user directory (for share dialogs and display names)
+      responses:
+        "200":
+          description: Users.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/User" } } } }
+        "401": { description: Missing or invalid token. }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Health:
+      type: object
+      properties: { status: { const: ok }, app: { type: string } }
+    User:
+      type: object
+      required: [id, name, email]
+      properties:
+        id: { type: string, examples: [alice] }
+        name: { type: string, examples: [Alice Martin] }
+        email: { type: string, examples: [alice@acme.example] }

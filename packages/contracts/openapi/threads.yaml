@@ -1,0 +1,98 @@
+openapi: 3.1.0
+info:
+  title: Tunako discussion threads contract
+  version: 0.1.0
+  description: |
+    A comment thread about any object, whose messages live in Chat (`chat:thread` about a URN). Chat
+    implements this contract; no other app does. The browser component `Discussion` calls it on Chat's
+    URL (`apps.chat` of `/config.json`) and shows "Discussion needs Chat" when Chat is not in
+    `enabled`.
+
+    One thread per object. It is created by the first message. A person who may view the object (the
+    owning app's OpenFGA check, the same one as the card endpoint) may read and write its thread: in
+    this first version, commenting needs no right of its own.
+servers:
+  - url: http://localhost:5101
+    description: Chat.
+security:
+  - bearer: []
+paths:
+  /api/threads:
+    get:
+      operationId: getThread
+      summary: The discussion about an object
+      parameters:
+        - name: about
+          in: query
+          required: true
+          description: URN of the object the thread is about, of any app.
+          schema: { $ref: "#/components/schemas/Urn" }
+        - name: limit
+          in: query
+          description: The latest messages to return, oldest first. Default 50, at most 200.
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: The thread. An object nobody has commented yet has `threadUrn` null and no messages.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Thread" }
+        "400": { description: "`about` is missing or malformed." }
+        "401": { description: Missing or invalid token. }
+        "403": { description: The user may not view the object. Same answer whether or not it exists. }
+    post:
+      operationId: postToThread
+      summary: Add a message to the discussion about an object
+      description: |
+        Creates the thread when it is the first message. Chat publishes `app.tunako.chat.message.created`
+        with `refs` citing the object (`rel: mentions`), so the hub's links panel shows the discussion.
+      parameters:
+        - name: about
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/Urn" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text: { type: string, minLength: 1, maxLength: 10000 }
+      responses:
+        "201":
+          description: The message, as stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ThreadMessage" }
+        "400": { description: "`about` is malformed or `text` is empty." }
+        "401": { description: Missing or invalid token. }
+        "403": { description: The user may not view the object. }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Urn:
+      type: string
+      pattern: "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    Thread:
+      type: object
+      required: [about, threadUrn, messages]
+      properties:
+        about: { $ref: "#/components/schemas/Urn" }
+        threadUrn:
+          description: URN of the `chat:thread`, null while nobody has commented.
+          oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }]
+        messages:
+          type: array
+          items: { $ref: "#/components/schemas/ThreadMessage" }
+    ThreadMessage:
+      type: object
+      required: [urn, authorId, text, createdAt]
+      properties:
+        urn: { $ref: "#/components/schemas/Urn" }
+        authorId: { type: string }
+        text: { type: string }
+        createdAt: { type: string, format: date-time }

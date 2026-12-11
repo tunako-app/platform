@@ -1,0 +1,23 @@
+model
+  schema 1.1
+type user
+type organization
+  relations
+    define member: [user]
+type channel
+  relations
+    define org: [organization]
+    define member: [user] or member from org
+type message
+  relations
+    define channel: [channel]
+    define viewer: member from channel
+type task
+  relations
+    define org: [organization]
+    define viewer: member from org
+type file
+  relations
+    define owner: [user]
+    define reader: [user]
+    define viewer: owner or reader

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/drive-file-created.schema.json",
+  "title": "DriveFileCreatedData",
+  "description": "Data of app.tunako.drive.file.created.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fileUrn", "name", "ownerId", "mimeType", "size", "refs"],
+  "properties": {
+    "fileUrn": { "type": "string", "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$" },
+    "name": { "type": "string" },
+    "ownerId": { "type": "string" },
+    "mimeType": { "type": "string" },
+    "size": { "type": "integer", "minimum": 0 },
+    "textContent": {
+      "type": "string",
+      "maxLength": 4096,
+      "description": "First 4 KB of a text file, for search indexing."
+    },
+    "refs": { "$ref": "refs.schema.json" }
+  }
+}

@@ -1,0 +1,110 @@
+openapi: 3.1.0
+info:
+  title: Tunako Chat API
+  version: 0.1.0
+  description: |
+    Channels and messages. A user only sees the channels they are a member of (OpenFGA `member`).
+    Posting a message extracts the URNs and known app URLs from the text into `refs` (rel `mentions`) and
+    emits `app.tunako.chat.message.created` through the outbox. The service also consumes
+    `app.tunako.tasks.task.completed` and posts a system message under the source message.
+servers:
+  - url: http://localhost:5101
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          {
+            description: Alive.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
+          }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/channels:
+    get:
+      operationId: listChannels
+      summary: Channels the user is a member of
+      responses:
+        "200":
+          description: Channels.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Channel" } }
+  /api/channels/{id}/messages:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string }, description: Channel id (`general`). }
+    get:
+      operationId: listMessages
+      summary: Messages of a channel, oldest first
+      description: 403 when the user is not a member of the channel.
+      responses:
+        "200":
+          description: Messages.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Message" } }
+        "403": { description: Not a member of the channel. }
+        "404": { description: Unknown channel. }
+    post:
+      operationId: postMessage
+      summary: Post a message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  {
+                    type: string,
+                    minLength: 1,
+                    description: "A mention is written <@userId>; Chat publishes the ids as `mentions` on the event.",
+                  }
+      responses:
+        "201":
+          description: The created message.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Message" } } }
+        "403": { description: Not a member of the channel. }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Health:
+      type: object
+      properties: { status: { const: ok }, app: { type: string } }
+    Channel:
+      type: object
+      required: [id, urn, name]
+      properties:
+        id: { type: string, examples: [general] }
+        urn: { type: string, examples: ["urn:tunako:acme:chat:channel:general"] }
+        name: { type: string }
+    Message:
+      type: object
+      required: [id, urn, channelId, channelUrn, authorId, text, kind, refs, createdAt]
+      properties:
+        id: { type: string }
+        urn: { type: string, examples: ["urn:tunako:acme:chat:message:2f1c..."] }
+        channelId: { type: string }
+        channelUrn: { type: string }
+        authorId: { type: string, description: "User id, or `system` for system messages." }
+        authorName: { type: string }
+        text: { type: string }
+        threadOf: { type: [string, "null"], description: URN of the message this one replies to. }
+        kind: { enum: [user, system] }
+        taskUrn:
+          { type: [string, "null"], description: Set on the system message posted when a task completes. }
+        refs:
+          {
+            type: array,
+            items: { type: string },
+            description: URNs found in the text (cards are rendered from them).,
+          }
+        createdAt: { type: string, format: date-time }

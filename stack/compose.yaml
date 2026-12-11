@@ -1,0 +1,288 @@
+# The four services every Tunako app shares, the hub (always on), and one compose profile per app.
+# `npm run stack:up` (from the repository root) starts everything and waits until it is healthy;
+# `npm run stack:services` starts only the four shared services (what the tests need, no image build).
+# With no profile only the shared services and the hub run. `node scripts/apps.mjs enable <app>` writes
+# stack/.env (TUNAKO_APPS and COMPOSE_PROFILES, kept equal) so compose starts the apps you chose.
+# Ports are 51xx so this stack and the proof of concept in poc/ (41xx) can run side by side.
+# Every port is published on 127.0.0.1 only. No secret anywhere: this is a local development stack.
+name: tunako-platform
+
+# What every service gets: the shared services by their compose names, and the list of enabled apps.
+x-service-env: &service-env
+  HOST: 0.0.0.0
+  DATABASE_URL: postgres://postgres@postgres:5432/hub
+  NATS_URL: nats://nats:4222
+  OPENFGA_URL: http://openfga:8080
+  MEILI_URL: http://meilisearch:7700
+  OIDC_JWKS_URL: http://id:5100/jwks
+  # Default `id`: an empty list would make the hub list all 16 apps as enabled while none runs.
+  TUNAKO_APPS: ${TUNAKO_APPS:-id}
+
+x-depends: &depends
+  postgres: { condition: service_healthy }
+  nats: { condition: service_healthy }
+  openfga: { condition: service_healthy }
+  meilisearch: { condition: service_healthy }
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "127.0.0.1:5132:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  nats:
+    image: nats:2.15-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "127.0.0.1:5122:4222"
+      - "127.0.0.1:5182:8222"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8222/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  openfga:
+    image: openfga/openfga:v1.23.1
+    command: ["run"]
+    environment:
+      OPENFGA_DATASTORE_ENGINE: memory
+    ports:
+      - "127.0.0.1:5180:8080"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/grpc_health_probe", "-addr=localhost:8081"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.60.1
+    environment:
+      MEILI_ENV: development
+      MEILI_NO_ANALYTICS: "true"
+    ports:
+      - "127.0.0.1:5177:7700"
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:7700/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: creates the OpenFGA store `tunako` and its model, and the Meilisearch index settings. The hub
+  # waits for it (it would otherwise wait forever for a store nobody creates).
+  seed:
+    image: node:24-alpine
+    working_dir: /platform
+    command: ["node", "scripts/seed.mjs"]
+    environment:
+      OPENFGA_URL: http://openfga:8080
+      MEILI_URL: http://meilisearch:7700
+    volumes:
+      - ..:/platform:ro
+    depends_on:
+      openfga: { condition: service_healthy }
+      meilisearch: { condition: service_healthy }
+
+  # Always on. Build context is the repository root: the Dockerfile copies the workspace packages.
+  hub:
+    build:
+      context: ..
+      dockerfile: services/hub/Dockerfile
+    environment:
+      <<: *service-env
+      PORT: "5104"
+      DATABASE_URL: postgres://postgres@postgres:5432/hub
+    depends_on:
+      <<: *depends
+      seed: { condition: service_completed_successfully }
+    ports:
+      - "127.0.0.1:5104:5104"
+
+  # One service and one profile per app. PLACEHOLDERS: the images are not published yet (each app is
+  # developed in its own repository), so `up` with a profile fails at the pull until they are. The ports
+  # are the ones of DEFAULT_PORTS in packages/nest/src/config.ts (5104 is the hub's).
+
+  id:
+    image: ghcr.io/tunako-app/id:latest
+    profiles: ["id"]
+    environment:
+      <<: *service-env
+      PORT: "5100"
+      DATABASE_URL: postgres://postgres@postgres:5432/id
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5100:5100"
+
+  chat:
+    image: ghcr.io/tunako-app/chat:latest
+    profiles: ["chat"]
+    environment:
+      <<: *service-env
+      PORT: "5101"
+      DATABASE_URL: postgres://postgres@postgres:5432/chat
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5101:5101"
+
+  tasks:
+    image: ghcr.io/tunako-app/tasks:latest
+    profiles: ["tasks"]
+    environment:
+      <<: *service-env
+      PORT: "5102"
+      DATABASE_URL: postgres://postgres@postgres:5432/tasks
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5102:5102"
+
+  drive:
+    image: ghcr.io/tunako-app/drive:latest
+    profiles: ["drive"]
+    environment:
+      <<: *service-env
+      PORT: "5103"
+      DATABASE_URL: postgres://postgres@postgres:5432/drive
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5103:5103"
+
+  mail:
+    image: ghcr.io/tunako-app/mail:latest
+    profiles: ["mail"]
+    environment:
+      <<: *service-env
+      PORT: "5105"
+      DATABASE_URL: postgres://postgres@postgres:5432/mail
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5105:5105"
+
+  crm:
+    image: ghcr.io/tunako-app/crm:latest
+    profiles: ["crm"]
+    environment:
+      <<: *service-env
+      PORT: "5106"
+      DATABASE_URL: postgres://postgres@postgres:5432/crm
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5106:5106"
+
+  ai:
+    image: ghcr.io/tunako-app/ai:latest
+    profiles: ["ai"]
+    environment:
+      <<: *service-env
+      PORT: "5107"
+      DATABASE_URL: postgres://postgres@postgres:5432/ai
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5107:5107"
+
+  docs:
+    image: ghcr.io/tunako-app/docs:latest
+    profiles: ["docs"]
+    environment:
+      <<: *service-env
+      PORT: "5108"
+      DATABASE_URL: postgres://postgres@postgres:5432/docs
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5108:5108"
+
+  notes:
+    image: ghcr.io/tunako-app/notes:latest
+    profiles: ["notes"]
+    environment:
+      <<: *service-env
+      PORT: "5109"
+      DATABASE_URL: postgres://postgres@postgres:5432/notes
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5109:5109"
+
+  forms:
+    image: ghcr.io/tunako-app/forms:latest
+    profiles: ["forms"]
+    environment:
+      <<: *service-env
+      PORT: "5110"
+      DATABASE_URL: postgres://postgres@postgres:5432/forms
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5110:5110"
+
+  home:
+    image: ghcr.io/tunako-app/home:latest
+    profiles: ["home"]
+    environment:
+      <<: *service-env
+      PORT: "5111"
+      DATABASE_URL: postgres://postgres@postgres:5432/home
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5111:5111"
+
+  expenses:
+    image: ghcr.io/tunako-app/expenses:latest
+    profiles: ["expenses"]
+    environment:
+      <<: *service-env
+      PORT: "5112"
+      DATABASE_URL: postgres://postgres@postgres:5432/expenses
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5112:5112"
+
+  people:
+    image: ghcr.io/tunako-app/people:latest
+    profiles: ["people"]
+    environment:
+      <<: *service-env
+      PORT: "5113"
+      DATABASE_URL: postgres://postgres@postgres:5432/people
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5113:5113"
+
+  vault:
+    image: ghcr.io/tunako-app/vault:latest
+    profiles: ["vault"]
+    environment:
+      <<: *service-env
+      PORT: "5114"
+      DATABASE_URL: postgres://postgres@postgres:5432/vault
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5114:5114"
+
+  sign:
+    image: ghcr.io/tunako-app/sign:latest
+    profiles: ["sign"]
+    environment:
+      <<: *service-env
+      PORT: "5115"
+      DATABASE_URL: postgres://postgres@postgres:5432/sign
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5115:5115"
+
+  devices:
+    image: ghcr.io/tunako-app/devices:latest
+    profiles: ["devices"]
+    environment:
+      <<: *service-env
+      PORT: "5116"
+      DATABASE_URL: postgres://postgres@postgres:5432/devices
+    depends_on: *depends
+    ports:
+      - "127.0.0.1:5116:5116"

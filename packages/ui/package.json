@@ -1,0 +1,30 @@
+{
+  "name": "@tunako/ui",
+  "version": "2026.12.0",
+  "description": "The Recif design system of Tunako: colour and type tokens, self-hosted fonts, base CSS classes.",
+  "license": "MIT",
+  "exports": {
+    "./styles.css": "./dist/styles.css",
+    "./tokens.css": "./dist/tokens.css",
+    "./tokens.json": "./dist/tokens.json",
+    "./fonts/*": "./dist/fonts/*"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "sync:brand": "node scripts/sync-brand.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}
