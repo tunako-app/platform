@@ -7,6 +7,10 @@ export interface IdUserDisabledData {
 userUrn: string
 userId: string
 /**
+ * Why. A suspended account keeps its data and links (Drive suspends them); a departed one is handled by the leaver checklist.
+ */
+reason?: ("suspended" | "compromised" | "departed" | "expired" | "admin")
+/**
  * URNs an event cites. The hub records each one as an edge subject --rel--> urn.
  */
 refs: {

@@ -1,9 +1,16 @@
 model
   schema 1.1
 type user
+# Roles other than plain membership are tuples on the organization. `admin` is written by ID when a
+# user's role changes, `hr`, `dpo` and `director` by People from its role settings. The director is who
+# People and Home notify about an immediate departure.
 type organization
   relations
     define member: [user]
+    define admin: [user]
+    define hr: [user]
+    define dpo: [user]
+    define director: [user]
 type channel
   relations
     define org: [organization]
@@ -16,22 +23,47 @@ type task
   relations
     define org: [organization]
     define viewer: member from org
+# A team is an ID group. Automatic groups (origin people) and manual ones look the same here.
 type team
   relations
     define member: [user]
+# Drive. A space is a folder with no parent: personal (owner = the user), team (editor = team#member),
+# company (reader = organization#member, editor = organization#admin) or hr (reader and editor =
+# organization#hr, one folder per employee below it). Anything below a space
+# inherits. External links are NOT here: a link is a random token checked by Drive itself, it grants no
+# tuple and no user.
 type folder
   relations
     define parent: [folder]
     define owner: [user]
-    define reader: [user, team#member]
-    define viewer: owner or reader or viewer from parent
+    define editor: [user, team#member, organization#member, organization#admin, organization#hr]
+    define reader: [user, team#member, organization#member, organization#hr]
+    define can_edit: owner or editor or can_edit from parent
+    define viewer: owner or editor or reader or viewer from parent
 type file
   relations
     define parent: [folder]
     define owner: [user]
-    define reader: [user, team#member]
-    define viewer: owner or reader or viewer from parent
+    define editor: [user, team#member, organization#member, organization#admin, organization#hr]
+    define reader: [user, team#member, organization#member, organization#hr]
+    define can_edit: owner or editor or can_edit from parent
+    define viewer: owner or editor or reader or viewer from parent
+# People. `viewer` is the directory card, open to the whole organization. The sections of a record each
+# have a level in People's settings (all, manager, hr, self), and the level names the relation to check.
+# `person` is the user the record is about; they always see their own record.
 type employee
   relations
     define org: [organization]
+    define person: [user]
+    define manager: [user]
     define viewer: member from org
+    define manager_viewer: person or manager or hr from org
+    define hr_viewer: person or hr from org
+    define self_viewer: person
+# A leave request: seen by the person, their manager and HR, decided by the manager or HR.
+type leave
+  relations
+    define org: [organization]
+    define employee: [employee]
+    define viewer: person from employee or manager from employee or hr from org
+    define approver: manager from employee or hr from org

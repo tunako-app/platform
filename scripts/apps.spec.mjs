@@ -11,7 +11,7 @@ describe('plan', () => {
     const result = plan('enable', ['id', 'chat'], 'devices');
     expect(result.others).toEqual(['vault']);
     expect(result.text).toBe('Enabling devices also enables: vault.');
-    expect(result.enabled).toEqual(['chat', 'vault', 'id', 'devices']);
+    expect(result.enabled).toEqual(['chat', 'home', 'vault', 'id', 'devices']);
   });
 
   it('disabling drive disables what requires it, and only that', () => {
@@ -44,12 +44,12 @@ describe('env file', () => {
   it('keeps other lines and both keys equal', () => {
     const text = writeEnabled('FOO=1\nTUNAKO_APPS=chat\n', ['id', 'chat']);
     expect(text).toBe('FOO=1\nTUNAKO_APPS=id,chat\nCOMPOSE_PROFILES=id,chat\n');
-    expect(readEnabled(text)).toEqual(['chat', 'id']);
+    expect(readEnabled(text)).toEqual(['chat', 'home', 'id']);
   });
 
-  it('reads no line, or a blank one, as only id', () => {
-    expect(readEnabled('')).toEqual(['id']);
-    expect(readEnabled('TUNAKO_APPS=\n')).toEqual(['id']);
+  it('reads no line, or a blank one, as only the always-on apps', () => {
+    expect(readEnabled('')).toEqual(['home', 'id']);
+    expect(readEnabled('TUNAKO_APPS=\n')).toEqual(['home', 'id']);
   });
 });
 
@@ -71,12 +71,13 @@ describe('run', () => {
     expect(readFileSync(file, 'utf8')).toContain('id,drive,mail');
     const done = await go(['disable', 'drive', '--yes'], file);
     expect(done.code).toBe(0);
-    expect(readFileSync(file, 'utf8')).toBe('TUNAKO_APPS=id\nCOMPOSE_PROFILES=id\n');
+    expect(readFileSync(file, 'utf8')).toBe('TUNAKO_APPS=home,id\nCOMPOSE_PROFILES=home,id\n');
   });
 
-  it('refuses id and unknown apps', async () => {
+  it('refuses id, home and unknown apps', async () => {
     const file = scratch('');
     expect((await go(['disable', 'id'], file)).code).toBe(1);
+    expect((await go(['disable', 'home'], file)).code).toBe(1);
     expect((await go(['enable', 'nope'], file)).code).toBe(1);
   });
 });

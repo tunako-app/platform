@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/backup-reported.schema.json",
+  "title": "BackupReportedData",
+  "description": "Data of app.tunako.<app>.backup.reported: an app tells Home how its last backup went, for the admin screen. Today `drive`; each app adds its type when it has something to back up.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["app", "status", "startedAt", "finishedAt", "sizeBytes", "message", "refs"],
+  "properties": {
+    "app": {
+      "type": "string"
+    },
+    "status": {
+      "enum": ["ok", "failed"]
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finishedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "sizeBytes": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "message": {
+      "type": ["string", "null"]
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

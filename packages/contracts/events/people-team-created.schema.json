@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/people-team-created.schema.json",
+  "title": "PeopleTeamCreatedData",
+  "description": "Data of app.tunako.people.team.created. ID creates the matching automatic group, Drive the team space.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["teamUrn", "name", "parentUrn", "leadId", "refs"],
+  "properties": {
+    "teamUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "parentUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The parent team. Null at the top of the tree."
+    },
+    "leadId": {
+      "type": ["string", "null"],
+      "description": "The lead (an employee id). Null when none."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/people-employee-team-changed.schema.json",
+  "title": "PeopleEmployeeTeamChangedData",
+  "description": "Data of app.tunako.people.employee.team.changed, published the day a change of team or job takes effect. ID updates the automatic groups, Drive and the other apps follow. `.updated` is published as well.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["employeeUrn", "userId", "teamUrns", "previousTeamUrns", "jobTitle", "refs"],
+  "properties": {
+    "employeeUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "userId": {
+      "type": ["string", "null"],
+      "description": "The ID user, null without an account."
+    },
+    "teamUrns": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "description": "People teams after the change."
+    },
+    "previousTeamUrns": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "description": "People teams before the change."
+    },
+    "jobTitle": {
+      "type": "string"
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

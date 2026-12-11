@@ -28,11 +28,11 @@ npm run stack:up         # the whole stack: the four above, the seed job, the hu
 npm run stack:down
 ```
 
-`npm run seed` creates the OpenFGA store and model and the search index settings (the stack does it itself through its `seed` service; running it twice changes nothing). With no profile only the shared services, the seed job and the hub run, and only `id` is listed as enabled. The app images (`ghcr.io/tunako-app/<app>`) are placeholders until each app is published.
+`npm run seed` creates the OpenFGA store and model and the search index settings (the stack does it itself through its `seed` service; running it twice changes nothing). With no profile only the shared services, the seed job and the hub run, and only `id` and `home` are listed as enabled. The app images (`ghcr.io/tunako-app/<app>`) are placeholders until each app is published.
 
 ## Choose the apps
 
-`id` and the hub are always on. Every other app can be turned on or off:
+`id`, `home` and the hub are always on. Every other app can be turned on or off:
 
 ```sh
 node scripts/apps.mjs list

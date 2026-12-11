@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/id-user-compromised.schema.json",
+  "title": "IdUserCompromisedData",
+  "description": "Data of app.tunako.id.user.compromised: an admin declared the account compromised. ID has already suspended it and revoked its sessions and passkeys (`id.user.disabled` with reason compromised follows). Vault locks the person's vaults and lists the secrets to renew, Devices revokes what is linked to them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["userUrn", "userId", "declaredBy", "refs"],
+  "properties": {
+    "userUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "userId": {
+      "type": "string"
+    },
+    "declaredBy": {
+      "type": "string"
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

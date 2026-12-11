@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/privacy-reported.schema.json",
+  "title": "PrivacyReportedData",
+  "description": "Data of app.tunako.<app>.privacy.reported: an app answers a privacy request. For an access request it gives a summary and, when it can, a Drive file with the export; for an erasure it says what it erased and what it must keep by law. Today `id`, `people` and `drive`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["requestUrn", "app", "status", "summary", "exportFileUrn", "refs"],
+  "properties": {
+    "requestUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "app": {
+      "type": "string"
+    },
+    "status": {
+      "enum": ["done", "failed", "partial"]
+    },
+    "summary": {
+      "type": "string"
+    },
+    "exportFileUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "A Drive file holding the export."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/drive-file-text-extracted.schema.json",
+  "title": "DriveFileTextExtractedData",
+  "description": "Data of app.tunako.drive.file.text.extracted: the text of a file that has none on upload (a scan or an image, read by OCR). The hub indexes it for the unified search.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fileUrn", "source", "textContent", "refs"],
+  "properties": {
+    "fileUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "source": {
+      "enum": ["ocr"]
+    },
+    "textContent": {
+      "type": "string",
+      "maxLength": 4096,
+      "description": "First 4 KB of the extracted text."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

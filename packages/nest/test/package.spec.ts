@@ -9,6 +9,6 @@ describe('the built @tunako/nest', () => {
     for (const name of ['TunakoModule', 'Apps', 'Outbox', 'Events', 'Fga', 'bootstrap', 'AuthGuard']) {
       expect(nest[name], name).toBeDefined();
     }
-    expect(nest.resolveApps(['sign']).enabled).toEqual(['drive', 'id', 'sign']);
+    expect(nest.resolveApps(['sign']).enabled).toEqual(['drive', 'home', 'id', 'sign']);
   });
 });

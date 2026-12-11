@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/id-team-updated.schema.json",
+  "title": "IdTeamUpdatedData",
+  "description": "Data of app.tunako.id.team.updated.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["teamUrn", "changed", "refs"],
+  "properties": {
+    "teamUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "changed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Names of the fields that changed (name)."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

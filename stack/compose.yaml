@@ -16,7 +16,7 @@ x-service-env: &service-env
   MEILI_URL: http://meilisearch:7700
   OIDC_JWKS_URL: http://id:5100/jwks
   # Default `id`: an empty list would make the hub list all 16 apps as enabled while none runs.
-  TUNAKO_APPS: ${TUNAKO_APPS:-id}
+  TUNAKO_APPS: ${TUNAKO_APPS:-id,home}
 
 x-depends: &depends
   postgres: { condition: service_healthy }

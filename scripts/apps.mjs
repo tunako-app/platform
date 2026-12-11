@@ -1,18 +1,26 @@
 // Chooses which apps the local stack runs: `node scripts/apps.mjs list | enable <app> | disable <app>`.
 // It reads and writes stack/.env, keeping TUNAKO_APPS (what the services boot with) and COMPOSE_PROFILES
-// (what compose starts) equal. The rules (requires cascade, id always on) live in @tunako/contracts/apps.
+// (what compose starts) equal. The rules (requires cascade, id and home always on) live in @tunako/contracts/apps.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { APP_IDS, APPS, appsFromEnv, disableApp, isAppId, resolveApps } from '@tunako/contracts/apps';
+import {
+  ALWAYS_ON,
+  APP_IDS,
+  APPS,
+  appsFromEnv,
+  disableApp,
+  isAppId,
+  resolveApps,
+} from '@tunako/contracts/apps';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const defaultEnvFile = join(here, '..', 'stack', '.env');
 
 const names = (ids) => ids.join(', ');
 
-/** The enabled apps written in an .env text. No TUNAKO_APPS line, or a blank one, means only `id`: the stack's own default (compose.yaml). */
+/** The enabled apps written in an .env text. No TUNAKO_APPS line, or a blank one, means only the always-on apps: the stack's own default (compose.yaml). */
 export function readEnabled(envText) {
   const line = envText.split('\n').find((l) => l.startsWith('TUNAKO_APPS='));
   return appsFromEnv(line?.slice('TUNAKO_APPS='.length) || 'id').enabled;
@@ -81,8 +89,8 @@ export async function run(argv, { envFile = defaultEnvFile, ask = confirm, out =
     out(`Unknown app "${app ?? ''}". Apps: ${names(APP_IDS)}`);
     return 1;
   }
-  if (command === 'disable' && app === 'id') {
-    out('id is always on and cannot be disabled.');
+  if (command === 'disable' && ALWAYS_ON.includes(app)) {
+    out(`${app} is always on and cannot be disabled.`);
     return 1;
   }
 

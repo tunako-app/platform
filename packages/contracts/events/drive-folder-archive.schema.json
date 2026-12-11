@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/drive-folder-archive.schema.json",
+  "title": "DriveFolderArchiveData",
+  "description": "Data of app.tunako.drive.folder.archived and .unarchived: a folder became read only (versions frozen) or editable again.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["folderUrn", "name", "refs"],
+  "properties": {
+    "folderUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

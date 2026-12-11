@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/drive-file-quarantined.schema.json",
+  "title": "DriveFileQuarantinedData",
+  "description": "Data of app.tunako.drive.file.quarantined: the scan found something. The file is blocked, its owner and the admins are told.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fileUrn", "name", "ownerId", "signature", "refs"],
+  "properties": {
+    "fileUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "ownerId": {
+      "type": "string"
+    },
+    "signature": {
+      "type": "string",
+      "description": "What the scanner reported."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

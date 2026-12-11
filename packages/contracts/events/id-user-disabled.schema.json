@@ -14,6 +14,10 @@
     "userId": {
       "type": "string"
     },
+    "reason": {
+      "enum": ["suspended", "compromised", "departed", "expired", "admin"],
+      "description": "Why. A suspended account keeps its data and links (Drive suspends them); a departed one is handled by the leaver checklist."
+    },
     "refs": {
       "$ref": "refs.schema.json"
     }

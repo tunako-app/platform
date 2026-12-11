@@ -40,9 +40,11 @@ export function formatUrn(parts: ParsedUrn): string {
 export const URN_TYPES = {
   chat: ['channel', 'message'],
   tasks: ['task'],
-  drive: ['file', 'folder'],
+  drive: ['file', 'folder', 'backup'],
   id: ['user', 'team'],
-  people: ['employee'],
+  people: ['employee', 'team', 'leave'],
+  home: ['request'],
+  vault: ['secret'],
 } as const;
 
 /**

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tunako.dev/events/id-user-created.schema.json",
   "title": "IdUserCreatedData",
-  "description": "Data of app.tunako.id.user.created.",
+  "description": "Data of app.tunako.id.user.created. A person account is created from a People record (`employeeUrn`); only the bootstrap admin and service accounts have none.",
   "type": "object",
   "additionalProperties": false,
   "required": ["userUrn", "userId", "name", "email", "refs"],
@@ -19,6 +19,19 @@
     },
     "email": {
       "type": "string"
+    },
+    "kind": {
+      "enum": ["person", "admin", "service", "guest"],
+      "description": "person or guest = made from a People record (a guest is an external person with a sponsor); admin = the bootstrap admin; service = a non-human account."
+    },
+    "status": {
+      "enum": ["planned", "active"],
+      "description": "planned until the employee start date, then ID enables the account (app.tunako.id.user.enabled)."
+    },
+    "employeeUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The People record this account was created from. Null for admin and service accounts."
     },
     "refs": {
       "$ref": "refs.schema.json"
