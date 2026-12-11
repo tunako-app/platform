@@ -2,8 +2,70 @@
 
 What every Tunako app shares: the contracts between the apps, the `@tunako/*` packages each app imports, and the Docker Compose stack that runs the whole suite on one machine for development.
 
-> [!NOTE]
-> Planned. This repository holds no code yet; it is the first piece to be built, because the apps are developed in parallel against what it defines.
+## What is here
+
+| Path | What it holds |
+| --- | --- |
+| `packages/contracts` | `@tunako/contracts`: URNs, the CloudEvents envelope and event schemas (Ajv validators, generated types), the card contract, OpenAPI and AsyncAPI documents, the app manifest |
+| `packages/nest` | `@tunako/nest`: the NestJS kit every service uses (sign-in guard, database and migrations, outbox, idempotent consumers, OpenFGA client, card endpoint, config, which apps are enabled) |
+| `packages/react` | `@tunako/react`: the Tunako bar, reference cards, links panel, live updates, comment threads |
+| `packages/ui` | `@tunako/ui`: the Récif design tokens, fonts and base CSS, built from [tunako-app/brand](https://github.com/tunako-app/brand) |
+| `services/hub` | the shared platform service: link graph, unified search, inbox, live events. Always on |
+| `stack/` | the Docker Compose stack: PostgreSQL, NATS, OpenFGA, Meilisearch, the hub, and one profile per app |
+| `poc/` | the proof of concept the packages grew from, kept untouched as a reference |
+| `scripts/` | `apps.mjs` (choose the apps) and `readme-table.mjs` (the table below) |
+
+Other planned packages: `sdk` (typed clients), `crypto` (post-quantum primitives), `migrate` (Microsoft Graph client), `testing` (test doubles of the other apps).
+
+## Run the stack
+
+```sh
+npm ci
+npm run build
+npm run stack:services   # PostgreSQL :5132, NATS :5122, OpenFGA :5180, Meilisearch :5177 (what the tests need)
+npm test
+npm run stack:up         # the whole stack: the four above, the seed job, the hub :5104 (builds its image)
+npm run stack:down
+```
+
+`npm run seed` creates the OpenFGA store and model and the search index settings (the stack does it itself through its `seed` service; running it twice changes nothing). With no profile only the shared services, the seed job and the hub run, and only `id` is listed as enabled. The app images (`ghcr.io/tunako-app/<app>`) are placeholders until each app is published.
+
+## Choose the apps
+
+`id` and the hub are always on. Every other app can be turned on or off:
+
+```sh
+node scripts/apps.mjs list
+node scripts/apps.mjs enable devices   # also enables vault, which it requires
+node scripts/apps.mjs disable vault    # asks first: also disables devices
+```
+
+This writes `stack/.env` (see `stack/.env.example`): `TUNAKO_APPS`, which every service reads at boot, and `COMPOSE_PROFILES`, which makes compose start the same apps. Pass `--yes` to skip the question in scripts.
+
+Disabling an app disables every app that **requires** it. Enabling an app enables what it requires. **Uses** never cascades: the app stays, only the feature that links to the missing app disappears. Events of a disabled app wait in the stream, and its consumers catch up when it is enabled again.
+
+<!-- apps-table:start -->
+| App | Family | Requires | Uses |
+| --- | --- | --- | --- |
+| Chat | talk | - | `drive`, `tasks`, `ai`, `crm`, `mail`, `notes`, `people` |
+| Mail | talk | `drive` | `crm`, `people`, `chat`, `expenses`, `ai` |
+| CRM | talk | - | `chat`, `mail`, `tasks`, `ai`, `docs`, `sign` |
+| AI | talk | - | `drive`, `docs` |
+| Docs | create | `drive` | `chat`, `crm`, `sign`, `ai`, `people`, `mail` |
+| Notes | create | - | `drive`, `chat`, `ai`, `tasks`, `people` |
+| Drive | create | - | `chat`, `mail`, `ai`, `tasks`, `sign`, `devices`, `people` |
+| Tasks | organise | - | `chat`, `mail`, `crm`, `ai`, `drive`, `notes`, `forms`, `people` |
+| Forms | organise | - | `docs`, `chat`, `mail`, `crm`, `tasks`, `people` |
+| Home | organise | - | - |
+| Expenses | organise | `drive` | `chat`, `mail`, `tasks`, `people` |
+| People | run | - | `chat`, `mail`, `crm`, `docs`, `drive`, `notes`, `tasks`, `expenses`, `vault`, `devices` |
+| Vault | run | - | `people` |
+| ID | run | - | - |
+| Sign | run | `drive` | `crm`, `mail`, `tasks` |
+| Devices | run | `vault`, `id` | `chat`, `people`, `tasks` |
+<!-- apps-table:end -->
+
+(Generated from `packages/contracts/src/apps.ts` by `node scripts/readme-table.mjs`; CI fails if it drifts.)
 
 ## Principles
 
@@ -16,21 +78,6 @@ What every Tunako app shares: the contracts between the apps, the `@tunako/*` pa
 - **Open engines as dependencies, never forks.** Each engine runs unmodified behind an interface of ours.
 - **Crypto agility.** Every ciphertext and signature carries its algorithm identifier, so the move to post-quantum algorithms needs no format change.
 - **Sovereign by design.** Everything runs on the customer's machines or a European host, with no mandatory dependency on a US service, and every piece of data leaves in open formats.
-
-## Planned layout
-
-| Path | What it will hold |
-| --- | --- |
-| `contracts/<app>/` | the app's OpenAPI document and its AsyncAPI events |
-| `packages/contracts` | the contracts as a package, the single source of the links between apps |
-| `packages/sdk` | typed clients for every app, for servers and browsers, generated from the contracts |
-| `packages/nest` | the shared NestJS module: OIDC sign-in, authorization checks, event publishing with a transactional outbox, the reference card endpoint, an MCP server, tracing, multi-organization |
-| `packages/react` | the shared React parts: the Tunako bar (launcher, search, notifications), reference cards, the Drive file picker, "create a task", comment threads, the share dialog |
-| `packages/ui` | the Récif design system, built from the tokens of [tunako-app/brand](https://github.com/tunako-app/brand) |
-| `packages/crypto` | post-quantum primitives (ML-KEM, ML-DSA, SLH-DSA, hybrid with X25519) and algorithm-tagged formats |
-| `packages/migrate` | the Microsoft Graph client used by every importer: paging, delta queries, throttling, resume |
-| `packages/testing` | generated test doubles of the other apps, to build one app without the fifteen others |
-| `stack/` | the Docker Compose file that runs the sixteen apps, the shared services and the engines on one machine |
 
 ## References between apps
 

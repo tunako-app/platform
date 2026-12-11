@@ -1,0 +1,231 @@
+/* @tunako/react: the bar, cards, chips, links panel and discussion. Import after @tunako/ui/styles.css. */
+/* The bar */
+.tk-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+.tk-bar__brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  text-decoration: none;
+  color: var(--foreground);
+}
+.tk-bar__word {
+  font-weight: 700;
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+.tk-bar__apps {
+  display: flex;
+  gap: var(--space-1);
+  overflow-x: auto; /* sixteen apps do not fit a narrow window */
+}
+.tk-bar__app {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-control);
+  text-decoration: none;
+  color: var(--ink-2);
+  font-weight: 500;
+  border-bottom: 2px solid transparent;
+}
+.tk-bar__app:hover {
+  background: var(--sunken);
+}
+.tk-bar__app[aria-current="page"] {
+  color: var(--foreground);
+  border-bottom-color: var(--family);
+}
+.tk-bar__search {
+  position: relative;
+  flex: 1;
+  max-width: 480px;
+  margin-inline: auto;
+}
+.tk-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 60vh;
+  overflow: auto;
+  padding: var(--space-2);
+  background: var(--raised);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--elev-pop);
+}
+.tk-bar__user {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* For you (inbox) */
+.tk-foryou {
+  position: relative;
+}
+.tk-foryou__count {
+  margin-left: var(--space-2);
+  background: var(--corail);
+  color: var(--foreground);
+}
+.tk-foryou__pop {
+  left: auto;
+  right: 0;
+  width: 380px;
+}
+.tk-foryou__line {
+  margin: var(--space-2) 0 var(--space-1);
+  font-weight: 500;
+}
+
+/* Inline chip for a URN or a person in running text */
+.tk-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0 8px;
+  border-radius: 999px;
+  vertical-align: baseline;
+  font-size: 14px;
+  line-height: 20px;
+  text-decoration: none;
+  color: var(--foreground);
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+a.tk-chip:hover {
+  border-color: var(--family, var(--input));
+}
+.tk-chip--off {
+  color: var(--muted-foreground);
+}
+.tk-chip .tk-card__lock {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+}
+
+/* Cards */
+.tk-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--family, var(--border));
+  border-radius: var(--radius-panel);
+  color: var(--foreground);
+  text-decoration: none;
+}
+a.tk-card:hover {
+  background: var(--sunken);
+}
+.tk-card__mark {
+  flex: none;
+  margin-top: 2px;
+}
+.tk-card__lock {
+  flex: none;
+  margin-top: 3px;
+  color: var(--muted-foreground);
+}
+.tk-card__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tk-card__title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tk-card__meta {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 18px;
+}
+.tk-card__preview {
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.tk-card--restricted,
+.tk-card--missing,
+.tk-card--loading {
+  background: var(--sunken);
+  color: var(--muted-foreground);
+}
+.tk-card--restricted .tk-card__title,
+.tk-card--missing .tk-card__title {
+  font-weight: 500;
+}
+
+/* Links panel */
+.tk-links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.tk-links__title {
+  font-size: 16px;
+}
+.tk-links__group {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: var(--space-2);
+}
+.tk-links__rel {
+  display: block;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  margin-bottom: 2px;
+}
+.tk-created {
+  margin-top: var(--space-2);
+}
+/* Discussion */
+.tk-discussion {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.tk-discussion__message {
+  margin-bottom: var(--space-2);
+}
+.tk-discussion__author {
+  font-weight: 600;
+}
+.tk-discussion__text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tk-discussion__form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.tk-discussion__form .tk-input {
+  width: 100%;
+}

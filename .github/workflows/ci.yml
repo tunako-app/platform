@@ -17,9 +17,12 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx biome ci .
+      - run: npx vitest run --root scripts
+      # The README's app table is generated from the manifest.
+      - run: node scripts/readme-table.mjs --check
       # The four shared services, from the same file developers use. GitHub service containers cannot pass
       # a command (NATS needs `-js`, OpenFGA needs `run`) nor mount stack/postgres/init.sql.
-      - run: npm run stack:up
+      - run: npm run stack:services
       - run: npm test
       - if: failure()
         run: docker compose -f stack/compose.yaml logs --no-color

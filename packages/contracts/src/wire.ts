@@ -32,3 +32,19 @@ export interface LiveEvent {
 
 /** `LiveEvent.type` of a change in the user's own inbox; `subject` is the URN of the object concerned. */
 export const INBOX_CHANGED = 'inbox.changed';
+
+/** One message of a discussion (`openapi/threads.yaml`). */
+export interface ThreadMessage {
+  /** URN of the `chat:message`. */
+  urn: string;
+  authorId: string;
+  text: string;
+  createdAt: string;
+}
+
+/** What `GET /api/threads?about=<urn>` answers, served by Chat. `threadUrn` is null until somebody comments. */
+export interface Thread {
+  about: string;
+  threadUrn: string | null;
+  messages: ThreadMessage[];
+}

@@ -12,9 +12,12 @@
     "node": ">=22.22"
   },
   "scripts": {
-    "build": "npm run build -w @tunako/contracts && npm run build -w @tunako/ui && npm run build -w @tunako/nest",
+    "build": "npm run build -w @tunako/contracts && npm run build -w @tunako/ui && npm run build -w @tunako/nest && npm run build -w @tunako/react && npm run build -w @tunako/hub",
     "test": "npm test --workspaces --if-present",
+    "test:scripts": "vitest run --root scripts",
     "lint": "biome ci .",
+    "stack:services": "docker compose -f stack/compose.yaml up -d --wait nats openfga postgres meilisearch",
+    "seed": "node scripts/seed.mjs",
     "stack:up": "docker compose -f stack/compose.yaml up -d --wait",
     "stack:down": "docker compose -f stack/compose.yaml down"
   },

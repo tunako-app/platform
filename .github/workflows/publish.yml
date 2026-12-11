@@ -1,0 +1,28 @@
+name: Publish
+
+# A pushed tag v* publishes every package under packages/ to npm, with provenance.
+# Tests are not rerun: tag a commit whose CI is green. Needs the repository secret NPM_TOKEN (see RELEASING.md). No token is written anywhere else.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  id-token: write # npm provenance
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm run build
+      # services/* must be "private": true, npm skips private workspaces.
+      - run: npm publish --provenance --access public --workspaces
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
