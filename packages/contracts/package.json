@@ -1,8 +1,17 @@
 {
   "name": "@tunako/contracts",
-  "version": "2026.12.0",
+  "version": "2026.12.1",
   "description": "Tunako contracts: URNs, the app manifest, CloudEvents event schemas with Ajv validators and generated types, OpenAPI and AsyncAPI documents.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tunako-app/platform.git",
+    "directory": "packages/contracts"
+  },
+  "homepage": "https://github.com/tunako-app/platform/tree/main/packages/contracts",
+  "bugs": {
+    "url": "https://github.com/tunako-app/platform/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
