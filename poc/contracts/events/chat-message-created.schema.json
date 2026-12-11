@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/poc/events/chat-message-created.schema.json",
+  "title": "ChatMessageCreatedData",
+  "description": "Data of app.tunako.chat.message.created.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["messageUrn", "channelUrn", "authorId", "text", "refs"],
+  "properties": {
+    "messageUrn": { "type": "string", "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$" },
+    "channelUrn": { "type": "string", "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$" },
+    "authorId": { "type": "string" },
+    "text": { "type": "string" },
+    "threadOf": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "URN of the message this one replies to."
+    },
+    "refs": { "$ref": "refs.schema.json" }
+  }
+}

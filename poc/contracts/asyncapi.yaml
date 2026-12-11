@@ -1,0 +1,117 @@
+asyncapi: 3.0.0
+info:
+  title: Tunako POC events
+  version: 0.1.0
+  description: |
+    Every cross-app fact is an event on NATS JetStream (stream `TUNAKO`, subjects `tunako.>`), a
+    CloudEvents 1.0 JSON envelope (events/envelope.schema.json) whose `data` is validated by the schema
+    of its `type`. Subject = `tunako.<app>.<type>.<verb>`. Producers use a transactional outbox
+    (Nats-Msg-Id = event id); consumers are durable, ack explicitly and deduplicate on the event id.
+    Every `data` carries `refs`: the URNs the event cites (rel: mentions | source | attachment).
+    Events are validated with Ajv on publish AND on consume (an invalid one is dropped and logged).
+defaultContentType: application/json
+servers:
+  nats:
+    host: localhost:4122
+    protocol: nats
+    description: NATS with JetStream (local POC, no auth).
+
+channels:
+  chatMessageCreated:
+    address: tunako.chat.message.created
+    messages:
+      chatMessageCreated: { $ref: "#/components/messages/chatMessageCreated" }
+  tasksTaskCreated:
+    address: tunako.tasks.task.created
+    messages:
+      tasksTaskCreated: { $ref: "#/components/messages/tasksTaskCreated" }
+  tasksTaskCompleted:
+    address: tunako.tasks.task.completed
+    messages:
+      tasksTaskCompleted: { $ref: "#/components/messages/tasksTaskCompleted" }
+  driveFileCreated:
+    address: tunako.drive.file.created
+    messages:
+      driveFileCreated: { $ref: "#/components/messages/driveFileCreated" }
+  driveFileShared:
+    address: tunako.drive.file.shared
+    messages:
+      driveFileShared: { $ref: "#/components/messages/driveFileShared" }
+
+operations:
+  chatPublishesMessageCreated:
+    action: send
+    channel: { $ref: "#/channels/chatMessageCreated" }
+    summary: Chat publishes a message (outbox).
+  tasksPublishesTaskCreated:
+    action: send
+    channel: { $ref: "#/channels/tasksTaskCreated" }
+    summary: Tasks publishes a created task (outbox).
+  tasksPublishesTaskCompleted:
+    action: send
+    channel: { $ref: "#/channels/tasksTaskCompleted" }
+    summary: Tasks publishes a completed task (outbox).
+  drivePublishesFileCreated:
+    action: send
+    channel: { $ref: "#/channels/driveFileCreated" }
+    summary: Drive publishes a created file (outbox).
+  drivePublishesFileShared:
+    action: send
+    channel: { $ref: "#/channels/driveFileShared" }
+    summary: Drive publishes a share (outbox).
+  chatConsumesTaskCompleted:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskCompleted" }
+    summary: Chat (durable `chat-task-completed`) posts a system message under the source message.
+  hubConsumesEverything:
+    action: receive
+    channel: { $ref: "#/channels/chatMessageCreated" }
+    summary: Hub (durables `hub-links` and `hub-search`) consumes every `tunako.>` event, the five channels here, to record edges and index objects.
+
+components:
+  messages:
+    chatMessageCreated:
+      name: app.tunako.chat.message.created
+      title: A chat message was posted
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.chat.message.created }
+              data: { $ref: "events/chat-message-created.schema.json" }
+    tasksTaskCreated:
+      name: app.tunako.tasks.task.created
+      title: A task was created
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.tasks.task.created }
+              data: { $ref: "events/tasks-task-created.schema.json" }
+    tasksTaskCompleted:
+      name: app.tunako.tasks.task.completed
+      title: A task was completed
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.tasks.task.completed }
+              data: { $ref: "events/tasks-task-completed.schema.json" }
+    driveFileCreated:
+      name: app.tunako.drive.file.created
+      title: A file was created
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.file.created }
+              data: { $ref: "events/drive-file-created.schema.json" }
+    driveFileShared:
+      name: app.tunako.drive.file.shared
+      title: A file was shared with a user
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.file.shared }
+              data: { $ref: "events/drive-file-shared.schema.json" }

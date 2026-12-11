@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/poc/events/drive-file-shared.schema.json",
+  "title": "DriveFileSharedData",
+  "description": "Data of app.tunako.drive.file.shared.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fileUrn", "userId", "refs"],
+  "properties": {
+    "fileUrn": { "type": "string", "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$" },
+    "userId": { "type": "string", "description": "The user the file was shared with." },
+    "refs": { "$ref": "refs.schema.json" }
+  }
+}

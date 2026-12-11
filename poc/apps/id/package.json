@@ -1,0 +1,14 @@
+{
+  "name": "@tunako-poc/id",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tunako ID: node-oidc-provider, plain Node ESM, in-memory (sessions and keys die on restart).",
+  "scripts": {
+    "start": "node src/main.mjs"
+  },
+  "dependencies": {
+    "jose": "^6.3.1",
+    "oidc-provider": "^9.16.1"
+  }
+}
