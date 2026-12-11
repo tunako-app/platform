@@ -1,0 +1,336 @@
+/* Chat: a calm two-column layout on the Recif tokens of the kit. */
+.chat {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+}
+.chat__main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+}
+
+/* Sidebar */
+.sidebar {
+  padding: var(--space-4) var(--space-3);
+  background: var(--sunken);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+.sidebar__title {
+  margin: 0 var(--space-2) var(--space-2);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+.sidebar__link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--ink-2);
+  font-weight: 500;
+  text-decoration: none;
+}
+.sidebar__link:hover {
+  background: var(--background);
+}
+.sidebar__link[aria-current="page"] {
+  background: var(--card);
+  color: var(--foreground);
+  font-weight: 600;
+  box-shadow:
+    inset 3px 0 0 var(--corail),
+    0 0 0 1px var(--border);
+}
+.sidebar__hash {
+  width: 14px;
+  text-align: center;
+  color: var(--muted-foreground);
+}
+
+/* Channel */
+.channel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.channel__head {
+  padding: var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--border);
+}
+.channel__head h1 {
+  font-size: 18px;
+  line-height: 26px;
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+}
+.channel__hash {
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+.channel__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-6) var(--space-2);
+}
+.channel__note {
+  padding: var(--space-6);
+}
+.empty {
+  max-width: 420px;
+  margin: 12vh auto 0;
+  text-align: center;
+}
+.empty h2 {
+  font-size: 18px;
+  margin-bottom: var(--space-1);
+}
+
+/* Messages */
+.msgs {
+  gap: 0;
+}
+.day {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.day::before,
+.day::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.msg-wrap {
+  margin-top: var(--space-1);
+}
+.msg {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  margin-inline: calc(var(--space-3) * -1);
+  border-radius: var(--radius-panel);
+  scroll-margin-block: 80px;
+}
+.msg:hover,
+.msg:focus-within {
+  background: var(--sunken);
+}
+.msg--highlight {
+  background: var(--warning);
+  animation: msg-highlight 4s ease-out forwards;
+}
+@keyframes msg-highlight {
+  0%,
+  60% {
+    background: var(--warning);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg--highlight {
+    animation: none;
+  }
+}
+.avatar {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-panel);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  color: var(--encre);
+}
+.msg__main {
+  flex: 1;
+  min-width: 0;
+}
+.msg__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.msg__author {
+  font-weight: 600;
+}
+.msg__time,
+.system time {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.msg__text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.msg__refs {
+  margin-top: var(--space-2);
+  max-width: 520px;
+}
+/* The "..." sits at the top right of the row, always visible; its menu opens under it. Once a task is
+   created, its card sits in the flow under the text. */
+.msg {
+  position: relative;
+}
+.msg__actions {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-3);
+}
+.msg__actions .tk-btn--small {
+  background: var(--card);
+  color: var(--ink-2);
+  letter-spacing: 0.1em;
+}
+.msg__menu {
+  left: auto;
+  right: 0;
+  width: max-content;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1);
+}
+.msg__menu .tk-btn {
+  justify-content: flex-start;
+  text-align: left;
+}
+.msg__main .tk-created {
+  max-width: 520px;
+}
+
+/* System messages: indented under the source message, quieter. */
+.thread {
+  gap: var(--space-1);
+  margin: 0 0 var(--space-2) calc(36px + var(--space-3));
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border);
+}
+.thread--orphan {
+  margin-left: 0;
+}
+.system {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1) 0;
+  max-width: 520px;
+}
+.system__line {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--muted-foreground);
+}
+.system__line strong {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.system__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--algue);
+}
+
+/* Composer */
+.composer {
+  position: relative;
+  padding: var(--space-2) var(--space-6) var(--space-4);
+}
+.composer__pop {
+  top: auto;
+  bottom: calc(100% - var(--space-1));
+  left: var(--space-6);
+  right: var(--space-6);
+  max-height: 240px;
+}
+.composer__opt {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.composer__opt[aria-selected="true"] {
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.composer__attach {
+  padding-inline: var(--space-2);
+}
+.composer__input {
+  display: block;
+  width: 100%;
+  resize: none;
+  font: inherit;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--input);
+  background: var(--raised);
+  color: var(--foreground);
+}
+.composer__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+.composer__hint {
+  flex: 1;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.composer__error {
+  margin: var(--space-1) 0 0;
+}
+
+@media (max-width: 720px) {
+  .chat {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .sidebar {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding: var(--space-2) var(--space-3);
+  }
+  .sidebar__title {
+    display: none;
+  }
+  .sidebar .tk-list {
+    flex-direction: row;
+  }
+  .channel__scroll,
+  .composer,
+  .channel__head {
+    padding-inline: var(--space-3);
+  }
+  .composer__hint {
+    display: none;
+  }
+}

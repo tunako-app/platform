@@ -1,0 +1,36 @@
+{
+  "name": "@tunako-poc/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Tunako POC contracts: event schemas (JSON Schema), AsyncAPI, OpenAPI, generated types, Ajv validators, URN helpers.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./urn": {
+      "types": "./src/urn.ts",
+      "import": "./src/urn.ts",
+      "require": "./dist/urn.js"
+    },
+    "./events/*": "./events/*",
+    "./asyncapi.yaml": "./asyncapi.yaml",
+    "./openapi/*": "./openapi/*"
+  },
+  "scripts": {
+    "generate": "node scripts/generate.mjs",
+    "build": "npm run generate && tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "json-schema-to-typescript": "^16.0.0",
+    "vitest": "^5.1.2"
+  }
+}

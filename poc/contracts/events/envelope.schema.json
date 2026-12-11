@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/poc/events/envelope.schema.json",
+  "title": "TunakoEventEnvelope",
+  "description": "CloudEvents 1.0 JSON envelope used by every Tunako POC event. The type-specific payload lives in `data` and is validated by the schema named after the event type (see asyncapi.yaml).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "specversion",
+    "id",
+    "source",
+    "type",
+    "subject",
+    "time",
+    "datacontenttype",
+    "tunakoorg",
+    "tunakoactor",
+    "data"
+  ],
+  "properties": {
+    "specversion": { "const": "1.0" },
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique event id. Also the JetStream Nats-Msg-Id (publish dedupe) and the consumer inbox key."
+    },
+    "source": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+$",
+      "description": "Emitting app, urn:tunako:<org>:<app>."
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "app.tunako.chat.message.created",
+        "app.tunako.tasks.task.created",
+        "app.tunako.tasks.task.completed",
+        "app.tunako.drive.file.created",
+        "app.tunako.drive.file.shared"
+      ]
+    },
+    "subject": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "URN of the object the event is about."
+    },
+    "time": { "type": "string", "format": "date-time" },
+    "datacontenttype": { "const": "application/json" },
+    "tunakoorg": { "type": "string", "description": "Organization slug, `acme` in the POC." },
+    "tunakoactor": { "type": "string", "description": "User id of the actor, or `system`." },
+    "data": { "type": "object" }
+  }
+}

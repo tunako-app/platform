@@ -1,0 +1,123 @@
+# Tunako POC. `docker compose up -d` starts the infra only (the services then run from `npm run start`).
+# `docker compose --profile apps up -d --build` also builds and runs the five services in containers.
+# Every port is published on 127.0.0.1 only. No secret anywhere: this is a local demo.
+name: tunako-poc
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: Dockerfile
+  profiles: ["apps"]
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    nats: { condition: service_healthy }
+    openfga: { condition: service_started }
+    meilisearch: { condition: service_started }
+  environment: &app-env
+    NODE_ENV: production
+    HOST: 0.0.0.0
+    # Servers reach each other and the infra by service name...
+    NATS_URL: nats://nats:4222
+    OPENFGA_URL: http://openfga:8080
+    MEILI_URL: http://meilisearch:7700
+    OIDC_JWKS_URL: http://id:4100/jwks
+    # ...while everything the browser sees stays on localhost (iss claim, SPA config, card URLs).
+    OIDC_ISSUER: http://localhost:4100
+    APP_URL_ID: http://localhost:4100
+    APP_URL_CHAT: http://localhost:4101
+    APP_URL_TASKS: http://localhost:4102
+    APP_URL_DRIVE: http://localhost:4103
+    APP_URL_HUB: http://localhost:4104
+
+services:
+  nats:
+    image: nats:2.15-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "127.0.0.1:4122:4222"
+      - "127.0.0.1:4182:8222"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8222/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  openfga:
+    image: openfga/openfga:v1.23.1
+    command: ["run"]
+    environment:
+      OPENFGA_DATASTORE_ENGINE: memory
+    ports:
+      - "127.0.0.1:4180:8080"
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.60.1
+    environment:
+      MEILI_ENV: development
+      MEILI_NO_ANALYTICS: "true"
+    ports:
+      - "127.0.0.1:4177:7700"
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "127.0.0.1:4132:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  id:
+    <<: *app
+    build: { context: ., dockerfile: Dockerfile, args: { APP: id } }
+    environment:
+      <<: *app-env
+      APP: id
+      PORT: "4100"
+    ports: ["127.0.0.1:4100:4100"]
+
+  chat:
+    <<: *app
+    build: { context: ., dockerfile: Dockerfile, args: { APP: chat } }
+    environment:
+      <<: *app-env
+      APP: chat
+      PORT: "4101"
+      DATABASE_URL: postgres://postgres@postgres:5432/chat
+    ports: ["127.0.0.1:4101:4101"]
+
+  tasks:
+    <<: *app
+    build: { context: ., dockerfile: Dockerfile, args: { APP: tasks } }
+    environment:
+      <<: *app-env
+      APP: tasks
+      PORT: "4102"
+      DATABASE_URL: postgres://postgres@postgres:5432/tasks
+    ports: ["127.0.0.1:4102:4102"]
+
+  drive:
+    <<: *app
+    build: { context: ., dockerfile: Dockerfile, args: { APP: drive } }
+    environment:
+      <<: *app-env
+      APP: drive
+      PORT: "4103"
+      DATABASE_URL: postgres://postgres@postgres:5432/drive
+    ports: ["127.0.0.1:4103:4103"]
+
+  hub:
+    <<: *app
+    build: { context: ., dockerfile: Dockerfile, args: { APP: hub } }
+    environment:
+      <<: *app-env
+      APP: hub
+      PORT: "4104"
+      DATABASE_URL: postgres://postgres@postgres:5432/hub
+    ports: ["127.0.0.1:4104:4104"]

@@ -1,0 +1,32 @@
+{
+  "name": "tunako-poc",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Tunako POC: how Tunako apps talk to each other (SSO, cards, events, search, links).",
+  "workspaces": [
+    "contracts",
+    "kit/server",
+    "kit/web",
+    "apps/*",
+    "e2e"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "npm run build -w @tunako-poc/contracts && npm run build -w @tunako-poc/server && npm run build -w @tunako-poc/web && npm run build -w @tunako-poc/chat -w @tunako-poc/tasks -w @tunako-poc/drive -w @tunako-poc/hub",
+    "test": "npm test --workspaces --if-present",
+    "lint": "biome ci .",
+    "start": "node scripts/start.mjs",
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down",
+    "seed": "node scripts/seed.mjs",
+    "e2e": "npm run e2e -w @tunako-poc/e2e",
+    "model:json": "node infra/openfga/build-model.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "typescript": "~5.9.3",
+    "@openfga/syntax-transformer": "^0.2.0"
+  }
+}

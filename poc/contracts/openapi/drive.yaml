@@ -1,0 +1,115 @@
+openapi: 3.1.0
+info:
+  title: Tunako POC Drive API
+  version: 0.1.0
+  description: |
+    Files, stored in Postgres in the POC. The owner and the users a file is shared with can view it
+    (OpenFGA `viewer` = owner or reader). Creating emits `app.tunako.drive.file.created` (with the first
+    4096 characters of a text file as `textContent`), sharing emits `app.tunako.drive.file.shared`.
+servers:
+  - url: http://localhost:4103
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          {
+            description: Alive.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
+          }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/files:
+    get:
+      operationId: listFiles
+      summary: Files the user may view (OpenFGA listObjects viewer)
+      responses:
+        "200":
+          description: Files, newest first.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/File" } } } }
+    post:
+      operationId: createFile
+      summary: Create a text file
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, content]
+              properties:
+                name: { type: string, minLength: 1 }
+                content: { type: string, description: Text content. }
+                mimeType: { type: string, default: text/plain }
+      responses:
+        "201":
+          {
+            description: The created file.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/File" } } },
+          }
+  /api/files/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getFile
+      summary: File metadata
+      responses:
+        "200":
+          {
+            description: File metadata.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/File" } } },
+          }
+        "403": { description: The user may not view the file. }
+        "404": { description: Unknown file. }
+  /api/files/{id}/content:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getFileContent
+      summary: File content
+      responses:
+        "200": { description: The raw content., content: { text/plain: { schema: { type: string } } } }
+        "403": { description: The user may not view the file. }
+        "404": { description: Unknown file. }
+  /api/files/{id}/share:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: shareFile
+      summary: Share a file with a user (owner only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties: { userId: { type: string } }
+      responses:
+        "204": { description: Shared (idempotent). }
+        "403": { description: Only the owner may share. }
+        "404": { description: Unknown file. }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Health:
+      type: object
+      properties: { status: { const: ok }, app: { type: string } }
+    File:
+      type: object
+      required: [id, urn, name, ownerId, mimeType, size, createdAt]
+      properties:
+        id: { type: string }
+        urn: { type: string, examples: ["urn:tunako:acme:drive:file:5f0c..."] }
+        name: { type: string }
+        ownerId: { type: string }
+        mimeType: { type: string }
+        size: { type: integer, minimum: 0 }
+        createdAt: { type: string, format: date-time }
