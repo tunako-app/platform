@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/tasks-task-completed.schema.json",
+  "title": "TasksTaskCompletedData",
+  "description": "Data of app.tunako.tasks.task.completed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["taskUrn", "title", "completedBy", "refs"],
+  "properties": {
+    "taskUrn": { "type": "string", "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$" },
+    "title": { "type": "string" },
+    "completedBy": { "type": "string" },
+    "sourceUrn": { "type": "string", "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$" },
+    "refs": { "$ref": "refs.schema.json" }
+  }
+}

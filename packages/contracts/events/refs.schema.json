@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/refs.schema.json",
+  "title": "Refs",
+  "description": "URNs an event cites. The hub records each one as an edge subject --rel--> urn.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["urn", "rel"],
+    "properties": {
+      "urn": { "type": "string", "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$" },
+      "rel": { "enum": ["mentions", "source", "attachment"] }
+    }
+  }
+}

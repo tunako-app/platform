@@ -1,0 +1,77 @@
+openapi: 3.1.0
+info:
+  title: Tunako card contract
+  version: 0.1.0
+  description: |
+    The one endpoint every app implements. The browser calls the app that owns the URN, with the
+    user's bearer token, to render an object as a card anywhere (chat, tasks, drive, search, links).
+    The app checks OpenFGA FIRST: a user who may not view an object gets 403 with no title and no
+    preview, and must not be able to tell whether it exists.
+servers:
+  - url: http://localhost:5101
+    description: Any app (chat 4101, tasks 4102, drive 4103) implements this path.
+paths:
+  /api/refs/describe:
+    get:
+      operationId: describeRef
+      summary: Describe one object as a card
+      security: [{ bearer: [] }]
+      parameters:
+        - name: urn
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/Urn" }
+      responses:
+        "200":
+          description: The card.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Card" }
+        "400": { description: "`urn` is missing or malformed." }
+        "401": { description: Missing or invalid token. }
+        "403":
+          description: OpenFGA says the user may not view the object.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Restricted" }
+        "404":
+          description: The object does not exist (or the URN belongs to another app).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Missing" }
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token from Tunako ID, issuer http://localhost:5100, audience urn:tunako:api.
+  schemas:
+    Urn:
+      type: string
+      pattern: "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      examples: ["urn:tunako:acme:drive:file:5f0c9a1e-77d2-4b8e-9c01-aaaaaaaaaaaa"]
+    Card:
+      type: object
+      required: [urn, app, type, title, url]
+      properties:
+        urn: { $ref: "#/components/schemas/Urn" }
+        app: { type: string, examples: [drive] }
+        type: { type: string, examples: [file] }
+        title: { type: string }
+        subtitle: { type: string }
+        state: { type: string, description: "For example `open` / `done` for a task." }
+        url: { type: string, format: uri, description: "`<app public url>/r/<urn>`." }
+        preview: { type: string, maxLength: 280 }
+    Restricted:
+      type: object
+      required: [urn, restricted]
+      properties:
+        urn: { $ref: "#/components/schemas/Urn" }
+        restricted: { const: true }
+    Missing:
+      type: object
+      required: [urn, missing]
+      properties:
+        urn: { $ref: "#/components/schemas/Urn" }
+        missing: { const: true }

@@ -1,0 +1,58 @@
+# The four services every Tunako app shares. The hub and one profile per app are added next to them.
+# `npm run stack:up` (from the repository root) starts them and waits until they are healthy.
+# Ports are 51xx so this stack and the proof of concept in poc/ (41xx) can run side by side.
+# Every port is published on 127.0.0.1 only. No secret anywhere: this is a local development stack.
+name: tunako-platform
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "127.0.0.1:5132:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  nats:
+    image: nats:2.15-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "127.0.0.1:5122:4222"
+      - "127.0.0.1:5182:8222"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8222/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  openfga:
+    image: openfga/openfga:v1.23.1
+    command: ["run"]
+    environment:
+      OPENFGA_DATASTORE_ENGINE: memory
+    ports:
+      - "127.0.0.1:5180:8080"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/grpc_health_probe", "-addr=localhost:8081"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.60.1
+    environment:
+      MEILI_ENV: development
+      MEILI_NO_ANALYTICS: "true"
+    ports:
+      - "127.0.0.1:5177:7700"
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:7700/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20

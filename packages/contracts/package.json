@@ -1,0 +1,54 @@
+{
+  "name": "@tunako/contracts",
+  "version": "0.1.0",
+  "description": "Tunako contracts: URNs, the app manifest, CloudEvents event schemas with Ajv validators and generated types, OpenAPI and AsyncAPI documents.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./urn": {
+      "types": "./dist/urn.d.ts",
+      "default": "./dist/urn.js"
+    },
+    "./apps": {
+      "types": "./dist/apps.d.ts",
+      "default": "./dist/apps.js"
+    },
+    "./wire": {
+      "types": "./dist/wire.d.ts",
+      "default": "./dist/wire.js"
+    },
+    "./events/*": "./events/*",
+    "./openapi/*": "./openapi/*",
+    "./asyncapi.yaml": "./asyncapi.yaml"
+  },
+  "files": [
+    "dist",
+    "events",
+    "openapi",
+    "asyncapi.yaml",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "generate": "node scripts/generate.mjs",
+    "build": "npm run generate && tsc -p tsconfig.build.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "json-schema-to-typescript": "^16.0.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/deleted.schema.json",
+  "title": "DeletedData",
+  "description": "Data of every app.tunako.<app>.<type>.deleted event. Empty on purpose: the event `subject` is the URN of the deleted object, and its app and type must match the ones in the event type. The hub removes the object's edges, search document and inbox items.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {}
+}

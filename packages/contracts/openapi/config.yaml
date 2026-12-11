@@ -1,0 +1,59 @@
+openapi: 3.1.0
+info:
+  title: Tunako public config
+  version: 0.1.0
+  description: |
+    Served by every service (the hub and each app) at `/config.json`, outside `/api`, without a token.
+    It is what a built single-page app needs to start anywhere, including the apps that run in this
+    organization. Typed as `PublicConfig` in `@tunako/contracts`.
+servers:
+  - url: http://localhost:5104
+paths:
+  /config.json:
+    get:
+      operationId: getConfig
+      security: []
+      responses:
+        "200":
+          description: The configuration.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicConfig" }
+components:
+  schemas:
+    PublicConfig:
+      type: object
+      required: [app, org, issuer, clientId, resource, apps, enabled]
+      properties:
+        app: { type: string, description: The service answering (an app id or `hub`). }
+        org: { type: string }
+        issuer: { type: string, description: OIDC issuer of Tunako ID. }
+        clientId: { type: string, description: "`<app>-web`." }
+        resource: { type: string, description: Audience of the access token. }
+        apps:
+          type: object
+          description: Browser-facing base URL of each app and of the hub.
+          additionalProperties: { type: string }
+        enabled:
+          type: array
+          description: The apps that run, `TUNAKO_APPS` resolved (requirements added, `id` always present).
+          items:
+            enum:
+              [
+                chat,
+                mail,
+                crm,
+                ai,
+                docs,
+                notes,
+                drive,
+                tasks,
+                forms,
+                home,
+                expenses,
+                people,
+                vault,
+                id,
+                sign,
+                devices,
+              ]

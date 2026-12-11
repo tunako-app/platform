@@ -1,0 +1,131 @@
+openapi: 3.1.0
+info:
+  title: Tunako Hub API
+  version: 0.1.0
+  description: |
+    The links graph and unified search. Both answers are filtered through OpenFGA for the current user
+    (a batch check on the end's object type: message, task, file). The hub consumes every `tunako.>` event.
+    Results about an app that is not enabled are dropped, and an `app.tunako.<app>.<type>.deleted` event
+    removes the object's edges, search document and inbox items.
+servers:
+  - url: http://localhost:5104
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          {
+            description: Alive.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
+          }
+  /api/links:
+    get:
+      operationId: getLinks
+      summary: What an object cites and what cites it
+      parameters:
+        - { name: urn, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Edges, keeping only the ends the user may view.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Links" } } }
+  /api/search:
+    get:
+      operationId: search
+      summary: Search messages, tasks and files
+      description: Meilisearch (limit 50), then an OpenFGA batch check, then the first 20 allowed hits.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Allowed hits.
+          content:
+            {
+              application/json:
+                { schema: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/Hit" } } },
+            }
+  /api/inbox:
+    get:
+      operationId: getInbox
+      summary: The user's inbox, newest first
+      description: |
+        One item per message that mentions the user (and that they may view) and per task assigned to them.
+        Built by the hub from `message.created` and `task.created`. Latest 50.
+      responses:
+        "200":
+          description: Items, with their read state.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/InboxItem" } } },
+            }
+  /api/inbox/read:
+    post:
+      operationId: markInboxRead
+      summary: Mark every item of the user as read
+      responses:
+        "204": { description: Done. }
+  /api/live:
+    get:
+      operationId: live
+      summary: Realtime events as Server-Sent Events
+      description: |
+        A `text/event-stream` read with `fetch` and the bearer token (never a token in the URL). Each
+        message is a `LiveEvent` (`@tunako/contracts`): the `type` and `subject` of an event whose subject
+        the user may view (OpenFGA), or `inbox.changed` when the user's own inbox changed. The payload is
+        never sent: the browser re-fetches what it shows. Events of a disabled app are not sent. A
+        browser whose stream is down falls back to polling every 30 seconds.
+      responses:
+        "200":
+          description: The stream, open until the client leaves.
+          content:
+            text/event-stream:
+              schema: { $ref: "#/components/schemas/LiveEvent" }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Health:
+      type: object
+      properties: { status: { const: ok }, app: { type: string } }
+    LiveEvent:
+      type: object
+      required: [type, subject]
+      properties:
+        type: { type: string, description: "An event type, or `inbox.changed`." }
+        subject: { type: string, description: URN of the object concerned. }
+    Edge:
+      type: object
+      required: [urn, rel]
+      properties:
+        urn: { type: string }
+        rel: { enum: [mentions, source, attachment] }
+    Links:
+      type: object
+      required: [outgoing, incoming]
+      properties:
+        outgoing: { type: array, items: { $ref: "#/components/schemas/Edge" } }
+        incoming: { type: array, items: { $ref: "#/components/schemas/Edge" } }
+    Hit:
+      type: object
+      required: [urn, app, type, title]
+      properties:
+        urn: { type: string }
+        app: { type: string }
+        type: { type: string }
+        title: { type: string }
+        snippet: { type: string }
+    InboxItem:
+      type: object
+      required: [id, reason, actorId, urn, createdAt, read]
+      properties:
+        id: { type: integer }
+        reason: { enum: [mention, assigned] }
+        actorId: { type: string, description: Who mentioned or assigned. }
+        urn: { type: string, description: The message or the task. }
+        createdAt: { type: string, format: date-time }
+        read: { type: boolean }

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/tasks-task-created.schema.json",
+  "title": "TasksTaskCreatedData",
+  "description": "Data of app.tunako.tasks.task.created.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["taskUrn", "title", "createdBy", "refs"],
+  "properties": {
+    "taskUrn": { "type": "string", "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$" },
+    "title": { "type": "string" },
+    "createdBy": { "type": "string" },
+    "assigneeId": { "type": "string" },
+    "sourceUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The object this task was created from (a chat message in journey 1)."
+    },
+    "dueOn": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "Due date, YYYY-MM-DD (a calendar day, no time zone). Absent when the task has none."
+    },
+    "refs": { "$ref": "refs.schema.json" }
+  }
+}
