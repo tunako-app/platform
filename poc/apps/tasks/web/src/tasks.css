@@ -1,0 +1,232 @@
+/* Tasks: layout and the few components the kit does not provide. Tokens come from the kit (Recif). */
+.tasks {
+  --family: var(--sable);
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 440px);
+}
+@media (max-width: 800px) {
+  .tasks {
+    grid-template-columns: minmax(0, 1fr);
+    overflow: auto;
+  }
+}
+.tasks-list {
+  min-width: 0;
+  overflow: auto;
+  padding: var(--space-6) var(--space-6) var(--space-8, 40px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 760px;
+  width: 100%;
+  margin-inline: auto;
+}
+.tasks-list__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+.tasks-list__head h1 {
+  font-size: 24px;
+  line-height: 32px;
+  letter-spacing: -0.01em;
+}
+.tasks-list__group {
+  margin-top: var(--space-4);
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted-foreground);
+}
+.tasks-empty {
+  margin: var(--space-4) 0;
+  padding: var(--space-5, 24px);
+  text-align: center;
+  color: var(--muted-foreground);
+  background: var(--sunken);
+  border-radius: var(--radius-panel);
+}
+
+/* New task form */
+.tasks-new {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 170px auto;
+  gap: var(--space-3);
+  align-items: end;
+  padding: var(--space-3);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}
+.tasks-new__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.tasks-new__field label {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.tasks-new__error {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 13px;
+}
+@media (max-width: 560px) {
+  .tasks-new {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Rows */
+.tasks-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid transparent;
+}
+.task-row:last-child {
+  border-bottom: 0;
+}
+.task-row:hover {
+  background: var(--sunken);
+}
+.task-row[data-selected="true"] {
+  background: var(--sunken);
+  border-left-color: var(--sable);
+}
+.task-row__check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--sable);
+  cursor: pointer;
+}
+.task-row__check:disabled {
+  cursor: default;
+}
+.task-row__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  padding: var(--space-2) 0;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.task-row__title {
+  max-width: 100%;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.task-row[data-state="done"] .task-row__title {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+  font-weight: 400;
+}
+.task-row__meta {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted-foreground);
+}
+.task-row__tag {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+/* Detail */
+.tasks-detail {
+  min-width: 0;
+  overflow: auto;
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  background: var(--card);
+  border-left: 1px solid var(--border);
+}
+.tasks-detail--empty {
+  justify-content: center;
+  text-align: center;
+  background: var(--sunken);
+}
+.tasks-detail__head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.tasks-detail__head h2 {
+  font-size: 20px;
+  line-height: 28px;
+  overflow-wrap: anywhere;
+}
+.tasks-detail__label {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: var(--space-2);
+}
+.tasks-state {
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.tasks-state--open {
+  background: var(--warning);
+  color: var(--warning-foreground);
+}
+.tasks-state--done {
+  background: var(--success);
+  color: var(--success-foreground);
+}
+.tasks-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+.tasks-facts dt {
+  color: var(--muted-foreground);
+}
+.tasks-facts dd {
+  margin: 0;
+}
+/* The column scrolls as a whole: its children keep their natural height instead of shrinking. */
+.tasks-list > * {
+  flex: none;
+}

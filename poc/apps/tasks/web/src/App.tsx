@@ -1,14 +1,16 @@
-import { TunakoApp, TunakoBar, useUser } from '@tunako-poc/web';
+import { TunakoApp, TunakoBar } from '@tunako-poc/web';
+import { BrowserRouter, Route, Routes, useParams } from 'react-router';
+import { TaskDetail } from './detail';
+import { TaskList } from './list';
 
-// Skeleton: the shared bar and the signed-in user. The tasks feature agent replaces Home.
-function Home() {
-  const user = useUser();
+function Workspace() {
+  const { urn } = useParams();
   return (
     <div className="tk-page">
       <TunakoBar />
-      <main style={{ padding: 24 }}>
-        <h1>Tasks</h1>
-        <p data-testid="signed-in-as">Signed in as {user.name}</p>
+      <main className="tasks">
+        <TaskList selectedUrn={urn} />
+        <TaskDetail urn={urn} />
       </main>
     </div>
   );
@@ -17,7 +19,14 @@ function Home() {
 export function App() {
   return (
     <TunakoApp>
-      <Home />
+      <BrowserRouter>
+        <Routes>
+          <Route path="/" element={<Workspace />} />
+          {/* The object URL every Tunako app serves: /r/<urn>. */}
+          <Route path="/r/:urn" element={<Workspace />} />
+          <Route path="*" element={<Workspace />} />
+        </Routes>
+      </BrowserRouter>
     </TunakoApp>
   );
 }

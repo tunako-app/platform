@@ -1,0 +1,183 @@
+/* Drive: layout and the few components the kit does not provide. Tokens and .tk-* come from the kit. */
+.dr-shell {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 340px 1fr;
+}
+.dr-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--card);
+  border-right: 1px solid var(--border);
+}
+.dr-side__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-4);
+}
+.dr-side__title {
+  font-size: 18px;
+}
+.dr-list {
+  flex: 1;
+  overflow: auto;
+  padding-bottom: var(--space-4);
+}
+.dr-pad {
+  padding: var(--space-2) var(--space-4);
+}
+.dr-group {
+  font-size: 12px;
+  line-height: 18px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+  padding: var(--space-3) var(--space-4) var(--space-1);
+}
+.dr-row {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2) var(--space-4);
+  margin: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  border-left: 3px solid transparent;
+  color: var(--foreground);
+  text-decoration: none;
+}
+.dr-row:hover {
+  background: var(--sunken);
+}
+.dr-row[aria-current="page"] {
+  background: var(--sunken);
+  border-left-color: var(--algue);
+}
+.dr-row__name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.dr-row__meta,
+.dr-row__owner {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted-foreground);
+}
+.dr-main {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.dr-pane {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+.dr-empty {
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--muted-foreground);
+}
+.dr-title {
+  font-size: 24px;
+  line-height: 30px;
+  overflow-wrap: anywhere;
+}
+.dr-h2 {
+  font-size: 16px;
+}
+.dr-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+.dr-head .tk-muted {
+  margin-top: var(--space-1);
+}
+.dr-copy {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+.dr-copied {
+  min-width: 78px;
+  font-size: 13px;
+  color: var(--success-foreground);
+}
+.dr-preview {
+  padding: var(--space-4);
+  max-height: 340px;
+  overflow: auto;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}
+.dr-preview pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  line-height: 21px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dr-share {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}
+.dr-share__row {
+  display: flex;
+  gap: var(--space-2);
+}
+.dr-select {
+  max-width: 320px;
+}
+.dr-share__note {
+  font-size: 13px;
+}
+.dr-form .dr-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.dr-form label {
+  font-weight: 500;
+}
+.dr-textarea {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  line-height: 21px;
+  resize: vertical;
+}
+.dr-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.dr-spacer {
+  flex: 1;
+}
+.dr-hint {
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  .dr-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .dr-side {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    max-height: 40vh;
+  }
+}
