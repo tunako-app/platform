@@ -1,6 +1,7 @@
 # One image for the five services: `docker build --build-arg APP=chat .`
-# NOT verified in the authoring sandbox (its build network goes through a proxy); only
-# `docker compose config` was checked. Expect to fix small things on the first real build.
+# Built and run in the authoring sandbox (see README, "Running the services in containers").
+# Behind a TLS-intercepting proxy, trust its CA from outside this file (a throwaway build context
+# with the CA copied in, or a build secret): never bake a proxy or a CA into the committed image.
 FROM node:24-alpine AS build
 WORKDIR /poc
 COPY package.json package-lock.json tsconfig.base.json biome.json ./
