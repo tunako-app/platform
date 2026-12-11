@@ -1,6 +1,6 @@
 {
   "name": "@tunako/contracts",
-  "version": "0.1.0",
+  "version": "2026.12.0",
   "description": "Tunako contracts: URNs, the app manifest, CloudEvents event schemas with Ajv validators and generated types, OpenAPI and AsyncAPI documents.",
   "license": "MIT",
   "type": "module",

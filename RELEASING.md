@@ -1,13 +1,17 @@
 # Releasing the packages
 
-1. Bump `version` in each `packages/*/package.json` (all three move together for now) and in the `@tunako/*`
+Versions are calendar versions, `YEAR.MONTH.N`: `2026.12.0` is the first release of December 2026, `2026.12.1`
+the next one that month, `2027.1.0` the first of January 2027 (no leading zero, so npm accepts it as a version).
+Every package moves together and depends on the exact same version of the others.
+
+1. Set the new version in each `packages/*/package.json` and `services/*/package.json`, and in the `@tunako/*`
    dependencies between them. Run `npm install` to refresh `package-lock.json`.
 2. Merge to `main` once CI is green.
 3. Tag that commit and push the tag:
 
    ```sh
-   git tag v0.1.1
-   git push origin v0.1.1
+   git tag v2026.12.1
+   git push origin v2026.12.1
    ```
 
 The `Publish` workflow (`.github/workflows/publish.yml`) then installs, builds and runs

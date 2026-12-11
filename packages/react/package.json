@@ -1,6 +1,6 @@
 {
   "name": "@tunako/react",
-  "version": "0.1.0",
+  "version": "2026.12.0",
   "description": "The Tunako React kit: TunakoApp, the Tunako bar, reference cards, links panel, live updates, discussion threads.",
   "license": "MIT",
   "type": "module",
@@ -28,8 +28,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@tunako/contracts": "^0.1.0",
-    "@tunako/ui": "^0.1.0",
+    "@tunako/contracts": "2026.12.0",
+    "@tunako/ui": "2026.12.0",
     "oidc-client-ts": "^3.5.0"
   },
   "peerDependencies": {
