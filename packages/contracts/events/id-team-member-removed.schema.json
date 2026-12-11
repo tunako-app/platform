@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/id-team-member-removed.schema.json",
+  "title": "IdTeamMemberRemovedData",
+  "description": "Data of app.tunako.id.team.member.removed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["teamUrn", "userId", "refs"],
+  "properties": {
+    "teamUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "userId": {
+      "type": "string",
+      "description": "The user who left the team."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

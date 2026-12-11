@@ -91,6 +91,74 @@ describe('event validation', () => {
   });
 });
 
+const USER = 'urn:tunako:acme:id:user:alice';
+const TEAM = 'urn:tunako:acme:id:team:t1';
+const EMP = 'urn:tunako:acme:people:employee:e1';
+const FOLDER = 'urn:tunako:acme:drive:folder:d1';
+
+describe('phase 1 events', () => {
+  const ok = (type: string, subject: string, data: Record<string, unknown>) =>
+    expect(validateEvent(envelope(type, subject, { ...data, refs: [] }))).toMatchObject({ ok: true });
+
+  it('accepts one event of each new type', () => {
+    ok('app.tunako.id.user.created', USER, {
+      userUrn: USER,
+      userId: 'alice',
+      name: 'Alice',
+      email: 'a@x.io',
+    });
+    ok('app.tunako.id.user.updated', USER, { userUrn: USER, userId: 'alice', changed: ['name'] });
+    ok('app.tunako.id.user.disabled', USER, { userUrn: USER, userId: 'alice' });
+    ok('app.tunako.id.user.enabled', USER, { userUrn: USER, userId: 'alice' });
+    ok('app.tunako.id.team.created', TEAM, { teamUrn: TEAM, name: 'Sales' });
+    ok('app.tunako.id.team.member.added', TEAM, { teamUrn: TEAM, userId: 'alice' });
+    ok('app.tunako.id.team.member.removed', TEAM, { teamUrn: TEAM, userId: 'alice' });
+    ok('app.tunako.people.employee.joined', EMP, {
+      employeeUrn: EMP,
+      userId: null,
+      name: 'Bob',
+      jobTitle: 'Accountant',
+      teamUrn: null,
+      managerId: null,
+      startDate: '2026-01-05',
+    });
+    ok('app.tunako.people.employee.updated', EMP, { employeeUrn: EMP, changed: ['jobTitle'] });
+    ok('app.tunako.people.employee.left', EMP, { employeeUrn: EMP, userId: 'bob', endDate: '2026-12-31' });
+    ok('app.tunako.drive.folder.created', FOLDER, {
+      folderUrn: FOLDER,
+      name: 'Contracts',
+      parentUrn: null,
+      ownerId: 'alice',
+    });
+    ok('app.tunako.drive.file.updated', FILE, { fileUrn: FILE, version: 2, name: 'a.txt' });
+    ok('app.tunako.drive.file.moved', FILE, { fileUrn: FILE, fromFolderUrn: null, toFolderUrn: FOLDER });
+  });
+
+  it('accepts a folder on file.created and rejects a bad one', () => {
+    const data = { fileUrn: FILE, name: 'a', ownerId: 'alice', mimeType: 'text/plain', size: 1, refs: [] };
+    expect(
+      validateEvent(envelope('app.tunako.drive.file.created', FILE, { ...data, folderUrn: FOLDER })).ok,
+    ).toBe(true);
+    expect(
+      validateEvent(envelope('app.tunako.drive.file.created', FILE, { ...data, folderUrn: 'x' })).ok,
+    ).toBe(false);
+  });
+
+  it('rejects a joined employee without a start date or with a bad one', () => {
+    const data = { employeeUrn: EMP, userId: null, name: 'B', jobTitle: 'J', teamUrn: null, managerId: null };
+    const joined = (extra: object) =>
+      validateEvent(envelope('app.tunako.people.employee.joined', EMP, { ...data, ...extra, refs: [] }));
+    expect(joined({}).ok).toBe(false);
+    expect(joined({ startDate: '5 January' }).ok).toBe(false);
+    expect(joined({ startDate: '2026-01-05' }).ok).toBe(true);
+  });
+
+  it('keeps .deleted working for the new URN types', () => {
+    for (const subject of [USER, TEAM, EMP, FOLDER])
+      expect(validateEvent(envelope(deletedTypeOf(subject), subject, {})).ok).toBe(true);
+  });
+});
+
 describe('the .deleted convention', () => {
   it('is open to any app and type', () => {
     for (const subject of [MSG, FILE, 'urn:tunako:acme:crm:account:a1']) {

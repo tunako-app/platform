@@ -3,7 +3,20 @@ import addFormatsModule from 'ajv-formats';
 import type { ChatMessageCreatedData } from './generated/chat-message-created.js';
 import type { DeletedData } from './generated/deleted.js';
 import type { DriveFileCreatedData } from './generated/drive-file-created.js';
+import type { DriveFileMovedData } from './generated/drive-file-moved.js';
 import type { DriveFileSharedData } from './generated/drive-file-shared.js';
+import type { DriveFileUpdatedData } from './generated/drive-file-updated.js';
+import type { DriveFolderCreatedData } from './generated/drive-folder-created.js';
+import type { IdTeamCreatedData } from './generated/id-team-created.js';
+import type { IdTeamMemberAddedData } from './generated/id-team-member-added.js';
+import type { IdTeamMemberRemovedData } from './generated/id-team-member-removed.js';
+import type { IdUserCreatedData } from './generated/id-user-created.js';
+import type { IdUserDisabledData } from './generated/id-user-disabled.js';
+import type { IdUserEnabledData } from './generated/id-user-enabled.js';
+import type { IdUserUpdatedData } from './generated/id-user-updated.js';
+import type { PeopleEmployeeJoinedData } from './generated/people-employee-joined.js';
+import type { PeopleEmployeeLeftData } from './generated/people-employee-left.js';
+import type { PeopleEmployeeUpdatedData } from './generated/people-employee-updated.js';
 import { schemas } from './generated/schemas.js';
 import type { TasksTaskCompletedData } from './generated/tasks-task-completed.js';
 import type { TasksTaskCreatedData } from './generated/tasks-task-created.js';
@@ -16,7 +29,20 @@ export type {
   ChatMessageCreatedData,
   DeletedData,
   DriveFileCreatedData,
+  DriveFileMovedData,
   DriveFileSharedData,
+  DriveFileUpdatedData,
+  DriveFolderCreatedData,
+  IdTeamCreatedData,
+  IdTeamMemberAddedData,
+  IdTeamMemberRemovedData,
+  IdUserCreatedData,
+  IdUserDisabledData,
+  IdUserEnabledData,
+  IdUserUpdatedData,
+  PeopleEmployeeJoinedData,
+  PeopleEmployeeLeftData,
+  PeopleEmployeeUpdatedData,
   TasksTaskCompletedData,
   TasksTaskCreatedData,
 };
@@ -37,6 +63,19 @@ export interface EventDataByType {
   'app.tunako.tasks.task.completed': TasksTaskCompletedData;
   'app.tunako.drive.file.created': DriveFileCreatedData;
   'app.tunako.drive.file.shared': DriveFileSharedData;
+  'app.tunako.id.user.created': IdUserCreatedData;
+  'app.tunako.id.user.updated': IdUserUpdatedData;
+  'app.tunako.id.user.disabled': IdUserDisabledData;
+  'app.tunako.id.user.enabled': IdUserEnabledData;
+  'app.tunako.id.team.created': IdTeamCreatedData;
+  'app.tunako.id.team.member.added': IdTeamMemberAddedData;
+  'app.tunako.id.team.member.removed': IdTeamMemberRemovedData;
+  'app.tunako.people.employee.joined': PeopleEmployeeJoinedData;
+  'app.tunako.people.employee.updated': PeopleEmployeeUpdatedData;
+  'app.tunako.people.employee.left': PeopleEmployeeLeftData;
+  'app.tunako.drive.folder.created': DriveFolderCreatedData;
+  'app.tunako.drive.file.updated': DriveFileUpdatedData;
+  'app.tunako.drive.file.moved': DriveFileMovedData;
 }
 export type EventType = keyof EventDataByType;
 export const EVENT_TYPES = Object.keys({
@@ -45,6 +84,19 @@ export const EVENT_TYPES = Object.keys({
   'app.tunako.tasks.task.completed': 0,
   'app.tunako.drive.file.created': 0,
   'app.tunako.drive.file.shared': 0,
+  'app.tunako.id.user.created': 0,
+  'app.tunako.id.user.updated': 0,
+  'app.tunako.id.user.disabled': 0,
+  'app.tunako.id.user.enabled': 0,
+  'app.tunako.id.team.created': 0,
+  'app.tunako.id.team.member.added': 0,
+  'app.tunako.id.team.member.removed': 0,
+  'app.tunako.people.employee.joined': 0,
+  'app.tunako.people.employee.updated': 0,
+  'app.tunako.people.employee.left': 0,
+  'app.tunako.drive.folder.created': 0,
+  'app.tunako.drive.file.updated': 0,
+  'app.tunako.drive.file.moved': 0,
 } satisfies Record<EventType, 0>) as EventType[];
 
 /**
@@ -98,6 +150,19 @@ const DATA_SCHEMA_BY_TYPE: Record<EventType, keyof typeof schemas> = {
   'app.tunako.tasks.task.completed': 'tasks-task-completed',
   'app.tunako.drive.file.created': 'drive-file-created',
   'app.tunako.drive.file.shared': 'drive-file-shared',
+  'app.tunako.id.user.created': 'id-user-created',
+  'app.tunako.id.user.updated': 'id-user-updated',
+  'app.tunako.id.user.disabled': 'id-user-disabled',
+  'app.tunako.id.user.enabled': 'id-user-enabled',
+  'app.tunako.id.team.created': 'id-team-created',
+  'app.tunako.id.team.member.added': 'id-team-member-added',
+  'app.tunako.id.team.member.removed': 'id-team-member-removed',
+  'app.tunako.people.employee.joined': 'people-employee-joined',
+  'app.tunako.people.employee.updated': 'people-employee-updated',
+  'app.tunako.people.employee.left': 'people-employee-left',
+  'app.tunako.drive.folder.created': 'drive-folder-created',
+  'app.tunako.drive.file.updated': 'drive-file-updated',
+  'app.tunako.drive.file.moved': 'drive-file-moved',
 };
 
 const ajv = new Ajv({ allErrors: true, strict: false });

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/id-team-created.schema.json",
+  "title": "IdTeamCreatedData",
+  "description": "Data of app.tunako.id.team.created.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["teamUrn", "name", "refs"],
+  "properties": {
+    "teamUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

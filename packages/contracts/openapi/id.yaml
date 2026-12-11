@@ -1,12 +1,26 @@
 openapi: 3.1.0
 info:
   title: Tunako ID API
-  version: 0.1.0
+  version: 2026.12.2
   description: |
-    Tunako ID is a node-oidc-provider; its standard endpoints are served as OIDC discovery says
-    (`/.well-known/openid-configuration`, `/auth`, `/token`, `/jwks`, `/session/end`). Only the
-    non-standard endpoint is described here. Access tokens are RS256 JWTs: iss http://localhost:5100,
-    aud urn:tunako:api, claims sub, org, name, email.
+    Tunako ID is the organization's identity provider and its user and team directory. It is an OIDC
+    provider; its standard endpoints are served as OIDC discovery says (`/.well-known/openid-configuration`,
+    `/auth`, `/token`, `/jwks`, `/session/end`) and are not described here. Access tokens are RS256 JWTs:
+    iss http://localhost:5100, aud urn:tunako:api, claims sub, org, name, email.
+
+    Users and teams are objects with URNs (`urn:tunako:<org>:id:user:<id>`, `id:team`). A user is an
+    OpenFGA subject (`user:<id>`), a team is an object whose `member` relation lists users. Every write
+    below emits its event through the outbox: `app.tunako.id.user.created | updated | disabled | enabled`,
+    `app.tunako.id.team.created`, `app.tunako.id.team.member.added | removed`, and `.deleted` for a
+    deleted team.
+
+    Reading the directory (`GET /api/users`, `GET /api/teams`) is open to every member. Writing needs the
+    `admin` role (claim `role`). A disabled user cannot sign in and has no live sessions, but stays in the
+    directory so old documents still show a name.
+
+    `/scim/v2` is the SCIM 2.0 (RFC 7643, RFC 7644) provisioning surface for an external directory
+    (Entra ID, Okta, Google Workspace). It maps onto the same users and teams (`Users` and `Groups`) and
+    is described briefly below; it is authenticated with a long-lived SCIM bearer token, not an OIDC token.
 servers:
   - url: http://localhost:5100
 security:
@@ -23,27 +37,346 @@ paths:
             description: Alive.,
             content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
           }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
   /api/users:
     get:
       operationId: listUsers
-      summary: The user directory (for share dialogs and display names)
+      summary: The user directory (for share dialogs, mentions and display names)
+      description: |
+        Compatible with the proof of concept: a bare array of `{ id, name, email }`, now with extra
+        fields that old clients ignore. Active users only unless `status` says otherwise.
+      parameters:
+        - {
+            name: q,
+            in: query,
+            schema: { type: string },
+            description: Case-insensitive match on name or email.,
+          }
+        - name: status
+          in: query
+          schema: { enum: [active, disabled, all], default: active }
+          description: "`disabled` and `all` need the admin role."
       responses:
         "200":
-          description: Users.
+          description: Users, by name.
           content:
             { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/User" } } } }
         "401": { description: Missing or invalid token. }
+        "403": { description: "`status` other than `active` without the admin role." }
+    post:
+      operationId: createUser
+      summary: Create a user (admin)
+      description: Emits `app.tunako.id.user.created`. The user gets a one-time invitation link by email.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewUser" }
+      responses:
+        "201":
+          description: The created user.
+          content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
+        "400": { description: Invalid body. }
+        "403": { description: Not an admin. }
+        "409": { description: The email is already used. }
+  /api/users/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getUser
+      summary: One user
+      responses:
+        "200":
+          description: The user.
+          content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
+        "404": { description: Unknown user. }
+    patch:
+      operationId: updateUser
+      summary: Change a user's name, email or role (admin, or the user for their own name)
+      description: Emits `app.tunako.id.user.updated` with `changed` listing the fields.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1 }
+                email: { type: string, format: email }
+                role: { enum: [member, admin] }
+      responses:
+        "200":
+          description: The user.
+          content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
+        "403": { description: Not allowed. }
+        "404": { description: Unknown user. }
+  /api/users/{id}/disable:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: disableUser
+      summary: Disable a user (admin, idempotent)
+      description: Ends the user's sessions and refuses new sign-ins. Emits `app.tunako.id.user.disabled` once.
+      responses:
+        "200":
+          description: The user, `disabled` true.
+          content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
+        "403": { description: "Not an admin, or the last admin." }
+        "404": { description: Unknown user. }
+  /api/users/{id}/enable:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: enableUser
+      summary: Enable a disabled user again (admin, idempotent)
+      description: Emits `app.tunako.id.user.enabled` once.
+      responses:
+        "200":
+          description: The user, `disabled` false.
+          content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
+        "403": { description: Not an admin. }
+        "404": { description: Unknown user. }
+  /api/teams:
+    get:
+      operationId: listTeams
+      summary: Teams of the organization
+      responses:
+        "200":
+          description: Teams, by name.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Team" } } } }
+    post:
+      operationId: createTeam
+      summary: Create a team (admin)
+      description: Emits `app.tunako.id.team.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties: { name: { type: string, minLength: 1 } }
+      responses:
+        "201":
+          description: The created team.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Team" } } }
+        "403": { description: Not an admin. }
+        "409": { description: The name is already used. }
+  /api/teams/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getTeam
+      summary: One team
+      responses:
+        "200":
+          description: The team.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Team" } } }
+        "404": { description: Unknown team. }
+    patch:
+      operationId: renameTeam
+      summary: Rename a team (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties: { name: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: The team.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Team" } } }
+        "403": { description: Not an admin. }
+        "404": { description: Unknown team. }
+    delete:
+      operationId: deleteTeam
+      summary: Delete a team (admin)
+      description: Emits `app.tunako.id.team.deleted`; shares given to the team stop applying.
+      responses:
+        "204": { description: Deleted. }
+        "403": { description: Not an admin. }
+        "404": { description: Unknown team. }
+  /api/teams/{id}/members:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listTeamMembers
+      summary: The members of a team
+      responses:
+        "200":
+          description: Users, by name.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/User" } } } }
+        "404": { description: Unknown team. }
+  /api/teams/{id}/members/{userId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: userId, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: addTeamMember
+      summary: Add a user to a team (admin, idempotent)
+      description: Writes the OpenFGA tuple `user:<id> member team:<id>`. Emits `app.tunako.id.team.member.added`.
+      responses:
+        "204": { description: The user is a member. }
+        "403": { description: Not an admin. }
+        "404": { description: Unknown team or user. }
+    delete:
+      operationId: removeTeamMember
+      summary: Remove a user from a team (admin, idempotent)
+      description: Emits `app.tunako.id.team.member.removed`.
+      responses:
+        "204": { description: The user is not a member. }
+        "403": { description: Not an admin. }
+        "404": { description: Unknown team. }
+  /scim/v2/ServiceProviderConfig:
+    get:
+      operationId: scimServiceProviderConfig
+      summary: SCIM capabilities (patch supported, bulk and sort not)
+      security: [{ scim: [] }]
+      responses:
+        "200":
+          {
+            description: The SCIM ServiceProviderConfig resource.,
+            content: { application/scim+json: { schema: { type: object } } },
+          }
+  /scim/v2/Users:
+    get:
+      operationId: scimListUsers
+      summary: List users (SCIM, `filter=userName eq "..."` supported)
+      security: [{ scim: [] }]
+      parameters:
+        - { name: filter, in: query, schema: { type: string } }
+        - { name: startIndex, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: count, in: query, schema: { type: integer, minimum: 0, default: 100 } }
+      responses:
+        "200":
+          {
+            description: A SCIM ListResponse of User resources.,
+            content: { application/scim+json: { schema: { type: object } } },
+          }
+    post:
+      operationId: scimCreateUser
+      summary: Create a user (SCIM); same effect and event as `POST /api/users`
+      security: [{ scim: [] }]
+      requestBody: { required: true, content: { application/scim+json: { schema: { type: object } } } }
+      responses:
+        "201":
+          { description: The SCIM User., content: { application/scim+json: { schema: { type: object } } } }
+        "409": { description: userName already exists. }
+  /scim/v2/Users/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: scimGetUser
+      summary: One user (SCIM)
+      security: [{ scim: [] }]
+      responses:
+        "200":
+          { description: The SCIM User., content: { application/scim+json: { schema: { type: object } } } }
+        "404": { description: Unknown user. }
+    put:
+      operationId: scimReplaceUser
+      summary: Replace a user (SCIM); `active` false disables, true enables
+      security: [{ scim: [] }]
+      requestBody: { required: true, content: { application/scim+json: { schema: { type: object } } } }
+      responses:
+        "200":
+          { description: The SCIM User., content: { application/scim+json: { schema: { type: object } } } }
+    patch:
+      operationId: scimPatchUser
+      summary: Patch a user (SCIM PatchOp, the `active` and name attributes)
+      security: [{ scim: [] }]
+      requestBody: { required: true, content: { application/scim+json: { schema: { type: object } } } }
+      responses:
+        "200":
+          { description: The SCIM User., content: { application/scim+json: { schema: { type: object } } } }
+    delete:
+      operationId: scimDeleteUser
+      summary: Disable a user (SCIM); a user is never erased
+      security: [{ scim: [] }]
+      responses:
+        "204": { description: Disabled. }
+  /scim/v2/Groups:
+    get:
+      operationId: scimListGroups
+      summary: List groups, the teams (SCIM)
+      security: [{ scim: [] }]
+      responses:
+        "200":
+          {
+            description: A SCIM ListResponse of Group resources.,
+            content: { application/scim+json: { schema: { type: object } } },
+          }
+    post:
+      operationId: scimCreateGroup
+      summary: Create a team with its members (SCIM)
+      security: [{ scim: [] }]
+      requestBody: { required: true, content: { application/scim+json: { schema: { type: object } } } }
+      responses:
+        "201":
+          { description: The SCIM Group., content: { application/scim+json: { schema: { type: object } } } }
+  /scim/v2/Groups/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: scimGetGroup
+      summary: One team (SCIM)
+      security: [{ scim: [] }]
+      responses:
+        "200":
+          { description: The SCIM Group., content: { application/scim+json: { schema: { type: object } } } }
+        "404": { description: Unknown team. }
+    patch:
+      operationId: scimPatchGroup
+      summary: Add or remove members, or rename (SCIM PatchOp)
+      security: [{ scim: [] }]
+      requestBody: { required: true, content: { application/scim+json: { schema: { type: object } } } }
+      responses:
+        "200":
+          { description: The SCIM Group., content: { application/scim+json: { schema: { type: object } } } }
+    delete:
+      operationId: scimDeleteGroup
+      summary: Delete a team (SCIM)
+      security: [{ scim: [] }]
+      responses:
+        "204": { description: Deleted. }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    scim: { type: http, scheme: bearer, description: Long-lived SCIM token created by an admin. }
   schemas:
     Health:
       type: object
       properties: { status: { const: ok }, app: { type: string } }
     User:
       type: object
+      description: "`id`, `name` and `email` are the proof-of-concept shape and stay required."
       required: [id, name, email]
       properties:
         id: { type: string, examples: [alice] }
+        urn: { type: string, examples: ["urn:tunako:acme:id:user:alice"] }
         name: { type: string, examples: [Alice Martin] }
         email: { type: string, examples: [alice@acme.example] }
+        role: { enum: [member, admin] }
+        disabled: { type: boolean, default: false }
+        teamIds: { type: array, items: { type: string } }
+    NewUser:
+      type: object
+      required: [name, email]
+      properties:
+        id: { type: string, description: Optional stable id (a slug); generated when absent. }
+        name: { type: string, minLength: 1 }
+        email: { type: string, format: email }
+        role: { enum: [member, admin], default: member }
+    Team:
+      type: object
+      required: [id, urn, name]
+      properties:
+        id: { type: string }
+        urn: { type: string, examples: ["urn:tunako:acme:id:team:sales"] }
+        name: { type: string }
+        memberCount: { type: integer, minimum: 0 }

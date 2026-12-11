@@ -1,0 +1,112 @@
+openapi: 3.1.0
+info:
+  title: Tunako Home API
+  version: 2026.12.2
+  description: |
+    Home is the landing page. It owns almost nothing: the "For you" list, search and links come from the hub
+    (`hub.yaml`), people from ID, and each widget calls the app it shows. Home's own small API stores two
+    per-user preferences: which apps the user pinned in their bar, and the layout of their dashboard.
+
+    Both belong to the caller; there is no way to read or write another user's. Home has no URN types, so it
+    publishes no events and `GET /api/refs/describe` always answers 404 `{ urn, missing: true }`
+    (it is served only so the card contract is uniform across apps).
+servers:
+  - url: http://localhost:5111
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          {
+            description: Alive.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
+          }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/me/pins:
+    get:
+      operationId: getPins
+      summary: The apps the user pinned, in order
+      responses:
+        "200":
+          description: App ids. Empty until the user pins one; the web then shows every enabled app.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Pins" } } }
+    put:
+      operationId: setPins
+      summary: Replace the pinned apps (idempotent)
+      description: An app that is not enabled in this organization is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Pins" }
+      responses:
+        "200":
+          description: The saved list.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Pins" } } }
+        "400": { description: "Unknown or disabled app, or a duplicate." }
+  /api/me/layout:
+    get:
+      operationId: getLayout
+      summary: The dashboard layout
+      responses:
+        "200":
+          description: The saved layout, or the default one when the user never saved any.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Layout" } } }
+    put:
+      operationId: setLayout
+      summary: Replace the dashboard layout (idempotent)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Layout" }
+      responses:
+        "200":
+          description: The saved layout.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Layout" } } }
+        "400": { description: "Invalid layout (duplicate widget id, unknown size)." }
+    delete:
+      operationId: resetLayout
+      summary: Forget the saved layout, back to the default
+      responses:
+        "204": { description: Reset. }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Health:
+      type: object
+      properties: { status: { const: ok }, app: { type: string } }
+    Pins:
+      type: object
+      required: [apps]
+      properties:
+        apps:
+          type: array
+          description: App ids in display order (the ids of `@tunako/contracts` APP_IDS).
+          items: { type: string, examples: [drive] }
+    Layout:
+      type: object
+      required: [widgets]
+      properties:
+        widgets:
+          type: array
+          description: Top to bottom, left to right.
+          items: { $ref: "#/components/schemas/Widget" }
+    Widget:
+      type: object
+      required: [id, kind, size]
+      properties:
+        id: { type: string, description: Unique in the layout. }
+        kind:
+          type: string
+          description: What it shows, for example `for-you`, `tasks`, `recent-files`, `arrivals`. Unknown kinds are skipped by the web.
+          examples: [for-you]
+        size: { enum: [small, medium, large] }
+        config: { type: object, additionalProperties: true, description: Settings of that kind of widget. }

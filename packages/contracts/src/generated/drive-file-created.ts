@@ -14,6 +14,10 @@ size: number
  */
 textContent?: string
 /**
+ * The folder the file was created in. Absent for a file at the root.
+ */
+folderUrn?: string
+/**
  * URNs an event cites. The hub records each one as an edge subject --rel--> urn.
  */
 refs: {

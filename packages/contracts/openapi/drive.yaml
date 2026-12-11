@@ -1,11 +1,22 @@
 openapi: 3.1.0
 info:
   title: Tunako Drive API
-  version: 0.1.0
+  version: 2026.12.2
   description: |
-    Files, stored in Postgres. The owner and the users a file is shared with can view it
-    (OpenFGA `viewer` = owner or reader). Creating emits `app.tunako.drive.file.created` (with the first
-    4096 characters of a text file as `textContent`), sharing emits `app.tunako.drive.file.shared`.
+    Folders and files. Folders form a tree (a folder has one parent, null at the root). Files have versions:
+    uploading new content adds a version, old ones stay downloadable. Content is stored by Drive (Postgres
+    for text, object storage for the rest); the API never returns a storage location.
+
+    Access is OpenFGA. `folder` and `file` have `owner` (a user) and `reader` (a user, or a team through
+    `team:<id>#member`); `viewer` = owner or reader or the viewer of the parent folder, so sharing a folder
+    shares everything below it. Only an owner may share, move or delete. A file at the root is shared only
+    by its own tuples.
+
+    Events (outbox): `app.tunako.drive.folder.created`, `app.tunako.drive.file.created` (with `folderUrn`
+    and, for a text file, the first 4096 characters as `textContent`), `.file.updated` (a new version or a
+    rename), `.file.moved`, `.file.shared` (one per user the file is shared with; a share with a team writes
+    the tuple but publishes no `file.shared`, since that event names a user), and `.deleted` for a file or a
+    folder (deleting a folder deletes what is inside, one `.deleted` each).
 servers:
   - url: http://localhost:5103
 security:
@@ -24,10 +35,134 @@ paths:
           }
   /api/refs/describe:
     $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/folders:
+    get:
+      operationId: listFolders
+      summary: The folders directly inside a folder (the root when `parentId` is absent) the user may view
+      parameters:
+        - { name: parentId, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Folders, by name.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Folder" } } } }
+    post:
+      operationId: createFolder
+      summary: Create a folder
+      description: Emits `app.tunako.drive.folder.created`. The caller becomes the owner.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1 }
+                parentId: { type: [string, "null"], description: Null or absent for the root. }
+      responses:
+        "201":
+          description: The created folder.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Folder" } } }
+        "403": { description: The user may not view the parent. }
+        "404": { description: Unknown parent. }
+  /api/folders/tree:
+    get:
+      operationId: getFolderTree
+      summary: Every folder the user may view, nested (for the sidebar)
+      responses:
+        "200":
+          description: The roots, each with its `children`.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/FolderNode" } } },
+            }
+  /api/folders/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getFolder
+      summary: Folder metadata
+      responses:
+        "200":
+          description: The folder.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Folder" } } }
+        "403": { description: The user may not view the folder. }
+        "404": { description: Unknown folder. }
+    patch:
+      operationId: updateFolder
+      summary: Rename a folder, or move it under another (owner)
+      description: Moving a folder into itself or one of its descendants is a 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1 }
+                parentId: { type: [string, "null"] }
+      responses:
+        "200":
+          description: The folder.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Folder" } } }
+        "400": { description: The move would make a cycle. }
+        "403": { description: Only the owner may change it. }
+        "404": { description: Unknown folder. }
+    delete:
+      operationId: deleteFolder
+      summary: Delete a folder and everything in it (owner)
+      responses:
+        "204": { description: Deleted. }
+        "403": { description: Only the owner may delete. }
+        "404": { description: Unknown folder. }
+  /api/folders/{id}/shares:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listFolderShares
+      summary: Who a folder is shared with (owner)
+      responses:
+        "200":
+          description: Shares.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Share" } } } }
+        "403": { description: Only the owner may list shares. }
+    post:
+      operationId: shareFolder
+      summary: Share a folder, and what is inside it, with a user or a team (owner, idempotent)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShareRequest" }
+      responses:
+        "204": { description: Shared. }
+        "403": { description: Only the owner may share. }
+        "404": { description: Unknown folder. }
+    delete:
+      operationId: unshareFolder
+      summary: Stop sharing a folder with a user or a team (owner, idempotent)
+      parameters:
+        - { name: userId, in: query, schema: { type: string } }
+        - { name: teamId, in: query, schema: { type: string } }
+      responses:
+        "204": { description: Not shared any more. }
+        "400": { description: Exactly one of `userId` and `teamId` is required. }
+        "403": { description: Only the owner may unshare. }
   /api/files:
     get:
       operationId: listFiles
-      summary: Files the user may view (OpenFGA listObjects viewer)
+      summary: Files the user may view, optionally those directly inside one folder
+      parameters:
+        - {
+            name: folderId,
+            in: query,
+            schema: { type: string },
+            description: "Only the files directly in this folder; `root` for the root.",
+          }
+        - { name: q, in: query, schema: { type: string }, description: Match on the name. }
       responses:
         "200":
           description: Files, newest first.
@@ -35,7 +170,7 @@ paths:
             { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/File" } } } }
     post:
       operationId: createFile
-      summary: Create a text file
+      summary: Create a text file (JSON; the proof-of-concept call, now with a folder)
       requestBody:
         required: true
         content:
@@ -47,12 +182,36 @@ paths:
                 name: { type: string, minLength: 1 }
                 content: { type: string, description: Text content. }
                 mimeType: { type: string, default: text/plain }
+                folderId: { type: string }
       responses:
         "201":
           {
-            description: The created file.,
+            description: The created file (version 1).,
             content: { application/json: { schema: { $ref: "#/components/schemas/File" } } },
           }
+        "403": { description: The user may not view the folder. }
+  /api/files/upload:
+    post:
+      operationId: uploadFile
+      summary: Upload a file of any type (multipart)
+      description: Emits `app.tunako.drive.file.created`. The name defaults to the uploaded file name.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                name: { type: string }
+                folderId: { type: string }
+      responses:
+        "201":
+          description: The created file (version 1).
+          content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
+        "403": { description: The user may not view the folder. }
+        "413": { description: The file is too large. }
   /api/files/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -67,34 +226,157 @@ paths:
           }
         "403": { description: The user may not view the file. }
         "404": { description: Unknown file. }
-  /api/files/{id}/content:
-    parameters:
-      - { name: id, in: path, required: true, schema: { type: string } }
-    get:
-      operationId: getFileContent
-      summary: File content
-      responses:
-        "200": { description: The raw content., content: { text/plain: { schema: { type: string } } } }
-        "403": { description: The user may not view the file. }
-        "404": { description: Unknown file. }
-  /api/files/{id}/share:
-    parameters:
-      - { name: id, in: path, required: true, schema: { type: string } }
-    post:
-      operationId: shareFile
-      summary: Share a file with a user (owner only)
+    patch:
+      operationId: renameFile
+      summary: Rename a file (owner)
+      description: Emits `app.tunako.drive.file.updated` with the unchanged `version`.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [userId]
-              properties: { userId: { type: string } }
+              required: [name]
+              properties: { name: { type: string, minLength: 1 } }
       responses:
-        "204": { description: Shared (idempotent). }
+        "200":
+          description: The file.
+          content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
+        "403": { description: Only the owner may rename. }
+        "404": { description: Unknown file. }
+    delete:
+      operationId: deleteFile
+      summary: Delete a file and all its versions (owner)
+      responses:
+        "204": { description: Deleted. }
+        "403": { description: Only the owner may delete. }
+        "404": { description: Unknown file. }
+  /api/files/{id}/content:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getFileContent
+      summary: Content of the latest version of a text file (the proof-of-concept call)
+      responses:
+        "200": { description: The raw content., content: { text/plain: { schema: { type: string } } } }
+        "403": { description: The user may not view the file. }
+        "404": { description: Unknown file. }
+  /api/files/{id}/download:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: downloadFile
+      summary: Download the latest version
+      responses:
+        "200":
+          description: The bytes, with a `Content-Disposition` attachment header.
+          content: { application/octet-stream: { schema: { type: string, format: binary } } }
+        "403": { description: The user may not view the file. }
+        "404": { description: Unknown file. }
+  /api/files/{id}/versions:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listFileVersions
+      summary: The versions of a file, newest first
+      responses:
+        "200":
+          description: Versions.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/FileVersion" } } },
+            }
+        "403": { description: The user may not view the file. }
+        "404": { description: Unknown file. }
+    post:
+      operationId: uploadFileVersion
+      summary: Upload a new version (owner)
+      description: Emits `app.tunako.drive.file.updated` with the new `version`.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties: { file: { type: string, format: binary } }
+      responses:
+        "201":
+          description: The file, `version` incremented.
+          content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
+        "403": { description: Only the owner may upload a version. }
+        "404": { description: Unknown file. }
+  /api/files/{id}/versions/{version}/download:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      operationId: downloadFileVersion
+      summary: Download one version
+      responses:
+        "200":
+          description: The bytes.
+          content: { application/octet-stream: { schema: { type: string, format: binary } } }
+        "403": { description: The user may not view the file. }
+        "404": { description: Unknown file or version. }
+  /api/files/{id}/move:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: moveFile
+      summary: Move a file to another folder (owner)
+      description: Rewrites the file's `parent` tuple. Emits `app.tunako.drive.file.moved`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [folderId]
+              properties:
+                { folderId: { type: [string, "null"], description: Target folder; null for the root. } }
+      responses:
+        "200":
+          description: The file.
+          content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
+        "403": { description: "Only the owner may move, or the user may not view the target folder." }
+        "404": { description: Unknown file or folder. }
+  /api/files/{id}/shares:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listFileShares
+      summary: Who a file is shared with directly (owner)
+      responses:
+        "200":
+          description: Shares.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Share" } } } }
+        "403": { description: Only the owner may list shares. }
+    post:
+      operationId: shareFile
+      summary: Share a file with a user or a team (owner, idempotent)
+      description: A user share emits `app.tunako.drive.file.shared`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShareRequest" }
+      responses:
+        "204": { description: Shared. }
         "403": { description: Only the owner may share. }
         "404": { description: Unknown file. }
+    delete:
+      operationId: unshareFile
+      summary: Stop sharing a file with a user or a team (owner, idempotent)
+      parameters:
+        - { name: userId, in: query, schema: { type: string } }
+        - { name: teamId, in: query, schema: { type: string } }
+      responses:
+        "204": { description: Not shared any more. }
+        "400": { description: Exactly one of `userId` and `teamId` is required. }
+        "403": { description: Only the owner may unshare. }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -102,14 +384,64 @@ components:
     Health:
       type: object
       properties: { status: { const: ok }, app: { type: string } }
+    Folder:
+      type: object
+      required: [id, urn, name, parentId, ownerId, createdAt]
+      properties:
+        id: { type: string }
+        urn: { type: string, examples: ["urn:tunako:acme:drive:folder:7a1b..."] }
+        name: { type: string }
+        parentId: { type: [string, "null"] }
+        ownerId: { type: string }
+        createdAt: { type: string, format: date-time }
+    FolderNode:
+      type: object
+      required: [folder, children]
+      properties:
+        folder: { $ref: "#/components/schemas/Folder" }
+        children: { type: array, items: { $ref: "#/components/schemas/FolderNode" } }
     File:
       type: object
       required: [id, urn, name, ownerId, mimeType, size, createdAt]
+      description: The proof-of-concept fields are unchanged; `folderId`, `version` and `updatedAt` are new.
       properties:
         id: { type: string }
         urn: { type: string, examples: ["urn:tunako:acme:drive:file:5f0c..."] }
         name: { type: string }
         ownerId: { type: string }
         mimeType: { type: string }
+        size: { type: integer, minimum: 0, description: Bytes of the latest version. }
+        folderId: { type: [string, "null"] }
+        version: { type: integer, minimum: 1, description: The latest version number. }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    FileVersion:
+      type: object
+      required: [version, size, createdAt, createdBy]
+      properties:
+        version: { type: integer, minimum: 1 }
         size: { type: integer, minimum: 0 }
         createdAt: { type: string, format: date-time }
+        createdBy: { type: string }
+    ShareRequest:
+      type: object
+      description: Exactly one of `userId` and `teamId`.
+      oneOf:
+        - {
+            type: object,
+            required: [userId],
+            properties: { userId: { type: string } },
+            additionalProperties: false,
+          }
+        - {
+            type: object,
+            required: [teamId],
+            properties: { teamId: { type: string } },
+            additionalProperties: false,
+          }
+    Share:
+      type: object
+      required: [kind, id]
+      properties:
+        kind: { enum: [user, team] }
+        id: { type: string }

@@ -1,0 +1,254 @@
+openapi: 3.1.0
+info:
+  title: Tunako People API
+  version: 2026.12.2
+  description: |
+    The employee directory: who works here, in which team, reporting to whom, since when. An employee is an
+    object with a URN (`urn:tunako:<org>:people:employee:<id>`) and is not the same thing as a user: an
+    employee may have no account yet (`userId` null), and a user may have no employee record. When the two
+    exist, `userId` links them.
+
+    Every employee is viewable by every member of the organization (OpenFGA `viewer` = member of the `org`
+    relation). Reading is open to members; writing needs the `hr` or `admin` role.
+
+    Events (outbox): `app.tunako.people.employee.joined` when a record is created, `.updated` with `changed`
+    when it is edited, `.left` when `leave` is called, `.deleted` when a record created by mistake is
+    erased. People consumes `app.tunako.id.user.created` to fill `userId` by email, and the ID team events
+    to keep `teamUrn` in sync.
+servers:
+  - url: http://localhost:5113
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          {
+            description: Alive.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
+          }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/employees:
+    get:
+      operationId: listEmployees
+      summary: Employees, by name
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: "Match on name, job title or email." }
+        - { name: status, in: query, schema: { enum: [current, former, all], default: current } }
+        - { name: teamUrn, in: query, schema: { type: string } }
+        - {
+            name: managerId,
+            in: query,
+            schema: { type: string },
+            description: Direct reports of this employee.,
+          }
+      responses:
+        "200":
+          description: Employees.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Employee" } } },
+            }
+    post:
+      operationId: createEmployee
+      summary: Add an employee (hr, admin)
+      description: Emits `app.tunako.people.employee.joined`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewEmployee" }
+      responses:
+        "201":
+          description: The created employee.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
+        "400": { description: "Invalid body, or `managerId` would make a cycle in the org chart." }
+        "403": { description: Not hr or admin. }
+  /api/employees/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getEmployee
+      summary: One employee
+      responses:
+        "200":
+          description: The employee.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
+        "404": { description: Unknown employee. }
+    patch:
+      operationId: updateEmployee
+      summary: Edit an employee (hr, admin)
+      description: Emits `app.tunako.people.employee.updated` with `changed` listing the fields.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmployeePatch" }
+      responses:
+        "200":
+          description: The employee.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
+        "400": { description: "Invalid body, or `managerId` would make a cycle." }
+        "403": { description: Not hr or admin. }
+        "404": { description: Unknown employee. }
+    delete:
+      operationId: deleteEmployee
+      summary: Erase a record created by mistake (hr, admin)
+      description: Emits `app.tunako.people.employee.deleted`. Someone who really left is `leave`, not deleted.
+      responses:
+        "204": { description: Deleted. }
+        "403": { description: Not hr or admin. }
+        "404": { description: Unknown employee. }
+  /api/employees/{id}/leave:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: employeeLeaves
+      summary: Record a departure (hr, admin)
+      description: |
+        Sets `endDate` and emits `app.tunako.people.employee.left` once (a second call with the same date
+        changes nothing). Direct reports are reassigned to the leaver's manager.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endDate]
+              properties: { endDate: { type: string, format: date } }
+      responses:
+        "200":
+          description: The employee, with `endDate`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
+        "403": { description: Not hr or admin. }
+        "404": { description: Unknown employee. }
+  /api/employees/{id}/reports:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listDirectReports
+      summary: The direct reports of an employee
+      responses:
+        "200":
+          description: Current employees whose manager is `id`.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Employee" } } },
+            }
+        "404": { description: Unknown employee. }
+  /api/arrivals:
+    get:
+      operationId: listArrivals
+      summary: Employees who start in a window (default the next 30 days), by start date
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: Default today. }
+        - {
+            name: to,
+            in: query,
+            schema: { type: string, format: date },
+            description: Default from + 30 days.,
+          }
+      responses:
+        "200":
+          description: Employees.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Employee" } } },
+            }
+  /api/departures:
+    get:
+      operationId: listDepartures
+      summary: Employees who leave in a window (default the next 30 days), by end date
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: Default today. }
+        - {
+            name: to,
+            in: query,
+            schema: { type: string, format: date },
+            description: Default from + 30 days.,
+          }
+      responses:
+        "200":
+          description: Employees.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Employee" } } },
+            }
+  /api/orgchart:
+    get:
+      operationId: getOrgChart
+      summary: The org chart, as a tree of current employees
+      parameters:
+        - {
+            name: root,
+            in: query,
+            schema: { type: string },
+            description: Employee id to start from; the whole organization when absent.,
+          }
+        - {
+            name: depth,
+            in: query,
+            schema: { type: integer, minimum: 1 },
+            description: Levels to return; all when absent.,
+          }
+      responses:
+        "200":
+          description: The roots (employees with no manager, or `root`), each with its `reports`.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/OrgNode" } } } }
+        "404": { description: Unknown `root`. }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Health:
+      type: object
+      properties: { status: { const: ok }, app: { type: string } }
+    Employee:
+      type: object
+      required: [id, urn, userId, name, jobTitle, teamUrn, managerId, startDate, endDate]
+      properties:
+        id: { type: string }
+        urn: { type: string, examples: ["urn:tunako:acme:people:employee:5f0c..."] }
+        userId:
+          { type: [string, "null"], description: The ID user of this employee; null without an account. }
+        name: { type: string }
+        email: { type: [string, "null"] }
+        jobTitle: { type: string }
+        teamUrn: { type: [string, "null"], description: An `id:team` URN. }
+        managerId: { type: [string, "null"], description: An employee id; null at the top. }
+        startDate: { type: string, format: date }
+        endDate: { type: [string, "null"], format: date, description: Null while the employee works here. }
+    NewEmployee:
+      type: object
+      required: [name, jobTitle, startDate]
+      properties:
+        name: { type: string, minLength: 1 }
+        email: { type: string, format: email }
+        userId: { type: string }
+        jobTitle: { type: string }
+        teamUrn: { type: string }
+        managerId: { type: string }
+        startDate: { type: string, format: date }
+    EmployeePatch:
+      type: object
+      description: Any of these; `null` clears `userId`, `teamUrn` and `managerId`.
+      properties:
+        name: { type: string, minLength: 1 }
+        email: { type: [string, "null"] }
+        userId: { type: [string, "null"] }
+        jobTitle: { type: string }
+        teamUrn: { type: [string, "null"] }
+        managerId: { type: [string, "null"] }
+        startDate: { type: string, format: date }
+    OrgNode:
+      type: object
+      required: [employee, reports]
+      properties:
+        employee: { $ref: "#/components/schemas/Employee" }
+        reports: { type: array, items: { $ref: "#/components/schemas/OrgNode" } }

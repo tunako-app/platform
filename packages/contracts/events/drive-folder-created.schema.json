@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/drive-folder-created.schema.json",
+  "title": "DriveFolderCreatedData",
+  "description": "Data of app.tunako.drive.folder.created.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["folderUrn", "name", "parentUrn", "ownerId", "refs"],
+  "properties": {
+    "folderUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "parentUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The parent folder. Null for a folder at the root."
+    },
+    "ownerId": {
+      "type": "string"
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

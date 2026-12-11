@@ -9,7 +9,7 @@ info:
     preview, and must not be able to tell whether it exists.
 servers:
   - url: http://localhost:5101
-    description: Any app (chat 4101, tasks 4102, drive 4103) implements this path.
+    description: Any app implements this path for its own URN types (chat message and channel, tasks task, drive file and folder, id user and team, people employee).
 paths:
   /api/refs/describe:
     get:

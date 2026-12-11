@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/drive-file-updated.schema.json",
+  "title": "DriveFileUpdatedData",
+  "description": "Data of app.tunako.drive.file.updated.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fileUrn", "version", "name", "refs"],
+  "properties": {
+    "fileUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The new version number (1 is the first upload)."
+    },
+    "name": {
+      "type": "string"
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

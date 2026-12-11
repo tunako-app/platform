@@ -45,6 +45,17 @@ describe('urn', () => {
       object: 'channel:direction',
       relation: 'member',
     });
+    expect(fgaObjectOf('urn:tunako:acme:drive:folder:f1')).toEqual({
+      object: 'folder:f1',
+      relation: 'viewer',
+    });
+    expect(fgaObjectOf('urn:tunako:acme:people:employee:e1')).toEqual({
+      object: 'employee:e1',
+      relation: 'viewer',
+    });
+    expect(fgaObjectOf('urn:tunako:acme:id:team:t1')).toEqual({ object: 'team:t1', relation: 'member' });
+    // A user is a subject, not a viewable object.
+    expect(fgaObjectOf('urn:tunako:acme:id:user:alice')).toBeNull();
     expect(fgaObjectOf('nope')).toBeNull();
   });
 

@@ -93,6 +93,50 @@ export const schemas = {
         "maxLength": 4096,
         "description": "First 4 KB of a text file, for search indexing."
       },
+      "folderUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The folder the file was created in. Absent for a file at the root."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "drive-file-moved": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/drive-file-moved.schema.json",
+    "title": "DriveFileMovedData",
+    "description": "Data of app.tunako.drive.file.moved.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "fileUrn",
+      "fromFolderUrn",
+      "toFolderUrn",
+      "refs"
+    ],
+    "properties": {
+      "fileUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "fromFolderUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "Null when the file was at the root."
+      },
+      "toFolderUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "Null when the file moves to the root."
+      },
       "refs": {
         "$ref": "refs.schema.json"
       }
@@ -118,6 +162,75 @@ export const schemas = {
       "userId": {
         "type": "string",
         "description": "The user the file was shared with."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "drive-file-updated": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/drive-file-updated.schema.json",
+    "title": "DriveFileUpdatedData",
+    "description": "Data of app.tunako.drive.file.updated.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "fileUrn",
+      "version",
+      "name",
+      "refs"
+    ],
+    "properties": {
+      "fileUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The new version number (1 is the first upload)."
+      },
+      "name": {
+        "type": "string"
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "drive-folder-created": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/drive-folder-created.schema.json",
+    "title": "DriveFolderCreatedData",
+    "description": "Data of app.tunako.drive.folder.created.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "folderUrn",
+      "name",
+      "parentUrn",
+      "ownerId",
+      "refs"
+    ],
+    "properties": {
+      "folderUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "name": {
+        "type": "string"
+      },
+      "parentUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The parent folder. Null for a folder at the root."
+      },
+      "ownerId": {
+        "type": "string"
       },
       "refs": {
         "$ref": "refs.schema.json"
@@ -159,8 +272,8 @@ export const schemas = {
       },
       "type": {
         "type": "string",
-        "pattern": "^app\\.tunako\\.[a-z]+\\.[a-z]+\\.[a-z]+$",
-        "description": "app.tunako.<app>.<type>.<verb>. The listed types have their own data schema (see asyncapi.yaml); `.deleted` is a convention open to every app, see deleted.schema.json."
+        "pattern": "^app\\.tunako\\.[a-z]+\\.[a-z]+(\\.[a-z]+)?\\.[a-z]+$",
+        "description": "app.tunako.<app>.<type>.<verb>, or app.tunako.<app>.<type>.<subtype>.<verb> (id.team.member.added). The listed types have their own data schema (see asyncapi.yaml); `.deleted` is a convention open to every app, see deleted.schema.json."
       },
       "subject": {
         "type": "string",
@@ -184,6 +297,323 @@ export const schemas = {
       },
       "data": {
         "type": "object"
+      }
+    }
+  },
+  "id-team-created": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/id-team-created.schema.json",
+    "title": "IdTeamCreatedData",
+    "description": "Data of app.tunako.id.team.created.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "teamUrn",
+      "name",
+      "refs"
+    ],
+    "properties": {
+      "teamUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "name": {
+        "type": "string"
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "id-team-member-added": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/id-team-member-added.schema.json",
+    "title": "IdTeamMemberAddedData",
+    "description": "Data of app.tunako.id.team.member.added.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "teamUrn",
+      "userId",
+      "refs"
+    ],
+    "properties": {
+      "teamUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "userId": {
+        "type": "string",
+        "description": "The user who joined the team."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "id-team-member-removed": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/id-team-member-removed.schema.json",
+    "title": "IdTeamMemberRemovedData",
+    "description": "Data of app.tunako.id.team.member.removed.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "teamUrn",
+      "userId",
+      "refs"
+    ],
+    "properties": {
+      "teamUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "userId": {
+        "type": "string",
+        "description": "The user who left the team."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "id-user-created": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/id-user-created.schema.json",
+    "title": "IdUserCreatedData",
+    "description": "Data of app.tunako.id.user.created.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "userUrn",
+      "userId",
+      "name",
+      "email",
+      "refs"
+    ],
+    "properties": {
+      "userUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "userId": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "email": {
+        "type": "string"
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "id-user-disabled": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/id-user-disabled.schema.json",
+    "title": "IdUserDisabledData",
+    "description": "Data of app.tunako.id.user.disabled.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "userUrn",
+      "userId",
+      "refs"
+    ],
+    "properties": {
+      "userUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "userId": {
+        "type": "string"
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "id-user-enabled": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/id-user-enabled.schema.json",
+    "title": "IdUserEnabledData",
+    "description": "Data of app.tunako.id.user.enabled.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "userUrn",
+      "userId",
+      "refs"
+    ],
+    "properties": {
+      "userUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "userId": {
+        "type": "string"
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "id-user-updated": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/id-user-updated.schema.json",
+    "title": "IdUserUpdatedData",
+    "description": "Data of app.tunako.id.user.updated.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "userUrn",
+      "userId",
+      "changed",
+      "refs"
+    ],
+    "properties": {
+      "userUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "userId": {
+        "type": "string"
+      },
+      "changed": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Names of the fields that changed."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "people-employee-joined": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/people-employee-joined.schema.json",
+    "title": "PeopleEmployeeJoinedData",
+    "description": "Data of app.tunako.people.employee.joined.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "employeeUrn",
+      "userId",
+      "name",
+      "jobTitle",
+      "teamUrn",
+      "managerId",
+      "startDate",
+      "refs"
+    ],
+    "properties": {
+      "employeeUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "userId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The ID user of this employee. Null until the employee has an account."
+      },
+      "name": {
+        "type": "string"
+      },
+      "jobTitle": {
+        "type": "string"
+      },
+      "teamUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The ID team the employee belongs to. Null when none."
+      },
+      "managerId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Id of the manager (an employee id). Null for the top of the org chart."
+      },
+      "startDate": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "description": "First day, YYYY-MM-DD (a calendar day, no time zone)."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "people-employee-left": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/people-employee-left.schema.json",
+    "title": "PeopleEmployeeLeftData",
+    "description": "Data of app.tunako.people.employee.left.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "employeeUrn",
+      "userId",
+      "endDate",
+      "refs"
+    ],
+    "properties": {
+      "employeeUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "userId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The ID user of this employee. Null when the employee never had an account."
+      },
+      "endDate": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "description": "Last day, YYYY-MM-DD (a calendar day, no time zone)."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "people-employee-updated": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/people-employee-updated.schema.json",
+    "title": "PeopleEmployeeUpdatedData",
+    "description": "Data of app.tunako.people.employee.updated.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "employeeUrn",
+      "changed",
+      "refs"
+    ],
+    "properties": {
+      "employeeUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "changed": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Names of the fields that changed."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
       }
     }
   },

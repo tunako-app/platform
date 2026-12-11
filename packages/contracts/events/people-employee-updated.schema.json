@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/people-employee-updated.schema.json",
+  "title": "PeopleEmployeeUpdatedData",
+  "description": "Data of app.tunako.people.employee.updated.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["employeeUrn", "changed", "refs"],
+  "properties": {
+    "employeeUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "changed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Names of the fields that changed."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

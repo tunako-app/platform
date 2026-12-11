@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/id-team-member-added.schema.json",
+  "title": "IdTeamMemberAddedData",
+  "description": "Data of app.tunako.id.team.member.added.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["teamUrn", "userId", "refs"],
+  "properties": {
+    "teamUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "userId": {
+      "type": "string",
+      "description": "The user who joined the team."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}
