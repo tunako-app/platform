@@ -16,8 +16,22 @@ type task
   relations
     define org: [organization]
     define viewer: member from org
+type team
+  relations
+    define member: [user]
+type folder
+  relations
+    define parent: [folder]
+    define owner: [user]
+    define reader: [user, team#member]
+    define viewer: owner or reader or viewer from parent
 type file
   relations
+    define parent: [folder]
     define owner: [user]
-    define reader: [user]
-    define viewer: owner or reader
+    define reader: [user, team#member]
+    define viewer: owner or reader or viewer from parent
+type employee
+  relations
+    define org: [organization]
+    define viewer: member from org

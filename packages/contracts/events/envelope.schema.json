@@ -31,8 +31,8 @@
     },
     "type": {
       "type": "string",
-      "pattern": "^app\\.tunako\\.[a-z]+\\.[a-z]+\\.[a-z]+$",
-      "description": "app.tunako.<app>.<type>.<verb>. The listed types have their own data schema (see asyncapi.yaml); `.deleted` is a convention open to every app, see deleted.schema.json."
+      "pattern": "^app\\.tunako\\.[a-z]+\\.[a-z]+(\\.[a-z]+)?\\.[a-z]+$",
+      "description": "app.tunako.<app>.<type>.<verb>, or app.tunako.<app>.<type>.<subtype>.<verb> (id.team.member.added). The listed types have their own data schema (see asyncapi.yaml); `.deleted` is a convention open to every app, see deleted.schema.json."
     },
     "subject": {
       "type": "string",

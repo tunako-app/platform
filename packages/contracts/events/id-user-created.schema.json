@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/id-user-created.schema.json",
+  "title": "IdUserCreatedData",
+  "description": "Data of app.tunako.id.user.created.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["userUrn", "userId", "name", "email", "refs"],
+  "properties": {
+    "userUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "userId": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "email": {
+      "type": "string"
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

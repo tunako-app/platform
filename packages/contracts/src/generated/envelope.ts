@@ -14,7 +14,7 @@ id: string
  */
 source: string
 /**
- * app.tunako.<app>.<type>.<verb>. The listed types have their own data schema (see asyncapi.yaml); `.deleted` is a convention open to every app, see deleted.schema.json.
+ * app.tunako.<app>.<type>.<verb>, or app.tunako.<app>.<type>.<subtype>.<verb> (id.team.member.added). The listed types have their own data schema (see asyncapi.yaml); `.deleted` is a convention open to every app, see deleted.schema.json.
  */
 type: string
 /**

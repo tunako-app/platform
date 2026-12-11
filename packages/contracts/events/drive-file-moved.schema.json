@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/drive-file-moved.schema.json",
+  "title": "DriveFileMovedData",
+  "description": "Data of app.tunako.drive.file.moved.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fileUrn", "fromFolderUrn", "toFolderUrn", "refs"],
+  "properties": {
+    "fileUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "fromFolderUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "Null when the file was at the root."
+    },
+    "toFolderUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "Null when the file moves to the root."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

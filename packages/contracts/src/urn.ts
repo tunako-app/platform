@@ -36,12 +36,26 @@ export function formatUrn(parts: ParsedUrn): string {
   return `urn:tunako:${parts.org}:${parts.app}:${parts.type}:${parts.id}`;
 }
 
-/** The OpenFGA object (`file:<id>`) and the relation that means "may view" for a URN's type. */
+/** The URN types the platform knows today, by app. An app may add its own; these are the shared ones. */
+export const URN_TYPES = {
+  chat: ['channel', 'message'],
+  tasks: ['task'],
+  drive: ['file', 'folder'],
+  id: ['user', 'team'],
+  people: ['employee'],
+} as const;
+
+/**
+ * The OpenFGA object (`file:<id>`) and the relation that means "may view" for a URN's type, or null for
+ * a URN that is not a viewable object: a malformed one, and `id:user`. A user is a subject in the model,
+ * not an object with a `viewer` relation; the directory (`GET /api/users` on ID) is open to every member.
+ */
 export function fgaObjectOf(urn: string): { object: string; relation: string } | null {
   const p = parseUrn(urn);
-  if (!p) return null;
-  // Channels have no `viewer` relation in the model: being a member is what lets you see one.
-  return { object: `${p.type}:${p.id}`, relation: p.type === 'channel' ? 'member' : 'viewer' };
+  if (!p || (p.app === 'id' && p.type === 'user')) return null;
+  // Channels and teams have no `viewer` relation in the model: being a member is what lets you see one.
+  const isMembership = p.type === 'channel' || p.type === 'team';
+  return { object: `${p.type}:${p.id}`, relation: isMembership ? 'member' : 'viewer' };
 }
 
 export interface UrnUrlContext {

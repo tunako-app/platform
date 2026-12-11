@@ -5,9 +5,11 @@ info:
   description: |
     Every cross-app fact is an event on NATS JetStream (stream `TUNAKO`, subjects `tunako.>`), a
     CloudEvents 1.0 JSON envelope (events/envelope.schema.json) whose `data` is validated by the schema
-    of its `type`. Subject = `tunako.<app>.<type>.<verb>`. Producers use a transactional outbox
+    of its `type`. Subject = `tunako.<app>.<type>.<verb>` (`tunako.id.team.member.added` for a nested type). Producers use a transactional outbox
     (Nats-Msg-Id = event id); consumers are durable, ack explicitly and deduplicate on the event id.
     Every `data` (except `.deleted`) carries `refs`: the URNs the event cites (rel: mentions | source | attachment).
+    The ID, People and Drive apps add the user, team, employee and folder events below; their URNs are
+    `urn:tunako:<org>:id:user:<id>`, `id:team`, `people:employee` and `drive:folder`.
     Events are validated with Ajv on publish AND on consume (an invalid one is dropped and logged).
 defaultContentType: application/json
 servers:
@@ -37,6 +39,58 @@ channels:
     address: tunako.drive.file.shared
     messages:
       driveFileShared: { $ref: "#/components/messages/driveFileShared" }
+  idUserCreated:
+    address: tunako.id.user.created
+    messages:
+      idUserCreated: { $ref: "#/components/messages/idUserCreated" }
+  idUserUpdated:
+    address: tunako.id.user.updated
+    messages:
+      idUserUpdated: { $ref: "#/components/messages/idUserUpdated" }
+  idUserDisabled:
+    address: tunako.id.user.disabled
+    messages:
+      idUserDisabled: { $ref: "#/components/messages/idUserDisabled" }
+  idUserEnabled:
+    address: tunako.id.user.enabled
+    messages:
+      idUserEnabled: { $ref: "#/components/messages/idUserEnabled" }
+  idTeamCreated:
+    address: tunako.id.team.created
+    messages:
+      idTeamCreated: { $ref: "#/components/messages/idTeamCreated" }
+  idTeamMemberAdded:
+    address: tunako.id.team.member.added
+    messages:
+      idTeamMemberAdded: { $ref: "#/components/messages/idTeamMemberAdded" }
+  idTeamMemberRemoved:
+    address: tunako.id.team.member.removed
+    messages:
+      idTeamMemberRemoved: { $ref: "#/components/messages/idTeamMemberRemoved" }
+  peopleEmployeeJoined:
+    address: tunako.people.employee.joined
+    messages:
+      peopleEmployeeJoined: { $ref: "#/components/messages/peopleEmployeeJoined" }
+  peopleEmployeeUpdated:
+    address: tunako.people.employee.updated
+    messages:
+      peopleEmployeeUpdated: { $ref: "#/components/messages/peopleEmployeeUpdated" }
+  peopleEmployeeLeft:
+    address: tunako.people.employee.left
+    messages:
+      peopleEmployeeLeft: { $ref: "#/components/messages/peopleEmployeeLeft" }
+  driveFolderCreated:
+    address: tunako.drive.folder.created
+    messages:
+      driveFolderCreated: { $ref: "#/components/messages/driveFolderCreated" }
+  driveFileUpdated:
+    address: tunako.drive.file.updated
+    messages:
+      driveFileUpdated: { $ref: "#/components/messages/driveFileUpdated" }
+  driveFileMoved:
+    address: tunako.drive.file.moved
+    messages:
+      driveFileMoved: { $ref: "#/components/messages/driveFileMoved" }
 
   anyObjectDeleted:
     address: tunako.{app}.{type}.deleted
@@ -71,6 +125,58 @@ operations:
     action: send
     channel: { $ref: "#/channels/driveFileShared" }
     summary: Drive publishes a share (outbox).
+  idPublishesIdUserCreated:
+    action: send
+    channel: { $ref: "#/channels/idUserCreated" }
+    summary: ID publishes a created user (outbox).
+  idPublishesIdUserUpdated:
+    action: send
+    channel: { $ref: "#/channels/idUserUpdated" }
+    summary: ID publishes an updated user, `changed` names the fields (outbox).
+  idPublishesIdUserDisabled:
+    action: send
+    channel: { $ref: "#/channels/idUserDisabled" }
+    summary: ID publishes a disabled user (they can no longer sign in) (outbox).
+  idPublishesIdUserEnabled:
+    action: send
+    channel: { $ref: "#/channels/idUserEnabled" }
+    summary: ID publishes a re-enabled user (outbox).
+  idPublishesIdTeamCreated:
+    action: send
+    channel: { $ref: "#/channels/idTeamCreated" }
+    summary: ID publishes a created team (outbox).
+  idPublishesIdTeamMemberAdded:
+    action: send
+    channel: { $ref: "#/channels/idTeamMemberAdded" }
+    summary: ID publishes a team membership (the subject is the team) (outbox).
+  idPublishesIdTeamMemberRemoved:
+    action: send
+    channel: { $ref: "#/channels/idTeamMemberRemoved" }
+    summary: ID publishes the end of a team membership (the subject is the team) (outbox).
+  peoplePublishesPeopleEmployeeJoined:
+    action: send
+    channel: { $ref: "#/channels/peopleEmployeeJoined" }
+    summary: People publishes an arrival (outbox).
+  peoplePublishesPeopleEmployeeUpdated:
+    action: send
+    channel: { $ref: "#/channels/peopleEmployeeUpdated" }
+    summary: People publishes an updated employee, `changed` names the fields (outbox).
+  peoplePublishesPeopleEmployeeLeft:
+    action: send
+    channel: { $ref: "#/channels/peopleEmployeeLeft" }
+    summary: People publishes a departure (outbox).
+  drivePublishesDriveFolderCreated:
+    action: send
+    channel: { $ref: "#/channels/driveFolderCreated" }
+    summary: Drive publishes a created folder (outbox).
+  drivePublishesDriveFileUpdated:
+    action: send
+    channel: { $ref: "#/channels/driveFileUpdated" }
+    summary: Drive publishes a new file version (outbox).
+  drivePublishesDriveFileMoved:
+    action: send
+    channel: { $ref: "#/channels/driveFileMoved" }
+    summary: Drive publishes a moved file (null folder = root) (outbox).
   chatConsumesTaskCompleted:
     action: receive
     channel: { $ref: "#/channels/tasksTaskCompleted" }
@@ -82,7 +188,7 @@ operations:
   hubConsumesEverything:
     action: receive
     channel: { $ref: "#/channels/chatMessageCreated" }
-    summary: Hub (durables `hub-links` and `hub-search`) consumes every `tunako.>` event, the five channels here, to record edges and index objects.
+    summary: Hub (durables `hub-links` and `hub-search`) consumes every `tunako.>` event, every channel here, to record edges and index objects.
 
 components:
   messages:
@@ -125,7 +231,7 @@ components:
               data: { $ref: "events/tasks-task-completed.schema.json" }
     driveFileCreated:
       name: app.tunako.drive.file.created
-      title: A file was created
+      title: A file was created (`folderUrn` when it is in a folder)
       payload:
         allOf:
           - { $ref: "events/envelope.schema.json" }
@@ -141,3 +247,120 @@ components:
           - properties:
               type: { const: app.tunako.drive.file.shared }
               data: { $ref: "events/drive-file-shared.schema.json" }
+    idUserCreated:
+      name: app.tunako.id.user.created
+      title: A user was created
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.user.created }
+              data: { $ref: "events/id-user-created.schema.json" }
+    idUserUpdated:
+      name: app.tunako.id.user.updated
+      title: A user was updated
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.user.updated }
+              data: { $ref: "events/id-user-updated.schema.json" }
+    idUserDisabled:
+      name: app.tunako.id.user.disabled
+      title: A user was disabled
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.user.disabled }
+              data: { $ref: "events/id-user-disabled.schema.json" }
+    idUserEnabled:
+      name: app.tunako.id.user.enabled
+      title: A user was enabled again
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.user.enabled }
+              data: { $ref: "events/id-user-enabled.schema.json" }
+    idTeamCreated:
+      name: app.tunako.id.team.created
+      title: A team was created
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.team.created }
+              data: { $ref: "events/id-team-created.schema.json" }
+    idTeamMemberAdded:
+      name: app.tunako.id.team.member.added
+      title: A user joined a team
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.team.member.added }
+              data: { $ref: "events/id-team-member-added.schema.json" }
+    idTeamMemberRemoved:
+      name: app.tunako.id.team.member.removed
+      title: A user left a team
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.team.member.removed }
+              data: { $ref: "events/id-team-member-removed.schema.json" }
+    peopleEmployeeJoined:
+      name: app.tunako.people.employee.joined
+      title: An employee joined
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.people.employee.joined }
+              data: { $ref: "events/people-employee-joined.schema.json" }
+    peopleEmployeeUpdated:
+      name: app.tunako.people.employee.updated
+      title: An employee record was updated
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.people.employee.updated }
+              data: { $ref: "events/people-employee-updated.schema.json" }
+    peopleEmployeeLeft:
+      name: app.tunako.people.employee.left
+      title: An employee left
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.people.employee.left }
+              data: { $ref: "events/people-employee-left.schema.json" }
+    driveFolderCreated:
+      name: app.tunako.drive.folder.created
+      title: A folder was created
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.folder.created }
+              data: { $ref: "events/drive-folder-created.schema.json" }
+    driveFileUpdated:
+      name: app.tunako.drive.file.updated
+      title: A new version of a file was uploaded
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.file.updated }
+              data: { $ref: "events/drive-file-updated.schema.json" }
+    driveFileMoved:
+      name: app.tunako.drive.file.moved
+      title: A file was moved to another folder
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.file.moved }
+              data: { $ref: "events/drive-file-moved.schema.json" }

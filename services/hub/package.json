@@ -1,6 +1,6 @@
 {
   "name": "@tunako/hub",
-  "version": "2026.12.1",
+  "version": "2026.12.2",
   "private": true,
   "description": "The Tunako hub: links graph, unified search, inbox and live events. A service, not a package.",
   "license": "MIT",
@@ -22,8 +22,8 @@
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
     "@nestjs/platform-express": "^12.6.3",
-    "@tunako/contracts": "2026.12.1",
-    "@tunako/nest": "2026.12.1",
+    "@tunako/contracts": "2026.12.2",
+    "@tunako/nest": "2026.12.2",
     "meilisearch": "^0.64.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
