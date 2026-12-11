@@ -29,8 +29,8 @@ What every Tunako app shares: the contracts between the apps, the `@tunako/*` pa
 | `packages/ui` | the Récif design system, built from the tokens of [tunako-app/brand](https://github.com/tunako-app/brand) |
 | `packages/crypto` | post-quantum primitives (ML-KEM, ML-DSA, SLH-DSA, hybrid with X25519) and algorithm-tagged formats |
 | `packages/migrate` | the Microsoft Graph client used by every importer: paging, delta queries, throttling, resume |
-| `packages/testing` | generated test doubles of the other apps, to build one app without the fourteen others |
-| `stack/` | the Docker Compose file that runs the fifteen apps, the shared services and the engines on one machine |
+| `packages/testing` | generated test doubles of the other apps, to build one app without the fifteen others |
+| `stack/` | the Docker Compose file that runs the sixteen apps, the shared services and the engines on one machine |
 
 ## References between apps
 
