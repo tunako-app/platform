@@ -31,6 +31,16 @@ test.describe('signed in as alice', () => {
     expect(await violations(page)).toEqual([]);
   });
 
+  test('accessibility: Chat with the @ list and the For you popover open', async ({ page }) => {
+    await expect(page.getByRole('heading', { name: 'general', level: 1 })).toBeVisible();
+    await page.getByLabel('Message #general').fill('hello @');
+    await expect(page.getByRole('listbox', { name: 'Suggestions' })).toBeVisible();
+    expect(await violations(page)).toEqual([]);
+    await page.getByTestId('for-you').click();
+    await expect(page.getByTestId('for-you-items')).toBeVisible();
+    expect(await violations(page)).toEqual([]);
+  });
+
   test('accessibility: Tasks main screen', async ({ page }) => {
     await page.goto(URLS.tasks);
     await expect(page.getByTestId('task-row').first()).toBeVisible();

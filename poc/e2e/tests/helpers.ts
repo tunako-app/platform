@@ -32,7 +32,8 @@ export async function openAs(
   user: UserId,
 ): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: URLS.drive });
+  for (const origin of [URLS.chat, URLS.drive])
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   const page = await context.newPage();
   await page.goto(URLS.chat);
   await page.waitForURL(/localhost:4100\/interaction\//);
@@ -51,4 +52,15 @@ export async function searchFor(page: Page, term: string, ready: () => Promise<v
     await box.fill(attempt++ % 2 ? `${term} ` : term);
     await ready();
   }).toPass({ timeout: 40_000, intervals: [1000, 2000, 3000] });
+}
+
+/** The date of the next given weekday (0 = Sunday) after today, as `YYYY-MM-DD` and as a card shows it. */
+export function nextWeekday(day: number): { iso: string; label: string } {
+  const d = new Date();
+  d.setDate(d.getDate() + ((day - d.getDay() + 6) % 7) + 1);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    iso: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+    label: d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }),
+  };
 }

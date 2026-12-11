@@ -111,3 +111,16 @@ export function extractUrns(text: string, ctx: UrnUrlContext): string[] {
 export function urnToUrl(urn: string, appUrl: string): string {
   return `${appUrl.replace(/\/$/, '')}/r/${urn}`;
 }
+
+/**
+ * A mention is stored in a message's text as `<@userId>` (the composer swaps the `@Name` it shows for
+ * it). Chat reads the ids back with `extractMentions`; the web splits text on `MENTION_RE`.
+ */
+export const MENTION_RE = /<@([A-Za-z0-9_.-]+)>/g;
+
+export const mentionToken = (userId: string): string => `<@${userId}>`;
+
+/** The user ids mentioned in a text, deduplicated, in order of appearance. */
+export function extractMentions(text: string): string[] {
+  return [...new Set([...text.matchAll(MENTION_RE)].map((m) => m[1]))];
+}

@@ -1,5 +1,6 @@
+import type { Person } from '@tunako-poc/web';
 import { NavLink } from 'react-router';
-import { type DriveFile, formatDate, formatSize, kindLabel, type Person } from './api';
+import { type DriveFile, formatDate, formatSize, kindLabel } from './api';
 
 function FileRow({ file, owner }: { file: DriveFile; owner: string }) {
   return (
@@ -25,11 +26,11 @@ export function FileList({
   error,
 }: {
   files: DriveFile[] | undefined;
-  people: Person[] | undefined;
+  people: Person[];
   loading: boolean;
   error: boolean;
 }) {
-  const nameOf = (id: string) => people?.find((p) => p.id === id)?.name ?? id;
+  const nameOf = (id: string) => people.find((p) => p.id === id)?.name ?? id;
   const mine = files?.filter((f) => f.isOwner) ?? [];
   const shared = files?.filter((f) => !f.isOwner) ?? [];
   return (

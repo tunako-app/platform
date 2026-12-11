@@ -1,5 +1,5 @@
 import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test';
-import { NAMES, newRunId, openAs, searchFor, URLS, type UserId } from './helpers';
+import { NAMES, newRunId, nextWeekday, openAs, searchFor, URLS, type UserId } from './helpers';
 
 // The four journeys run as one story, in order, each step building on the previous one. Every title,
 // message and file name carries the run id, so the suite does not depend on what is already stored.
@@ -27,8 +27,8 @@ test.afterAll(async () => {
   for (const u of Object.values(users)) await u.context.close();
 });
 
-async function post(page: Page, text: string) {
-  await page.getByLabel('Message #general').fill(text);
+async function post(page: Page, text: string, channel = 'general') {
+  await page.getByLabel(`Message #${channel}`).fill(text);
   await page.getByRole('button', { name: 'Send' }).click();
 }
 
@@ -42,6 +42,8 @@ test('journey 1: a chat message becomes a task, completing it answers in Chat', 
   messageUrn = (await message.getAttribute('data-message-urn')) ?? '';
   expect(messageUrn).toMatch(/^urn:tunako:acme:chat:message:/);
 
+  // The "..." is always visible (no hover needed); its menu creates the task.
+  await message.getByRole('button', { name: 'Message actions' }).click();
   await message.getByRole('button', { name: 'Create task' }).click();
   const created = message.getByTestId('created-task').getByTestId('ref-card');
   await expect(created).toHaveAttribute('data-state', 'ok');
@@ -163,4 +165,194 @@ test('journey 4: links between objects show on both ends', async () => {
   const cites = detail.getByTestId('links-panel').getByTestId('links-outgoing');
   await expect(card(cites, messageUrn)).toHaveAttribute('data-state', 'ok', { timeout: 20_000 });
   await bob.close();
+});
+
+// Round 2: links as chips, `#` and `@` pickers, `/task`, "For you", the "..." menu. Same story, same run id.
+const channels = (page: Page) => page.getByRole('navigation', { name: 'Channels' });
+const SECRET = `Direction only ${RUN}`;
+const NEXT_THURSDAY = nextWeekday(4);
+let secretUrn = '';
+
+test('journey 5: a pasted link is a chip, never raw text, and its card stays under the message', async () => {
+  const alice = users.alice.page;
+  // A message of #direction: Alice and Bob may see it, Carol may not.
+  await channels(alice).getByRole('link', { name: 'direction' }).click();
+  await post(alice, SECRET, 'direction');
+  const secret = alice.getByTestId('message').filter({ hasText: SECRET });
+  await expect(secret).toBeVisible();
+  secretUrn = (await secret.getAttribute('data-message-urn')) ?? '';
+  await channels(alice).getByRole('link', { name: 'general' }).click();
+
+  const link = `${URLS.chat}/r/${secretUrn}`;
+  await post(alice, `Check ${RUN} ${link} please`);
+  const mine = alice.getByTestId('message').filter({ hasText: `Check ${RUN}` });
+  await expect(mine.getByTestId('ref-chip')).toHaveAttribute('data-state', 'ok');
+  await expect(mine.getByTestId('ref-chip')).toContainText(SECRET);
+  await expect(mine.getByTestId('ref-card')).toHaveAttribute('data-state', 'ok');
+  const shown = await mine.locator('.msg__text').textContent();
+  expect(shown).toContain(`Check ${RUN}`);
+  expect(shown).toContain('please');
+  expect(shown).not.toContain('urn:tunako');
+  expect(shown).not.toContain('localhost');
+
+  // A message that is only a link shows only the card.
+  await post(alice, link);
+  const only = alice
+    .getByTestId('message')
+    .filter({ has: alice.locator(`[data-testid="ref-card"][data-urn="${secretUrn}"]`) })
+    .last();
+  await expect(only.getByTestId('ref-card')).toHaveAttribute('data-state', 'ok');
+  await expect(only.locator('.msg__text')).toHaveCount(0);
+  await expect(only.getByTestId('ref-chip')).toHaveCount(0);
+
+  // Carol may not see the target: a lock and "Restricted", and nothing of its text anywhere.
+  const carol = users.carol.page;
+  const hers = carol.getByTestId('message').filter({ hasText: `Check ${RUN}` });
+  await expect(hers.getByTestId('ref-chip')).toHaveAttribute('data-state', 'restricted', { timeout: 20_000 });
+  await expect(hers.getByTestId('ref-chip')).toHaveText('Restricted');
+  await expect(hers.getByTestId('ref-card')).toHaveAttribute('data-state', 'restricted');
+  expect(await carol.content()).not.toContain(SECRET);
+});
+
+test('journey 6: # cites an object by keyboard or click, and the hub records the link', async () => {
+  const alice = users.alice.page;
+  const box = alice.getByLabel('Message #general');
+  const list = alice.getByRole('listbox', { name: 'Suggestions' });
+
+  await box.fill(`See #${MESSAGE}`);
+  await expect(list.getByRole('option').nth(1)).toBeVisible({ timeout: 15_000 });
+  await expect(list.getByRole('option').nth(0)).toHaveAttribute('aria-selected', 'true');
+  await box.press('ArrowDown');
+  await expect(list.getByRole('option').nth(1)).toHaveAttribute('aria-selected', 'true');
+  await box.press('ArrowUp');
+  await expect(list.getByRole('option').nth(0)).toHaveAttribute('aria-selected', 'true');
+  await box.press('Escape');
+  await expect(list).toHaveCount(0);
+
+  await box.fill('');
+  await box.fill(`See #${MESSAGE}`);
+  await list.getByRole('option', { name: `${MESSAGE} Tasks task` }).click();
+  await expect(box).toHaveValue(`See #${MESSAGE} `);
+  await alice.keyboard.type('thanks');
+  await alice.getByRole('button', { name: 'Send' }).click();
+
+  const message = alice.getByTestId('message').filter({ hasText: MESSAGE }).filter({ hasText: 'thanks' });
+  const citing = (await message.getAttribute('data-message-urn')) ?? '';
+  await expect(message.getByTestId('ref-chip')).toHaveAttribute('data-state', 'ok');
+  await expect(message.getByTestId('ref-chip')).toContainText(MESSAGE);
+  await expect(message.locator(`[data-testid="ref-card"][data-urn="${taskUrn}"]`)).toBeVisible();
+  expect(await message.locator('.msg__text').textContent()).not.toContain('urn:tunako');
+
+  // The message carries the real URN, so the task's Linked panel lists it.
+  const bob = await users.bob.context.newPage();
+  await bob.goto(`${URLS.tasks}/r/${taskUrn}`);
+  const cited = bob.getByTestId('links-panel').getByTestId('links-incoming');
+  await expect(card(cited, citing)).toHaveAttribute('data-state', 'ok', { timeout: 20_000 });
+  await bob.close();
+});
+
+test('journey 7: the paperclip lists Drive files and inserts one like a citation', async () => {
+  const alice = users.alice.page;
+  const box = alice.getByLabel('Message #general');
+  await alice.getByRole('button', { name: 'Attach a Drive file' }).click();
+  await alice.getByRole('listbox', { name: 'Suggestions' }).getByRole('option', { name: FILE_NAME }).click();
+  await expect(box).toHaveValue(`#${FILE_NAME} `);
+  await alice.keyboard.type(`attached ${RUN}`);
+  await alice.getByRole('button', { name: 'Send' }).click();
+  const message = alice.getByTestId('message').filter({ hasText: `attached ${RUN}` });
+  await expect(message.getByTestId('ref-chip')).toContainText(FILE_NAME);
+  await expect(card(message, fileUrn)).toHaveAttribute('data-state', 'ok');
+});
+
+/** Opens the bar's "For you" popover (which marks everything read) and closes it again. */
+async function clearForYou(page: Page) {
+  const button = page.getByTestId('for-you');
+  await button.click();
+  await expect(page.getByTestId('for-you-items')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('for-you-count')).toHaveCount(0, { timeout: 10_000 });
+}
+
+test('journey 8: /task creates a task from Chat, assigned and due, and its card appears', async () => {
+  const bobChat = users.bob.page;
+  await clearForYou(bobChat);
+
+  const alice = users.alice.page;
+  const title = `Sell the pasta ${RUN}`;
+  const box = alice.getByLabel('Message #general');
+  await box.fill(`/task ${title} @Bo`);
+  await expect(alice.getByRole('listbox', { name: 'Suggestions' }).getByRole('option')).toHaveText(
+    /Bob Durand/,
+  );
+  await box.press('Enter'); // picks Bob Durand, does not send
+  await expect(box).toHaveValue(`/task ${title} @Bob Durand `);
+  await alice.keyboard.type('thursday');
+  await alice.getByRole('button', { name: 'Send' }).click();
+
+  // No "/task" text is posted: a message with the task's card is.
+  const taskCard = alice.locator('[data-testid="ref-card"]').filter({ hasText: title });
+  await expect(taskCard).toHaveAttribute('data-state', 'ok');
+  await expect(taskCard).toContainText(`Open, due ${NEXT_THURSDAY.label}`);
+  const message = alice.getByTestId('message').filter({ has: taskCard });
+  await expect(message.locator('.msg__text')).toHaveCount(0);
+  await expect(alice.getByText('/task Sell')).toHaveCount(0);
+
+  // In Tasks: assigned to Bob, due next Thursday.
+  const bob = await users.bob.context.newPage();
+  await bob.goto(URLS.tasks);
+  const row = bob.getByTestId('task-row').filter({ hasText: title });
+  await expect(row).toContainText('Bob Durand');
+  await expect(row).toContainText(`Due ${NEXT_THURSDAY.label}`);
+  await row.getByRole('button').click();
+  await expect(bob.getByTestId('task-due')).toHaveText(NEXT_THURSDAY.label);
+  await bob.close();
+
+  // And the assignment reaches Bob's "For you".
+  await expect(bobChat.getByTestId('for-you-count')).toHaveText(/^1/, { timeout: 15_000 });
+  await bobChat.getByTestId('for-you').click();
+  const items = bobChat.getByTestId('for-you-items');
+  const newest = items.locator('li').first(); // newest first; older, already read items follow
+  await expect(newest).toContainText('Alice Martin assigned you a task');
+  await expect(newest.getByTestId('ref-card')).toContainText(title);
+  await bobChat.keyboard.press('Escape');
+});
+
+test('journey 9: @ mentions someone, shown as a chip, and the item opens from the bar', async () => {
+  const bobChat = users.bob.page;
+  await clearForYou(bobChat);
+
+  const alice = users.alice.page;
+  const box = alice.getByLabel('Message #general');
+  await box.fill(`Hello ${RUN} @Bob Du`);
+  await box.press('Enter');
+  await expect(box).toHaveValue(`Hello ${RUN} @Bob Durand `);
+  await alice.keyboard.type('can you check');
+  await alice.getByRole('button', { name: 'Send' }).click();
+  const message = alice.getByTestId('message').filter({ hasText: `Hello ${RUN}` });
+  await expect(message.getByTestId('mention-chip')).toHaveText('@Bob Durand');
+  expect(await message.locator('.msg__text').textContent()).not.toContain('<@');
+  const urn = (await message.getAttribute('data-message-urn')) ?? '';
+
+  await expect(bobChat.getByTestId('for-you-count')).toHaveText(/^1/, { timeout: 15_000 });
+  await bobChat.getByTestId('for-you').click();
+  const items = bobChat.getByTestId('for-you-items');
+  await expect(items.locator('li').first()).toContainText('Alice Martin mentioned you');
+  await expect(card(items, urn)).toHaveAttribute('data-state', 'ok');
+  await expect(bobChat.getByTestId('for-you-count')).toHaveCount(0, { timeout: 10_000 }); // opening read them
+
+  // Following the card opens the message.
+  await card(items, urn).click();
+  await bobChat.waitForURL(`**/r/${urn}`);
+  await expect(bobChat.locator(`[data-message-urn="${urn}"]`)).toBeVisible();
+});
+
+test('journey 10: the "..." menu is always visible and copies the message link', async () => {
+  const alice = users.alice.page;
+  await alice.goto(`${URLS.chat}/c/general`);
+  const mine = alice.getByTestId('message').filter({ hasText: `Hello ${RUN}` });
+  await expect(mine.getByRole('button', { name: 'Message actions' })).toBeVisible();
+  await mine.getByRole('button', { name: 'Message actions' }).click();
+  await mine.getByRole('button', { name: 'Copy link' }).click();
+  const urn = (await mine.getAttribute('data-message-urn')) ?? '';
+  expect(await alice.evaluate(() => navigator.clipboard.readText())).toBe(`${URLS.chat}/r/${urn}`);
 });

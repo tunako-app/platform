@@ -26,6 +26,8 @@ export interface Task {
   createdBy: string;
   assigneeId: string | null;
   sourceUrn: string | null;
+  /** YYYY-MM-DD, or null. */
+  dueOn: string | null;
   createdAt: string;
   completedAt: string | null;
   completedBy: string | null;
@@ -38,12 +40,27 @@ export interface TaskRow {
   assignee_id: string | null;
   state: 'open' | 'done';
   source_urn: string | null;
+  due_on: string | null;
   created_at: Date;
   completed_at: Date | null;
   completed_by: string | null;
 }
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** `YYYY-MM-DD` that is a real calendar day (2026-02-30 is not). */
+export function isDay(s: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
+}
+
+/** "Thu 17 Dec": how a due day reads on a card. */
+export const dayLabel = (day: string): string =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
 
 export function taskUrn(org: string, id: string): string {
   return formatUrn({ org, app: 'tasks', type: 'task', id });
@@ -67,6 +84,7 @@ export class TasksService {
       createdBy: r.created_by,
       assigneeId: r.assignee_id,
       sourceUrn: r.source_urn,
+      dueOn: r.due_on,
       createdAt: r.created_at.toISOString(),
       completedAt: r.completed_at?.toISOString() ?? null,
       completedBy: r.completed_by,
@@ -74,7 +92,12 @@ export class TasksService {
   }
 
   /** Validates the body of POST /api/tasks; returns the cleaned values or throws 400. */
-  private validate(body: unknown): { title: string; assigneeId: string | null; sourceUrn: string | null } {
+  private validate(body: unknown): {
+    title: string;
+    assigneeId: string | null;
+    sourceUrn: string | null;
+    dueOn: string | null;
+  } {
     const b = (body ?? {}) as Record<string, unknown>;
     const errors: string[] = [];
     const title = typeof b.title === 'string' ? b.title.trim() : '';
@@ -91,18 +114,23 @@ export class TasksService {
         errors.push('sourceUrn must be a valid URN');
       else sourceUrn = b.sourceUrn;
     }
+    let dueOn: string | null = null;
+    if (b.dueOn !== undefined && b.dueOn !== null) {
+      if (typeof b.dueOn !== 'string' || !isDay(b.dueOn)) errors.push('dueOn must be a date, YYYY-MM-DD');
+      else dueOn = b.dueOn;
+    }
     if (errors.length > 0) throw new BadRequestException({ error: 'validation failed', details: errors });
-    return { title, assigneeId, sourceUrn };
+    return { title, assigneeId, sourceUrn, dueOn };
   }
 
   async create(user: AuthUser, body: unknown): Promise<Task> {
-    const { title, assigneeId, sourceUrn } = this.validate(body);
+    const { title, assigneeId, sourceUrn, dueOn } = this.validate(body);
     const id = randomUUID();
     const urn = taskUrn(this.cfg.org, id);
     const row = await this.db.tx(async (c) => {
       const { rows } = await c.query<TaskRow>(
-        'INSERT INTO tasks (id, title, created_by, assignee_id, source_urn) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-        [id, title, user.id, assigneeId, sourceUrn],
+        'INSERT INTO tasks (id, title, created_by, assignee_id, source_urn, due_on) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
+        [id, title, user.id, assigneeId, sourceUrn, dueOn],
       );
       await this.outbox.add(
         c,
@@ -114,6 +142,7 @@ export class TasksService {
           createdBy: user.id,
           ...(assigneeId ? { assigneeId } : {}),
           ...(sourceUrn ? { sourceUrn } : {}),
+          ...(dueOn ? { dueOn } : {}),
           refs: sourceUrn ? [{ urn: sourceUrn, rel: 'source' }] : [],
         },
         user.id,

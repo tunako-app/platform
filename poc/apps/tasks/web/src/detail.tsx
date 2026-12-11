@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { ApiError, LinksPanel, parseUrn, RefCard, useApi } from '@tunako-poc/web';
-import { formatDate, type Task, useDirectory, useTasks } from './api';
+import { ApiError, LinksPanel, parseUrn, RefCard, useApi, useDirectory } from '@tunako-poc/web';
+import { formatDate, formatDay, type Task, useTasks } from './api';
 import { useCompleteTask } from './list';
 
 export function TaskDetail({ urn }: { urn?: string }) {
@@ -81,6 +81,8 @@ function Selected({ urn }: { urn: string }) {
         <dd>{nameOf(task.createdBy)}</dd>
         <dt>Assignee</dt>
         <dd>{task.assigneeId ? nameOf(task.assigneeId) : 'Nobody'}</dd>
+        <dt>Due</dt>
+        <dd data-testid="task-due">{task.dueOn ? formatDay(task.dueOn) : 'No due date'}</dd>
         <dt>Created</dt>
         <dd>{formatDate(task.createdAt)}</dd>
         {done && task.completedAt ? (

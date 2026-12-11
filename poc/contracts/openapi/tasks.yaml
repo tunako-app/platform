@@ -47,6 +47,7 @@ paths:
                 title: { type: string, minLength: 1 }
                 assigneeId: { type: string }
                 sourceUrn: { type: string, description: URN of the object the task comes from. }
+                dueOn: { type: string, format: date, description: "Due date, YYYY-MM-DD." }
       responses:
         "201":
           description: The created task.
@@ -95,6 +96,7 @@ components:
         createdBy: { type: string }
         assigneeId: { type: [string, "null"] }
         sourceUrn: { type: [string, "null"] }
+        dueOn: { type: [string, "null"], format: date, description: "Due date, YYYY-MM-DD." }
         createdAt: { type: string, format: date-time }
         completedAt: { type: [string, "null"], format: date-time }
         completedBy: { type: [string, "null"] }

@@ -26,7 +26,9 @@ export {
 } from './auth';
 export { type SearchHit, TunakoBar } from './bar';
 export type { TunakoWebConfig } from './config';
-export { CreateTaskButton } from './create-task';
+export { type CreatedTask, useCreateTask } from './create-task';
+export { type Person, useDirectory } from './directory';
 export { LinksPanel, type LinksResult } from './links';
 export { APP_META, appMeta, tunakoMark } from './marks';
-export { type CardData, type CardResult, RefCard, useCard } from './refcard';
+export { type CardData, type CardResult, RefCard, RefChip, useCard } from './refcard';
+export { useDismiss } from './use-dismiss';

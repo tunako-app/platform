@@ -16,6 +16,11 @@
       "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
       "description": "URN of the message this one replies to."
     },
+    "mentions": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Ids of the users mentioned with <@id> in the text. Optional so events published before it existed stay valid; a consumer treats absent as empty."
+    },
     "refs": { "$ref": "refs.schema.json" }
   }
 }

@@ -1,6 +1,6 @@
-import { TunakoApp, TunakoBar } from '@tunako-poc/web';
+import { TunakoApp, TunakoBar, useDirectory } from '@tunako-poc/web';
 import { BrowserRouter, Route, Routes, useMatch, useNavigate, useParams } from 'react-router';
-import { useDirectory, useFiles } from './api';
+import { useFiles } from './api';
 import { FileDetail } from './FileDetail';
 import { FileList } from './FileList';
 import { NewFile } from './NewFile';
@@ -9,7 +9,7 @@ function Workspace() {
   const { urn } = useParams();
   const navigate = useNavigate();
   const files = useFiles();
-  const directory = useDirectory();
+  const { people } = useDirectory();
   const creating = useMatch('/new') !== null;
 
   return (
@@ -23,18 +23,13 @@ function Workspace() {
               New file
             </button>
           </div>
-          <FileList
-            files={files.data}
-            people={directory.data}
-            loading={files.isPending}
-            error={files.isError}
-          />
+          <FileList files={files.data} people={people} loading={files.isPending} error={files.isError} />
         </aside>
         <main className="dr-main" id="main">
           {creating ? (
             <NewFile onCancel={() => navigate('/')} />
           ) : urn ? (
-            <FileDetail key={urn} urn={urn} people={directory.data} />
+            <FileDetail key={urn} urn={urn} people={people} />
           ) : (
             <div className="dr-pane dr-empty">
               <h2 className="dr-title">Select a file</h2>

@@ -16,6 +16,15 @@ export interface Hit {
   snippet?: string;
 }
 
+export interface InboxItem {
+  id: number;
+  reason: 'mention' | 'assigned';
+  actorId: string;
+  urn: string;
+  createdAt: string;
+  read: boolean;
+}
+
 const FETCH_LIMIT = 50;
 const RETURN_LIMIT = 20;
 
@@ -80,5 +89,22 @@ export class Queries {
         const snippet = f?.text?.includes('<mark>') ? f.text : (f?.title ?? f?.text);
         return { urn: h.urn, app: h.app, type: h.type, title: h.title, ...(snippet ? { snippet } : {}) };
       });
+  }
+
+  /** The user's inbox, newest first (latest 50). */
+  async inbox(userId: string): Promise<InboxItem[]> {
+    const { rows } = await this.db.query(
+      `SELECT id::int, reason, actor_id AS "actorId", object_urn AS urn, created_at AS "createdAt",
+              read_at IS NOT NULL AS read
+       FROM inbox_items WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT 50`,
+      [userId],
+    );
+    return rows as InboxItem[];
+  }
+
+  async markInboxRead(userId: string): Promise<void> {
+    await this.db.query('UPDATE inbox_items SET read_at = now() WHERE user_id = $1 AND read_at IS NULL', [
+      userId,
+    ]);
   }
 }

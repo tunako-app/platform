@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { appMeta, parseUrn, useApi } from '@tunako-poc/web';
+import { appMeta, parseUrn, useApi, useDirectory } from '@tunako-poc/web';
 import { useNavigate } from 'react-router';
-import { TASKS_KEY, type Task, useDirectory, useTasks } from './api';
+import { formatDay, TASKS_KEY, type Task, useTasks } from './api';
 import { NewTaskForm } from './new-task';
 
 export function useCompleteTask() {
@@ -48,6 +48,7 @@ function Row({ task, selected, onOpen }: { task: Task; selected: boolean; onOpen
         <span className="task-row__title">{task.title}</span>
         <span className="task-row__meta">
           {task.assigneeId ? nameOf(task.assigneeId) : 'Unassigned'}
+          {task.dueOn ? <span className="task-row__tag">Due {formatDay(task.dueOn)}</span> : null}
           {task.sourceUrn ? (
             <span className="task-row__tag">
               From {appMeta(parseUrn(task.sourceUrn)?.app ?? '')?.label ?? 'elsewhere'}

@@ -4,6 +4,10 @@ import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } f
 import pg from 'pg';
 import { TUNAKO_CONFIG, type TunakoConfig } from './config';
 
+// A `date` column is a calendar day, not an instant: keep Postgres' 'YYYY-MM-DD' text instead of letting
+// node-postgres turn it into a Date at local midnight (which shifts the day in some time zones).
+pg.types.setTypeParser(1082, (v) => v);
+
 /** Kit-owned migrations (outbox, inbox). Resolved from dist/ -> ../migrations. */
 export const KIT_MIGRATIONS_DIR = join(__dirname, '..', 'migrations');
 

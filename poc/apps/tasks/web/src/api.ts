@@ -9,15 +9,11 @@ export interface Task {
   createdBy: string;
   assigneeId: string | null;
   sourceUrn: string | null;
+  /** YYYY-MM-DD, or null. */
+  dueOn: string | null;
   createdAt: string;
   completedAt: string | null;
   completedBy: string | null;
-}
-
-export interface Person {
-  id: string;
-  name: string;
-  email?: string;
 }
 
 export const TASKS_KEY = ['tasks'] as const;
@@ -32,20 +28,14 @@ export function useTasks() {
   });
 }
 
-/** The directory of Tunako ID: who can be assigned, and display names for ids. */
-export function useDirectory() {
-  const id = useApi('id');
-  const query = useQuery({
-    queryKey: ['directory'],
-    queryFn: () => id.get<Person[]>('/api/users'),
-    staleTime: 60_000,
-  });
-  const nameOf = (userId: string | null | undefined): string => {
-    if (!userId) return 'Nobody';
-    return query.data?.find((p) => p.id === userId)?.name ?? userId;
-  };
-  return { people: query.data ?? [], nameOf };
-}
-
 const DATE = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+/** "Thu 17 Dec" from a `YYYY-MM-DD` (a calendar day: no time zone shift). */
+export const formatDay = (day: string) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
+
 export const formatDate = (iso: string) => DATE.format(new Date(iso));

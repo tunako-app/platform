@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, useApi } from '@tunako-poc/web';
+import { parseTaskCommand } from './compose';
 
 export interface Channel {
   id: string;
@@ -22,30 +23,12 @@ export interface Message {
   createdAt: string;
 }
 
-interface Directory {
-  id: string;
-  name: string;
-  email?: string;
-}
-
 /** How often the open channel is re-read: realtime push is a written-down POC shortcut. */
 export const POLL_MS = 1500;
 
 export function useChannels() {
   const chat = useApi('chat');
   return useQuery({ queryKey: ['channels'], queryFn: () => chat.get<Channel[]>('/api/channels') });
-}
-
-/** User id -> display name, from Tunako ID's directory. Falls back to the id while it loads. */
-export function useNames(): (id: string) => string {
-  const id = useApi('id');
-  const { data } = useQuery({
-    queryKey: ['directory'],
-    staleTime: 5 * 60_000,
-    queryFn: () => id.get<Directory[]>('/api/users'),
-  });
-  const byId = new Map((data ?? []).map((u) => [u.id, u.name]));
-  return (userId) => byId.get(userId) ?? (userId === 'system' ? 'Tunako' : userId);
 }
 
 export function useMessages(channelId: string) {
@@ -60,12 +43,22 @@ export function useMessages(channelId: string) {
   });
 }
 
+/**
+ * Posts `text` (already swapped to URNs and mention tokens). A `/task` command first creates the task in
+ * Tasks, then posts a message carrying only the task's URN, so the message shows as the task's card.
+ */
 export function usePostMessage(channelId: string) {
   const chat = useApi('chat');
+  const tasks = useApi('tasks');
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (text: string) =>
-      chat.post<Message>(`/api/channels/${encodeURIComponent(channelId)}/messages`, { text }),
+    mutationFn: async (text: string) => {
+      const command = parseTaskCommand(text);
+      if (command && !command.title)
+        throw new Error('Give the task a title, for example: /task Call Bob friday');
+      const body = command ? (await tasks.post<{ urn: string }>('/api/tasks', command)).urn : text;
+      return chat.post<Message>(`/api/channels/${encodeURIComponent(channelId)}/messages`, { text: body });
+    },
     onSuccess: (msg) => {
       qc.setQueryData<Message[]>(['messages', channelId], (old) =>
         old && !old.some((m) => m.id === msg.id) ? [...old, msg] : old,

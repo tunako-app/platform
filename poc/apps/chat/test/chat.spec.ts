@@ -41,6 +41,22 @@ describe('chat (real Postgres, JetStream and OpenFGA, throwaway)', () => {
     expect(c.body.map((x: { id: string }) => x.id)).toEqual(['general']);
   });
 
+  it('publishes the users mentioned with <@id> (once each) on message.created', async () => {
+    const res = await post(alice, 'general', 'hi <@bob> and <@carol>, again <@bob>').expect(201);
+    const { rows } = await h.db.query('SELECT envelope FROM outbox WHERE subject = $1', [res.body.urn]);
+    expect(rows[0].envelope.data.mentions).toEqual(['bob', 'carol']);
+    const plain = await post(alice, 'general', 'no one here').expect(201);
+    const { rows: r2 } = await h.db.query('SELECT envelope FROM outbox WHERE subject = $1', [plain.body.urn]);
+    expect(r2[0].envelope.data.mentions).toEqual([]);
+  });
+
+  it('a message card shows @id, not the stored <@id> token', async () => {
+    const msg = (await post(alice, 'general', 'ping <@bob> now').expect(201)).body;
+    const card = await http().get('/api/refs/describe').query({ urn: msg.urn }).set(as(bob)).expect(200);
+    expect(card.body.title).toBe('ping @bob now');
+    expect(card.body.preview).toBe('ping @bob now');
+  });
+
   it('posting a message writes the row, the message.created event (actor = the user) and the tuple', async () => {
     const text = `see ${TASK} and http://localhost:4103/files/abc123 and http://localhost:4102/r/${TASK}`;
     const res = await post(alice, 'general', text).expect(201);

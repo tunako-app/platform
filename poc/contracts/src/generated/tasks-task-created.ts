@@ -13,6 +13,10 @@ assigneeId?: string
  */
 sourceUrn?: string
 /**
+ * Due date, YYYY-MM-DD (a calendar day, no time zone). Absent when the task has none.
+ */
+dueOn?: string
+/**
  * URNs an event cites. The hub records each one as an edge subject --rel--> urn.
  */
 refs: {

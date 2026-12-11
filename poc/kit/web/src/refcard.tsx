@@ -135,3 +135,28 @@ export function RefCard({ urn }: { urn: string }) {
     </div>
   );
 }
+
+/**
+ * The inline stand-in for a URN in a sentence (the raw URN or URL never shows): the owning app's mark and
+ * the card's title, a lock and "Restricted" when the reader may not see it, "Unavailable" when it is gone.
+ */
+export function RefChip({ urn }: { urn: string }) {
+  const { data } = useCard(urn);
+  const meta = appMeta(parseUrn(urn)?.app ?? '');
+  const state = data?.kind ?? 'loading';
+  const style = { '--family': meta?.color } as React.CSSProperties;
+  if (data?.kind === 'ok') {
+    return (
+      <a className="tk-chip" href={data.card.url} data-testid="ref-chip" data-state="ok" style={style}>
+        {meta ? <img src={meta.mark} alt="" width={14} height={14} /> : null}
+        {data.card.title}
+      </a>
+    );
+  }
+  return (
+    <span className="tk-chip tk-chip--off" data-testid="ref-chip" data-state={state}>
+      {state === 'restricted' ? <Lock /> : null}
+      {{ restricted: 'Restricted', loading: '...' }[state as string] ?? 'Unavailable'}
+    </span>
+  );
+}

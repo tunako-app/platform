@@ -1,5 +1,7 @@
-import { CreateTaskButton, RefCard } from '@tunako-poc/web';
+import { RefCard, RefChip, urnToUrl, useConfig, useCreateTask, useDismiss } from '@tunako-poc/web';
+import { useRef, useState } from 'react';
 import type { Message } from './api';
+import { splitText } from './compose';
 import { avatarColor, formatTime, initial } from './format';
 
 const TITLE_MAX = 120;
@@ -28,6 +30,96 @@ function SystemMessage({ message, name }: { message: Message; name: string }) {
   );
 }
 
+/**
+ * The always-visible "..." on a user message and its small menu: create a task from the message (its card
+ * then shows under the text), or copy the message's link.
+ */
+function MessageActions({ message }: { message: Message }) {
+  const config = useConfig();
+  const create = useCreateTask();
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useDismiss(box, open, () => setOpen(false));
+
+  return (
+    <>
+      <div className="msg__actions" ref={box}>
+        <button
+          type="button"
+          className="tk-btn tk-btn--small"
+          aria-label="Message actions"
+          aria-expanded={open}
+          onClick={() => {
+            setOpen(!open);
+            setCopied(false);
+          }}
+        >
+          ...
+        </button>
+        {open ? (
+          <div className="msg__menu tk-popover">
+            <button
+              type="button"
+              className="tk-btn tk-btn--ghost"
+              disabled={create.isPending || create.isSuccess}
+              onClick={() => {
+                create.mutate({ title: message.text.slice(0, TITLE_MAX), sourceUrn: message.urn });
+                setOpen(false);
+              }}
+            >
+              Create task
+            </button>
+            <button
+              type="button"
+              className="tk-btn tk-btn--ghost"
+              onClick={() => {
+                void navigator.clipboard.writeText(urnToUrl(message.urn, config.apps.chat));
+                setCopied(true);
+              }}
+            >
+              {copied ? 'Link copied' : 'Copy link'}
+            </button>
+          </div>
+        ) : null}
+      </div>
+      {create.data ? (
+        <div className="tk-created" data-testid="created-task">
+          <RefCard urn={create.data.urn} />
+        </div>
+      ) : null}
+      {create.isError ? (
+        <p role="alert" className="tk-error">
+          Could not create the task.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** The text with every Tunako URN or link turned into a chip and every mention into the person's name. */
+function Text({ message, nameOf }: { message: Message; nameOf: (id: string) => string }) {
+  const config = useConfig();
+  const parts = splitText(message.text, { org: config.org, apps: config.apps });
+  // A message that is only links shows only their cards (under it), not an empty line of chips.
+  if (parts.every((p) => 'urn' in p || ('text' in p && p.text.trim() === ''))) return null;
+  return (
+    <p className="msg__text">
+      {parts.map((p) =>
+        'text' in p ? (
+          p.text
+        ) : 'urn' in p ? (
+          <RefChip key={p.at} urn={p.urn} />
+        ) : (
+          <span key={p.at} className="tk-chip" data-testid="mention-chip">
+            @{nameOf(p.userId)}
+          </span>
+        ),
+      )}
+    </p>
+  );
+}
+
 export function MessageItem({
   message,
   replies,
@@ -40,7 +132,6 @@ export function MessageItem({
   highlighted: boolean;
 }) {
   const name = nameOf(message.authorId);
-  const title = message.text.length > TITLE_MAX ? message.text.slice(0, TITLE_MAX) : message.text;
   return (
     <li className="msg-wrap">
       <article
@@ -58,7 +149,7 @@ export function MessageItem({
               {formatTime(message.createdAt)}
             </time>
           </header>
-          <p className="msg__text">{message.text}</p>
+          <Text message={message} nameOf={nameOf} />
           {message.refs.length > 0 ? (
             <ul className="msg__refs tk-list">
               {message.refs.map((urn) => (
@@ -68,9 +159,7 @@ export function MessageItem({
               ))}
             </ul>
           ) : null}
-          <div className="msg__actions">
-            <CreateTaskButton title={title} sourceUrn={message.urn} />
-          </div>
+          <MessageActions message={message} />
         </div>
       </article>
       {replies.length > 0 ? (

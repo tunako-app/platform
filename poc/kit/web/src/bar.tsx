@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useApi, useConfig, useUser } from './auth';
+import { ForYou } from './inbox';
 import { APP_META, tunakoMark } from './marks';
 import { RefCard } from './refcard';
+import { useDismiss } from './use-dismiss';
 
 /** One hit of the hub's `GET /api/search?q=` (openapi/hub.yaml). */
 export interface SearchHit {
@@ -42,13 +44,7 @@ export function TunakoBar() {
     enabled: term.length >= 2,
   });
 
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, []);
+  useDismiss(box, open, () => setOpen(false));
 
   return (
     <header className="tk-bar" data-testid="tunako-bar">
@@ -94,9 +90,6 @@ export function TunakoBar() {
               setOpen(true);
             }}
             onFocus={() => setOpen(true)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') setOpen(false);
-            }}
           />
         </form>
         {open && term.length >= 2 ? (
@@ -117,6 +110,7 @@ export function TunakoBar() {
         ) : null}
       </div>
       <div className="tk-bar__user">
+        <ForYou />
         <span data-testid="bar-user">{user.name}</span>
         <button type="button" className="tk-btn tk-btn--ghost" onClick={() => void user.signOut()}>
           Sign out

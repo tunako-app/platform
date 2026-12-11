@@ -1,6 +1,6 @@
-import { ApiError } from '@tunako-poc/web';
+import { ApiError, useDirectory } from '@tunako-poc/web';
 import { Fragment, useEffect, useMemo, useRef } from 'react';
-import { type Message, useMessages, useNames } from './api';
+import { type Message, useMessages } from './api';
 import { Composer } from './composer';
 import { dayKey, formatDay } from './format';
 import { MessageItem, OrphanSystemMessage } from './message-item';
@@ -19,7 +19,7 @@ export function ChannelView({
   focusId?: string;
 }) {
   const { data, error, isPending } = useMessages(channelId);
-  const nameOf = useNames();
+  const { nameOf } = useDirectory();
   const scroller = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const stick = useRef(!focusId);

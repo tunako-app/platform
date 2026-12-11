@@ -200,6 +200,56 @@ h3 {
   margin-left: auto;
 }
 
+/* For you (inbox) */
+.tk-foryou {
+  position: relative;
+}
+.tk-foryou__count {
+  margin-left: var(--space-2);
+  background: var(--corail);
+  color: var(--foreground);
+}
+.tk-foryou__pop {
+  left: auto;
+  right: 0;
+  width: 380px;
+}
+.tk-foryou__line {
+  margin: var(--space-2) 0 var(--space-1);
+  font-weight: 500;
+}
+
+/* Inline chip for a URN or a person in running text */
+.tk-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0 8px;
+  border-radius: 999px;
+  vertical-align: baseline;
+  font-size: 14px;
+  line-height: 20px;
+  text-decoration: none;
+  color: var(--foreground);
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+a.tk-chip:hover {
+  border-color: var(--family, var(--input));
+}
+.tk-chip--off {
+  color: var(--muted-foreground);
+}
+.tk-chip .tk-card__lock {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+}
+
 /* Cards */
 .tk-card {
   display: flex;

@@ -73,6 +73,7 @@ components:
     chatMessageCreated:
       name: app.tunako.chat.message.created
       title: A chat message was posted
+      summary: "`mentions` lists the user ids written <@id> in the text; the hub turns each into an inbox item."
       payload:
         allOf:
           - { $ref: "events/envelope.schema.json" }
@@ -82,6 +83,7 @@ components:
     tasksTaskCreated:
       name: app.tunako.tasks.task.created
       title: A task was created
+      summary: "`dueOn` is a calendar day (YYYY-MM-DD); the hub makes an inbox item for `assigneeId` when it is not `createdBy`."
       payload:
         allOf:
           - { $ref: "events/envelope.schema.json" }

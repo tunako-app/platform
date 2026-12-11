@@ -1,23 +1,30 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useApi } from '@tunako-poc/web';
+import { useApi, useDirectory } from '@tunako-poc/web';
 import { useId, useState } from 'react';
-import { TASKS_KEY, type Task, useDirectory } from './api';
+import { TASKS_KEY, type Task } from './api';
 
-/** The "New task" form: a title and an assignee picker (the directory of Tunako ID). */
+/** The "New task" form: a title, an assignee picker (the directory of Tunako ID) and a due date. */
 export function NewTaskForm({ onCreated }: { onCreated: (task: Task) => void }) {
   const api = useApi('tasks');
   const qc = useQueryClient();
   const { people } = useDirectory();
   const [title, setTitle] = useState('');
   const [assigneeId, setAssigneeId] = useState('');
+  const [dueOn, setDueOn] = useState('');
   const titleId = useId();
   const assigneeFieldId = useId();
+  const dueFieldId = useId();
 
   const create = useMutation({
     mutationFn: () =>
-      api.post<Task>('/api/tasks', { title: title.trim(), ...(assigneeId ? { assigneeId } : {}) }),
+      api.post<Task>('/api/tasks', {
+        title: title.trim(),
+        ...(assigneeId ? { assigneeId } : {}),
+        ...(dueOn ? { dueOn } : {}),
+      }),
     onSuccess: (task) => {
       setTitle('');
+      setDueOn('');
       qc.setQueryData<Task[]>(TASKS_KEY, (old) => [task, ...(old ?? [])]);
       void qc.invalidateQueries({ queryKey: TASKS_KEY });
       onCreated(task);
@@ -62,6 +69,16 @@ export function NewTaskForm({ onCreated }: { onCreated: (task: Task) => void }) 
             </option>
           ))}
         </select>
+      </div>
+      <div className="tasks-new__field">
+        <label htmlFor={dueFieldId}>Due</label>
+        <input
+          id={dueFieldId}
+          type="date"
+          className="tk-input"
+          value={dueOn}
+          onChange={(e) => setDueOn(e.target.value)}
+        />
       </div>
       <button
         type="submit"

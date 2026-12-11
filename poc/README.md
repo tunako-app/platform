@@ -6,10 +6,11 @@ shortcut is listed in [What this POC does not do](#what-this-poc-does-not-do).
 ## What it proves
 
 - **Single sign-on.** Sign in once on Tunako ID (OIDC, code + PKCE) and Chat, Tasks and Drive open without a second login.
-- **Journey 1, message to task.** "Create task" on a Chat message creates a Tasks task whose source is the message; completing it makes Chat post "<name> completed a task" under the message, with the task card.
+- **Journey 1, message to task.** "Create task" (in the **...** menu) on a Chat message creates a Tasks task whose source is the message; completing it makes Chat post "<name> completed a task" under the message, with the task card.
 - **Journey 2, Drive file in Chat.** A pasted Drive link renders a card fetched from Drive; a reader without access gets a "Restricted" card with no title and no preview.
 - **Journey 3, unified search.** The shared bar searches messages, tasks and files through the hub; every hit is filtered through OpenFGA for the current user.
 - **Journey 4, links.** Every event carries the URNs it cites; the hub records them as edges and any object shows a "Linked" panel of cards, filtered by OpenFGA.
+- **Round 2, Chat as a front door.** A pasted link is a chip (never raw text) above its card; `#` cites any object, `@` mentions a person, `/task` creates a task, the paperclip attaches a Drive file, and the bar's **For you** lists what mentions or is assigned to you.
 
 ## Run it
 
@@ -89,7 +90,7 @@ Use three private windows (or profiles): Alice, Bob, Carol. Sign in at <http://l
 
 ### Journey 1: message to task
 
-1. Alice, in Chat `#general`, posts "Prepare the quarterly report" and clicks **Create task** on her message. A task card appears under it.
+1. Alice, in Chat `#general`, posts "Prepare the quarterly report" and opens the **...** menu on her message and clicks **Create task**. A task card appears under it.
 2. Bob opens Tasks (<http://localhost:4102>), selects the task. Its **Source** card shows Alice's message. He ticks the task.
 3. Back in Alice's Chat, within a couple of seconds, under her message: "Bob Durand completed a task" with the task card (state `done`).
 
@@ -119,6 +120,41 @@ Bob opens the file in Drive: its **Linked** panel shows, under "Cited by", Alice
 link. He opens the task in Tasks: its **Source** card and its **Linked** panel show the message it came from.
 
 ![Linked panel of a file](docs/journey-4-links.png)
+
+### Round 2: chips, citations, `/task`, mentions
+
+Alice, in Chat `#general`:
+
+1. Pastes a Tasks, Drive or Chat link in a message. The text shows a chip (the app's mark and the object's title; a lock and "Restricted" for a reader who may not see it, "Unavailable" when it is gone) and the card stays under the message. A message that is only a link shows only the card.
+2. Types `#` and some words of a task, message or file title: a list of hub search results opens (up, down, Enter, Escape, or click). The choice is shown as `#Title` and sent as the object's URN, so the hub records the link as before. The paperclip lists her Drive files and inserts one the same way.
+3. Types `/task Sell the pasta @Bob Durand thursday` (choose Bob in the `@` list) and sends. Tasks gets a task "Sell the pasta", assigned to Bob, due next Thursday, and Chat posts a message that is only the task's card (`Open, due Thu 17 Dec`).
+4. Writes `@Bob Durand` in a message: it is sent as `<@bob>` and shows as a chip.
+
+Bob's bar shows **For you** with a count. Opening it lists "Alice Martin mentioned you" and "Alice Martin assigned you a task", each with its card, and marks them read. Every message has an always-visible **...** with **Create task** and **Copy link**.
+
+![Chip, card and the # list](docs/journey-5-chip-and-cite.png)
+![A task created from Chat, and a mention](docs/journey-6-task-from-chat.png)
+![The task with its due date](docs/journey-6-tasks-due.png)
+![For you, with its count](docs/journey-7-for-you-badge.png)
+![For you, opened](docs/journey-7-for-you.png)
+
+### Adding a link between two apps
+
+The whole of "Chat can cite a task, and the task's page shows it" is these lines; nothing in Chat knows Tasks.
+
+```ts
+// Tasks: the card of a task (apps/tasks/src/task-cards.ts), the only thing a citing app needs from it
+async describe(urn, user) { /* fga.canView, then SELECT title, state ... */ return { urn, app: 'tasks', title, subtitle, url }; }
+
+// Chat server: the text carries URNs, the event cites them (chat.service.ts)
+const refs = extractUrns(text, { org, apps });            // urn or app URL found in the text
+await outbox.add(c, 'app.tunako.chat.message.created', urn, { ..., refs: refs.map((r) => ({ urn: r, rel: 'mentions' })) }, user.id);
+
+// Chat web: a card per ref, a chip per URN in the text (message-item.tsx)
+{message.refs.map((urn) => <RefCard urn={urn} />)}
+```
+
+The hub turns every `refs` entry into an edge on its own, and `<LinksPanel urn={task.urn} />` in Tasks shows it. A new app only adds its own `CardProvider` and its `/r/<urn>` route.
 
 ## Architecture
 
@@ -162,8 +198,8 @@ answers search and links with URNs only, and the browser then turns each URN int
 
 | Event type | Published by | Consumed by |
 | --- | --- | --- |
-| `app.tunako.chat.message.created` | Chat | Hub (links, search) |
-| `app.tunako.tasks.task.created` | Tasks | Hub |
+| `app.tunako.chat.message.created` | Chat | Hub (links, search, inbox) |
+| `app.tunako.tasks.task.created` | Tasks | Hub (links, search, inbox) |
 | `app.tunako.tasks.task.completed` | Tasks | Chat (posts the system message), Hub |
 | `app.tunako.drive.file.created` | Drive | Hub |
 | `app.tunako.drive.file.shared` | Drive | Hub |
@@ -177,13 +213,21 @@ Authorization is one OpenFGA model (`infra/openfga/model.fga`: organization, cha
 file). Owning apps write object tuples after their commit; `scripts/seed.mjs` writes the organization and
 channel tuples. Search and links filter every hit through OpenFGA for the caller.
 
+New contract fields (round 2): `message.created` data has `mentions: string[]` (user ids read from `<@id>` in the
+text; optional in the schema so older events stay valid, a consumer treats absent as empty);
+`task.created` data has `dueOn` (`YYYY-MM-DD`, absent when none); the Task API has `dueOn` (string or null) and
+accepts it on `POST /api/tasks`; the hub has `GET /api/inbox` (latest 50 items of the caller, newest first:
+`{id, reason: mention|assigned, actorId, urn, createdAt, read}`) and `POST /api/inbox/read` (204).
+The hub makes one inbox item per mentioned user who may view the message's channel, and one for a task's
+assignee when they are not its creator.
+
 ### Layout
 
 ```
 contracts/     @tunako-poc/contracts: events/*.schema.json, asyncapi.yaml, openapi/*.yaml, generated TS
                types and Ajv validators, URN helpers
 kit/server/    @tunako-poc/server: the Nest kit
-kit/web/       @tunako-poc/web: TunakoApp, TunakoBar, RefCard, LinksPanel, CreateTaskButton, Recif styles
+kit/web/       @tunako-poc/web: TunakoApp, TunakoBar, RefCard, LinksPanel, RefChip, useCreateTask, useDirectory, ForYou, Recif styles
 apps/id/       Tunako ID (plain Node ESM, node-oidc-provider)
 apps/{chat,tasks,drive}/   Nest API in src/, React SPA in web/, SQL in migrations/
 apps/hub/      Nest, API only
@@ -245,7 +289,7 @@ The [platform README](../README.md) plans a `packages/` layout. This POC is its 
 | `contracts/` (schemas, OpenAPI, AsyncAPI, URN helpers, generated types, Ajv validators) | `packages/contracts` |
 | generated clients | `packages/sdk` (the POC has none: SPAs use a small typed fetch, `useApi`) |
 | `kit/server` (auth guard, outbox + relay, inbox consumer, OpenFGA client, card endpoint, `/config.json`) | `packages/nest` |
-| `kit/web` components (`TunakoBar`, `RefCard`, `LinksPanel`, `CreateTaskButton`) | `packages/react` |
+| `kit/web` components (`TunakoBar`, `RefCard`, `LinksPanel`, `useCreateTask`) | `packages/react` |
 | `kit/web` styles and marks (Recif tokens, IBM Plex Sans) | `packages/ui` |
 | `scripts/seed.mjs`, `compose.yaml`, `infra/` | `stack/` |
 | the Drive file picker, share dialog, notifications, comment threads, MCP server, tracing, multi-organization | not in the POC |
@@ -301,6 +345,17 @@ Every shortcut, so nobody mistakes this for a design:
 - **Search is naive.** One Meilisearch index, no typo tuning, no reindex tool (a fresh durable consumer
   replays the stream, which is the rebuild), and the OpenFGA filter runs after the search, so a page can
   be shorter than 20 when hits are filtered out.
+- **Mentions only show in the bar.** "For you" is polled every 3 s: no email, no push, no per-channel
+  notification settings, and a mention of someone outside the channel is silently dropped. Anyone may be
+  mentioned by id, the id is not checked against the directory.
+- **The date words are a fixed list.** `/task` reads today, tomorrow, the weekday names, `YYYY-MM-DD` and
+  the French aujourd'hui, demain, lundi..dimanche, only as the LAST word. A weekday is its next occurrence
+  (never today). No "next friday", no "in 3 days", no times, no other language. The browser's clock decides.
+- **`/task` is client side.** The browser creates the task, then posts the message with its URN: if the second
+  call fails the task exists without its message. The task has no source (the message did not exist yet).
+- **Message cards show `@id`**, not a name, and search snippets keep the raw `<@id>` and URN text.
+- **`#` search is the global search**: no filter by channel or type, no debounce, the top 20 hits.
+- **No upload from Chat**: the paperclip only cites an existing Drive file.
 - **Limited UI.** Light theme only, no i18n, no mobile layout, no notifications. An axe pass gates serious
   and critical violations on the four main screens; it is not a full audit.
 - **The kit is a workspace, not a published package.** `kit/server` and `kit/web` are meant to become the

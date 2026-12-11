@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, LinksPanel, parseUrn, useApi, useConfig, useUser } from '@tunako-poc/web';
+import { ApiError, LinksPanel, type Person, parseUrn, useApi, useConfig, useUser } from '@tunako-poc/web';
 import { useEffect, useId, useState } from 'react';
-import { type DriveFile, formatDate, formatSize, kindLabel, type Person } from './api';
+import { type DriveFile, formatDate, formatSize, kindLabel } from './api';
 
 function Lock() {
   return (
@@ -14,7 +14,7 @@ function Lock() {
   );
 }
 
-export function FileDetail({ urn, people }: { urn: string; people: Person[] | undefined }) {
+export function FileDetail({ urn, people }: { urn: string; people: Person[] }) {
   const drive = useApi('drive');
   const id = parseUrn(urn)?.type === 'file' ? parseUrn(urn)?.id : undefined;
   const file = useQuery({
@@ -67,7 +67,7 @@ export function FileDetail({ urn, people }: { urn: string; people: Person[] | un
     );
   }
   const f = file.data;
-  const owner = people?.find((p) => p.id === f.ownerId)?.name ?? f.ownerId;
+  const owner = people.find((p) => p.id === f.ownerId)?.name ?? f.ownerId;
   return (
     <article className="dr-pane" aria-labelledby="dr-file-title" data-testid="file-detail">
       <header className="dr-head">
@@ -145,7 +145,7 @@ function CopyLink({ urn }: { urn: string }) {
   );
 }
 
-function Share({ file, people }: { file: DriveFile; people: Person[] | undefined }) {
+function Share({ file, people }: { file: DriveFile; people: Person[] }) {
   const drive = useApi('drive');
   const me = useUser();
   const qc = useQueryClient();
@@ -153,7 +153,7 @@ function Share({ file, people }: { file: DriveFile; people: Person[] | undefined
   const [target, setTarget] = useState('');
   const [sharedWith, setSharedWith] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const options = (people ?? []).filter((p) => p.id !== me.id);
+  const options = people.filter((p) => p.id !== me.id);
 
   const share = useMutation({
     mutationFn: (userId: string) => drive.post(`/api/files/${file.id}/share`, { userId }),

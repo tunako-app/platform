@@ -13,22 +13,6 @@ export interface DriveFile {
   isOwner: boolean;
 }
 
-export interface Person {
-  id: string;
-  name: string;
-  email?: string;
-}
-
-/** The user directory, owned by Tunako ID: share dialog options and owner names. */
-export function useDirectory() {
-  const id = useApi('id');
-  return useQuery({
-    queryKey: ['directory'],
-    staleTime: 5 * 60_000,
-    queryFn: () => id.get<Person[]>('/api/users'),
-  });
-}
-
 export function useFiles() {
   const drive = useApi('drive');
   return useQuery({

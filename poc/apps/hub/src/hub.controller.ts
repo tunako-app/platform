@@ -1,6 +1,6 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
 import { type AuthUser, CurrentUser } from '@tunako-poc/server';
-import { type Hit, type Links, Queries } from './queries.service';
+import { type Hit, type InboxItem, type Links, Queries } from './queries.service';
 
 @Controller()
 export class HubController {
@@ -14,5 +14,16 @@ export class HubController {
   @Get('search')
   search(@CurrentUser() user: AuthUser, @Query('q') q: string): Promise<Hit[]> {
     return this.queries.search(user.id, q ?? '');
+  }
+
+  @Get('inbox')
+  inbox(@CurrentUser() user: AuthUser): Promise<InboxItem[]> {
+    return this.queries.inbox(user.id);
+  }
+
+  @Post('inbox/read')
+  @HttpCode(204)
+  markRead(@CurrentUser() user: AuthUser): Promise<void> {
+    return this.queries.markInboxRead(user.id);
   }
 }

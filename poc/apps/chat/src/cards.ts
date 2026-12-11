@@ -6,6 +6,7 @@ import {
   Db,
   Fga,
   ForbiddenRefError,
+  MENTION_RE,
   MissingRefError,
   parseUrn,
   TUNAKO_CONFIG,
@@ -44,7 +45,8 @@ export class ChatCards implements CardProvider {
       );
       if (rows.length === 0) throw new MissingRefError();
       if (!(await this.isMember(user, rows[0].channel_id))) throw new ForbiddenRefError();
-      const text = rows[0].text;
+      // A card shows `@bob`, not the stored `<@bob>` token (the card has no directory to look the name up in).
+      const text = rows[0].text.replace(MENTION_RE, '@$1');
       return {
         urn,
         app: 'chat',

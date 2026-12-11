@@ -1,10 +1,11 @@
 import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
-import { Events, TUNAKO_CONFIG, type TunakoConfig, type TunakoEvent } from '@tunako-poc/server';
+import { Events, Fga, TUNAKO_CONFIG, type TunakoConfig, type TunakoEvent } from '@tunako-poc/server';
 import type { PoolClient } from 'pg';
 import { docId, Meili, type SearchDoc } from './meili';
 
 export const LINKS_DURABLE = 'hub-links';
 export const SEARCH_DURABLE = 'hub-search';
+export const INBOX_DURABLE = 'hub-inbox';
 
 export interface Edge {
   urn: string;
@@ -17,12 +18,14 @@ const titleOf = (text: string): string => [...text].slice(0, 80).join('');
  * Two durable consumers on every event, from the start of the stream (a hub started late catches up):
  * `hub-links` writes the edges, `hub-search` writes the Meilisearch documents. Both are idempotent on
  * their own (edges are unique, documents are keyed by the URN's sha1) on top of the kit's inbox dedupe.
+ * A third, `hub-inbox`, reads only messages and new tasks and fills the "For you" inbox.
  */
 @Injectable()
 export class HubConsumers implements OnModuleInit {
   constructor(
     private readonly events: Events,
     private readonly meili: Meili,
+    private readonly fga: Fga,
     @Inject(TUNAKO_CONFIG) private readonly cfg: TunakoConfig,
   ) {}
 
@@ -37,6 +40,35 @@ export class HubConsumers implements OnModuleInit {
       handler: (e, tx) => this.links(e, tx),
     });
     await this.events.subscribe({ durable: SEARCH_DURABLE, subjects: ALL, handler: (e) => this.search(e) });
+    await this.events.subscribe({
+      durable: INBOX_DURABLE,
+      subjects: ['app.tunako.chat.message.created', 'app.tunako.tasks.task.created'],
+      handler: (e, tx) => this.inbox(e, tx),
+    });
+  }
+
+  /**
+   * One item per mentioned user who may see the message, one for a task's assignee (unless they created
+   * it). "May see" is asked on the message's CHANNEL, not the message: Chat writes the message's own
+   * OpenFGA tuple after its commit, so it may not exist yet when this event arrives; the channel's does.
+   */
+  async inbox(event: TunakoEvent, tx: PoolClient): Promise<void> {
+    const add = (userId: string, reason: 'mention' | 'assigned', actorId: string, urn: string) =>
+      tx.query(
+        `INSERT INTO inbox_items (user_id, reason, actor_id, object_urn) VALUES ($1, $2, $3, $4)
+         ON CONFLICT DO NOTHING`,
+        [userId, reason, actorId, urn],
+      );
+    if (event.type === 'app.tunako.chat.message.created') {
+      const { mentions = [], authorId, messageUrn, channelUrn } = event.data;
+      for (const userId of mentions) {
+        if (userId !== authorId && (await this.fga.canView(userId, channelUrn)))
+          await add(userId, 'mention', authorId, messageUrn);
+      }
+    } else if (event.type === 'app.tunako.tasks.task.created') {
+      const { assigneeId, createdBy, taskUrn } = event.data;
+      if (assigneeId && assigneeId !== createdBy) await add(assigneeId, 'assigned', createdBy, taskUrn);
+    }
   }
 
   /** The edges an event states: subject -> every ref, plus a task's `sourceUrn` as rel `source`. */

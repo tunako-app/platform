@@ -61,7 +61,12 @@ paths:
               type: object
               required: [text]
               properties:
-                text: { type: string, minLength: 1 }
+                text:
+                  {
+                    type: string,
+                    minLength: 1,
+                    description: "A mention is written <@userId>; Chat publishes the ids as `mentions` on the event.",
+                  }
       responses:
         "201":
           description: The created message.

@@ -87,6 +87,29 @@ describe('Tasks API (real Postgres, NATS JetStream, OpenFGA)', () => {
       expect(event.data).not.toHaveProperty('sourceUrn');
     });
 
+    it('stores dueOn, returns it, puts it in the created event, and shows it on the card', async () => {
+      const task = (
+        await http()
+          .post('/api/tasks')
+          .set(as(alice))
+          .send({ title: 'Due soon', dueOn: '2026-12-17' })
+          .expect(201)
+      ).body;
+      expect(task.dueOn).toBe('2026-12-17');
+      const [event] = await events(task.urn);
+      expect(event.data).toMatchObject({ dueOn: '2026-12-17' });
+      expect((await http().get(`/api/tasks/${task.id}`).set(as(bob)).expect(200)).body.dueOn).toBe(
+        '2026-12-17',
+      );
+      const card = await http().get('/api/refs/describe').query({ urn: task.urn }).set(as(bob)).expect(200);
+      expect(card.body.subtitle).toBe('Open, due Thu 17 Dec');
+
+      const plain = (await http().post('/api/tasks').set(as(alice)).send({ title: 'No date' }).expect(201))
+        .body;
+      expect(plain.dueOn).toBeNull();
+      expect((await events(plain.urn))[0].data).not.toHaveProperty('dueOn');
+    });
+
     it('relays the created event to JetStream', async () => {
       const { jsm } = await h.nats.ready();
       const before = (await jsm.streams.info(h.streamName)).state.messages;
@@ -104,6 +127,8 @@ describe('Tasks API (real Postgres, NATS JetStream, OpenFGA)', () => {
       ['a non-string title', { title: 42 }],
       ['a sourceUrn that is not a URN', { title: 'ok', sourceUrn: 'http://example.com' }],
       ['a non-string assigneeId', { title: 'ok', assigneeId: 7 }],
+      ['a dueOn that is not a date', { title: 'ok', dueOn: 'thursday' }],
+      ['a dueOn that is not a real day', { title: 'ok', dueOn: '2026-02-30' }],
     ])('answers 400 for %s and stores nothing', async (_name, body) => {
       const before = (await h.db.query('SELECT count(*)::int AS n FROM tasks')).rows[0].n;
       const outboxBefore = (await h.db.query('SELECT count(*)::int AS n FROM outbox')).rows[0].n;

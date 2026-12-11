@@ -13,6 +13,10 @@ text: string
  */
 threadOf?: string
 /**
+ * Ids of the users mentioned with <@id> in the text. Optional so events published before it existed stay valid; a consumer treats absent as empty.
+ */
+mentions?: string[]
+/**
  * URNs an event cites. The hub records each one as an edge subject --rel--> urn.
  */
 refs: {

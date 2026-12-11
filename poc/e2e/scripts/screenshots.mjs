@@ -57,6 +57,7 @@ const post = async (page, text) => {
 // Journey 1: message to task, completed by Bob, answered in Chat.
 await post(alice.page, MESSAGE);
 const message = alice.page.getByTestId('message').filter({ hasText: MESSAGE });
+await message.getByRole('button', { name: 'Message actions' }).click();
 await message.getByRole('button', { name: 'Create task' }).click();
 const taskUrn = await message.getByTestId('created-task').getByTestId('ref-card').getAttribute('data-urn');
 const bobTasks = await bob.context.newPage();
@@ -95,8 +96,8 @@ await expect(drive.getByText('Shared with Bob Durand')).toBeVisible();
 await drive.getByRole('button', { name: 'Copy link' }).click();
 const link = await drive.evaluate(() => navigator.clipboard.readText());
 const fileUrn = link.replace(`${URLS.drive}/r/`, '');
-const linkMessage = `The budget is ready, ${RUN}: ${link}`;
-await post(alice.page, linkMessage);
+const linkMessage = `The budget is ready, ${RUN}`; // what the message shows around the link chip
+await post(alice.page, `${linkMessage}: ${link}`);
 for (const [who, name, state] of [
   [bob, 'journey-2-file-card-bob.png', 'ok'],
   [carol, 'journey-2-file-card-carol.png', 'restricted'],
@@ -130,5 +131,49 @@ await expect(bobDrive.getByTestId('links-incoming').getByTestId('ref-card').firs
 );
 await settled(bobDrive);
 await shot(bobDrive, 'journey-4-links.png');
+
+// Journey 5: the link above is a chip (and its card) in Chat, and `#` opens the list of things to cite.
+const aliceBox = alice.page.getByLabel('Message #general');
+await aliceBox.fill(`#${MESSAGE}`);
+await expect(
+  alice.page.getByRole('listbox', { name: 'Suggestions' }).getByRole('option').first(),
+).toBeVisible({
+  timeout: 20_000,
+});
+await settled(alice.page);
+await shot(alice.page, 'journey-5-chip-and-cite.png');
+await aliceBox.fill('');
+
+// Journey 6: `/task ... @Bob Durand thursday` creates a task and posts its card; `@` mentions Bob.
+const TITLE = `Sell the pasta ${RUN}`;
+await aliceBox.fill(`/task ${TITLE} @Bo`);
+await aliceBox.press('Enter');
+await alice.page.keyboard.type('thursday');
+await alice.page.getByRole('button', { name: 'Send' }).click();
+await expect(alice.page.locator('[data-testid="ref-card"]').filter({ hasText: TITLE })).toHaveAttribute(
+  'data-state',
+  'ok',
+  { timeout: 20_000 },
+);
+await aliceBox.fill(`Bob, can you take a look at ${RUN} @Bob Du`);
+await aliceBox.press('Enter');
+await alice.page.keyboard.type('please');
+await alice.page.getByRole('button', { name: 'Send' }).click();
+await expect(alice.page.getByTestId('mention-chip').last()).toHaveText('@Bob Durand');
+await settled(alice.page);
+await shot(alice.page, 'journey-6-task-from-chat.png');
+
+const bobTasks2 = await bob.context.newPage();
+await bobTasks2.goto(URLS.tasks);
+await expect(bobTasks2.getByTestId('task-row').filter({ hasText: TITLE })).toContainText('Due');
+await shot(bobTasks2, 'journey-6-tasks-due.png');
+
+// Journey 7: Bob's bar counts what is for him, the popover lists it (and opening it reads it).
+await expect(bob.page.getByTestId('for-you-count')).toHaveText(/^2/, { timeout: 20_000 });
+await shot(bob.page, 'journey-7-for-you-badge.png');
+await bob.page.getByTestId('for-you').click();
+await expect(bob.page.getByTestId('for-you-items').getByTestId('ref-card').first()).toBeVisible();
+await settled(bob.page);
+await shot(bob.page, 'journey-7-for-you.png');
 
 await browser.close();

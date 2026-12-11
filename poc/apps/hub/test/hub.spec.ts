@@ -18,7 +18,7 @@ import {
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HubModule } from '../src/hub.module';
-import { LINKS_DURABLE, SEARCH_DURABLE } from '../src/hub.service';
+import { INBOX_DURABLE, LINKS_DURABLE, SEARCH_DURABLE } from '../src/hub.service';
 import { docId, Meili } from '../src/meili';
 import { Queries } from '../src/queries.service';
 
@@ -71,8 +71,14 @@ describe('hub (real Postgres, JetStream, OpenFGA, Meilisearch)', () => {
         [LINKS_DURABLE, SEARCH_DURABLE].map((d) => jsm.consumers.info(cfg.natsStream, d)),
       );
       const stream = (await jsm.streams.info(cfg.natsStream)).state.last_seq;
+      // The inbox consumer only sees two subjects, so its position can trail the stream's last sequence.
+      const inbox = await jsm.consumers.info(cfg.natsStream, INBOX_DURABLE);
       if (
-        infos.every((i) => i.num_pending === 0 && i.num_ack_pending === 0 && i.delivered.stream_seq >= stream)
+        infos.every(
+          (i) => i.num_pending === 0 && i.num_ack_pending === 0 && i.delivered.stream_seq >= stream,
+        ) &&
+        inbox.num_pending === 0 &&
+        inbox.num_ack_pending === 0
       )
         return;
       if (Date.now() > end)
@@ -189,7 +195,7 @@ describe('hub (real Postgres, JetStream, OpenFGA, Meilisearch)', () => {
     const edges = await db.query('SELECT 1 FROM edges WHERE from_urn = $1', [MSG_GENERAL]);
     expect(edges.rowCount).toBe(1);
     const inbox = await db.query('SELECT consumer FROM inbox WHERE event_id = $1 ORDER BY consumer', [e.id]);
-    expect(inbox.rows.map((r) => r.consumer)).toEqual([LINKS_DURABLE, SEARCH_DURABLE]);
+    expect(inbox.rows.map((r) => r.consumer)).toEqual([INBOX_DURABLE, LINKS_DURABLE, SEARCH_DURABLE]);
   });
 
   it('links: 400 for a bad URN, 403 when the user may not view the object, ends filtered per user', async () => {
@@ -259,5 +265,97 @@ describe('hub (real Postgres, JetStream, OpenFGA, Meilisearch)', () => {
     const after = await doc();
     expect(after.state).toBe('done');
     expect(after.title).toBe(`${WORD} chase the paperwork`);
+  });
+
+  describe('inbox ("For you")', () => {
+    const M = urn('chat', 'message', 'm3'); // in channel:direction, which carol is not a member of
+    const T = urn('tasks', 'task', 't3');
+    const T_SELF = urn('tasks', 'task', 't4');
+    const message = (text: string, mentions: string[]) =>
+      ev('app.tunako.chat.message.created', M, {
+        messageUrn: M,
+        channelUrn: 'urn:tunako:acme:chat:channel:direction',
+        authorId: 'alice',
+        text,
+        mentions,
+        refs: [],
+      } as never);
+
+    it('a mention makes one item for each mentioned user who may see the message', async () => {
+      const e = message('ping <@bob> <@carol> <@alice>', ['bob', 'carol', 'alice']);
+      await publish(e);
+      await publish(e, `${e.id}-again`); // redelivered under another JetStream id: still one item
+      await drained();
+      const bob = await queries.inbox('bob');
+      expect(bob.filter((i) => i.urn === M)).toEqual([
+        expect.objectContaining({ reason: 'mention', actorId: 'alice', urn: M, read: false }),
+      ]);
+      // carol is not in #direction: she must not learn of the message. alice wrote it: no item for herself.
+      expect((await queries.inbox('carol')).filter((i) => i.urn === M)).toEqual([]);
+      expect((await queries.inbox('alice')).filter((i) => i.urn === M)).toEqual([]);
+    });
+
+    it('a message without mentions, or from before `mentions` existed, makes nothing', async () => {
+      const before = (await queries.inbox('bob')).length;
+      const old = ev('app.tunako.chat.message.created', urn('chat', 'message', 'm4'), {
+        messageUrn: urn('chat', 'message', 'm4'),
+        channelUrn: 'urn:tunako:acme:chat:channel:direction',
+        authorId: 'alice',
+        text: 'old',
+        refs: [],
+      } as never);
+      await publish(old);
+      await drained();
+      expect((await queries.inbox('bob')).length).toBe(before);
+    });
+
+    it('a task makes an item for its assignee, unless they created it', async () => {
+      await publish(
+        ev('app.tunako.tasks.task.created', T, {
+          taskUrn: T,
+          title: 'assigned',
+          createdBy: 'alice',
+          assigneeId: 'bob',
+          refs: [],
+        } as never),
+      );
+      await publish(
+        ev('app.tunako.tasks.task.created', T_SELF, {
+          taskUrn: T_SELF,
+          title: 'mine',
+          createdBy: 'alice',
+          assigneeId: 'alice',
+          refs: [],
+        } as never),
+      );
+      await drained();
+      const bob = await queries.inbox('bob');
+      expect(bob.find((i) => i.urn === T)).toMatchObject({
+        reason: 'assigned',
+        actorId: 'alice',
+        read: false,
+      });
+      expect((await queries.inbox('alice')).find((i) => i.urn === T_SELF)).toBeUndefined();
+    });
+
+    it('lists newest first, and marking read only touches the caller', async () => {
+      const bob = await queries.inbox('bob');
+      expect(bob.map((i) => i.urn)).toEqual([T, M]); // the task arrived last
+      await queries.markInboxRead('bob');
+      expect((await queries.inbox('bob')).every((i) => i.read)).toBe(true);
+      // carol's own (none here) and alice's are untouched: give alice an item and check it stays unread.
+      const T2 = urn('tasks', 'task', 't5');
+      await publish(
+        ev(
+          'app.tunako.tasks.task.created',
+          T2,
+          { taskUrn: T2, title: 'for alice', createdBy: 'bob', assigneeId: 'alice', refs: [] } as never,
+          'bob',
+        ),
+      );
+      await drained();
+      await queries.markInboxRead('bob');
+      expect((await queries.inbox('alice')).find((i) => i.urn === T2)?.read).toBe(false);
+    });
   });
 });

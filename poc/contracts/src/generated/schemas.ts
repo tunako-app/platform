@@ -34,6 +34,13 @@ export const schemas = {
         "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
         "description": "URN of the message this one replies to."
       },
+      "mentions": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Ids of the users mentioned with <@id> in the text. Optional so events published before it existed stay valid; a consumer treats absent as empty."
+      },
       "refs": {
         "$ref": "refs.schema.json"
       }
@@ -268,6 +275,11 @@ export const schemas = {
         "type": "string",
         "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
         "description": "The object this task was created from (a chat message in journey 1)."
+      },
+      "dueOn": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "description": "Due date, YYYY-MM-DD (a calendar day, no time zone). Absent when the task has none."
       },
       "refs": {
         "$ref": "refs.schema.json"
