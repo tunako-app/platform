@@ -2,7 +2,7 @@
   "name": "tunako-e2e",
   "private": true,
   "version": "0.0.0",
-  "description": "Cross-app end-to-end tests of Tunako phase 1 (ID, People, Drive, Home, hub).",
+  "description": "Cross-app end-to-end tests of Tunako (ID, People, Drive, Home, Chat, Tasks, Mail, Notes, hub).",
   "license": "MIT",
   "type": "module",
   "engines": {

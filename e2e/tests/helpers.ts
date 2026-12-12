@@ -2,13 +2,17 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { jetstream } from '@nats-io/jetstream';
+import { connect } from '@nats-io/transport-node';
 import { type Browser, type BrowserContext, expect, type Page } from '@playwright/test';
+import pg from 'pg';
 
 const e2eDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const run = JSON.parse(readFileSync(join(e2eDir, '.run', 'state.json'), 'utf8')) as {
   run: string;
   org: string;
-  urls: Record<'id' | 'people' | 'drive' | 'home' | 'hub', string>;
+  urls: Record<'id' | 'people' | 'drive' | 'home' | 'hub' | 'chat' | 'tasks' | 'mail' | 'notes', string>;
+  mailDomain: string;
   admin: { id: string; name: string; enrolUrl: string };
   cli: { cwd: string; env: Record<string, string> };
 };
@@ -42,6 +46,7 @@ export async function openPerson(
   const context = await browser.newContext({
     storageState: saved.storage,
     locale: 'fr-FR',
+    permissions: ['camera', 'microphone'],
     userAgent: options.userAgent,
   });
   const page = await context.newPage();
@@ -65,7 +70,7 @@ export async function openPerson(
     page,
     async close() {
       const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId });
-      const storage = await context.storageState();
+      const storage = await context.storageState({ indexedDB: true });
       writeFileSync(file, JSON.stringify({ storage, passkeys: credentials }));
       await context.close();
     },
@@ -100,12 +105,16 @@ export async function open(page: Page, app: App, path = '/') {
 
 /** The access token an app's SPA holds for the person (what the browser sends to the API). */
 export async function tokenOf(page: Page, app: App): Promise<string> {
-  const { origins } = await page.context().storageState();
-  const entry = origins
-    .find((o) => o.origin === urls[app])
-    ?.localStorage.find((i) => i.name.startsWith('oidc.user'));
-  if (!entry) throw new Error(`no token held for ${app}`);
-  return JSON.parse(entry.value).access_token;
+  // The SPA stores the token when its sign-in callback ends, a moment after the page opened: wait for it.
+  for (let attempt = 0; ; attempt++) {
+    const { origins } = await page.context().storageState();
+    const entry = origins
+      .find((o) => o.origin === urls[app])
+      ?.localStorage.find((i) => i.name.startsWith('oidc.user'));
+    if (entry) return JSON.parse(entry.value).access_token;
+    if (attempt >= 40) throw new Error(`no token held for ${app}`);
+    await page.waitForTimeout(250);
+  }
 }
 
 /** A call to an app's API with a person's token. */
@@ -130,13 +139,14 @@ export function workingDay(daysAhead: number): string {
 /** What the admin does in People to welcome someone: a validated arrival starting today. Returns the board URL. */
 export async function createEmployee(
   page: Page,
-  p: { name: string; email: string; job: string; team: string },
+  p: { name: string; email: string; job: string; team: string; manager?: string },
 ) {
   await open(page, 'people', '/movements/new');
   await page.getByLabel('Nom complet').fill(p.name);
   await page.getByLabel('Adresse mail professionnelle').fill(p.email);
   await page.getByRole('button', { name: 'Continuer' }).click();
   await page.getByLabel('Poste', { exact: true }).fill(p.job);
+  if (p.manager) await page.getByLabel('Manager').selectOption({ label: p.manager });
   await page.getByLabel('Date d’arrivée').fill(new Date().toISOString().slice(0, 10));
   await page.getByLabel(p.team, { exact: true }).check();
   await page.getByRole('button', { name: 'Continuer' }).click();
@@ -148,10 +158,12 @@ export async function createEmployee(
 /** The arrival board's row of an app ("ID", "Drive"). */
 export const boardRow = (page: Page, app: string) => page.getByRole('row', { name: new RegExp(`^${app} `) });
 
-/** Waits for ID and Drive to report on the arrival board. */
+/** The apps that report an arrival to People's board: the six of TUNAKO_APPS that have something to do. */
+export const arrivalApps = ['ID', 'Mail', 'Chat', 'Drive', 'Notes', 'Tasks'];
+
+/** Waits for every enabled app to report on the arrival board. */
 export async function waitForArrival(page: Page) {
-  await expect(boardRow(page, 'ID')).toContainText('Fait', { timeout: 60_000 });
-  await expect(boardRow(page, 'Drive')).toContainText('Fait', { timeout: 60_000 });
+  for (const app of arrivalApps) await expect(boardRow(page, app)).toContainText('Fait', { timeout: 60_000 });
 }
 
 /** The ID account id of a person, read from the administrator's user list ("Ouvrir" leads to /admin/users/<id>). */
@@ -199,5 +211,50 @@ export async function as<T>(
     return await fn(person);
   } finally {
     await person.close();
+  }
+}
+
+/**
+ * The events of one type published in this run, read from the run's own JetStream stream (the bus is what the
+ * screens cannot show). `type` is the CloudEvent type without its `app.tunako.` prefix, e.g. `mail.mailbox.provisioned`.
+ */
+export interface BusEvent {
+  id: string;
+  time: string;
+  // biome-ignore lint/suspicious/noExplicitAny: the data of any event type; each test reads the fields it knows
+  data: any;
+}
+export async function events(type: string): Promise<BusEvent[]> {
+  const nc = await connect({ servers: process.env.NATS_URL ?? 'nats://127.0.0.1:5122' });
+  try {
+    const consumer = await jetstream(nc).consumers.get(`E2E${run.run.toUpperCase()}`, {
+      filter_subjects: [`e2e${run.run}.${type}`],
+      deliver_policy: 'all',
+    });
+    const out: BusEvent[] = [];
+    for await (const m of await consumer.fetch({ max_messages: 500, expires: 1500 }))
+      out.push(m.json<BusEvent>());
+    return out;
+  } finally {
+    await nc.close();
+  }
+}
+
+/** A query on one app's own database of this run (the data the app keeps, which no screen shows). */
+export async function sql<T = Record<string, unknown>>(
+  app: App,
+  text: string,
+  values: unknown[] = [],
+): Promise<T[]> {
+  const base = (process.env.E2E_PG_URL ?? 'postgres://postgres@127.0.0.1:5132/postgres').replace(
+    /\/[^/]*$/,
+    '',
+  );
+  const client = new pg.Client({ connectionString: `${base}/e2e_${run.run}_${app}` });
+  await client.connect();
+  try {
+    return (await client.query(text, values)).rows as T[];
+  } finally {
+    await client.end();
   }
 }

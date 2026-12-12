@@ -15,6 +15,11 @@ export default defineConfig({
     locale: 'fr-FR',
     trace: 'retain-on-failure',
     actionTimeout: 15_000,
-    launchOptions: { executablePath: process.env.PW_CHROMIUM_PATH ?? '/opt/pw-browsers/chromium' },
+    launchOptions: {
+      executablePath: process.env.PW_CHROMIUM_PATH ?? '/opt/pw-browsers/chromium',
+      // A call needs a camera and a microphone: Chromium makes up both (a test pattern and a beep), and answers the
+      // permission prompt by itself.
+      args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+    },
   },
 });

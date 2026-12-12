@@ -17,6 +17,20 @@ export const services = {
   drive: { port: 5103, dir: resolve(env.DRIVE_DIR ?? join(platformDir, '..', 'drive')) },
   home: { port: 5111, dir: resolve(env.HOME_DIR ?? join(platformDir, '..', 'home')) },
   hub: { port: 5104, dir: resolve(env.HUB_DIR ?? join(platformDir, 'services', 'hub')) },
+  // Phase 2. Chat and Mail also need an engine each (LiveKit, Stalwart): `up` checks they run.
+  chat: { port: 5101, dir: resolve(env.CHAT_DIR ?? join(platformDir, '..', 'chat')) },
+  tasks: { port: 5102, dir: resolve(env.TASKS_DIR ?? join(platformDir, '..', 'tasks')) },
+  mail: { port: 5105, dir: resolve(env.MAIL_DIR ?? join(platformDir, '..', 'mail')) },
+  notes: { port: 5109, dir: resolve(env.NOTES_DIR ?? join(platformDir, '..', 'notes')) },
+};
+
+/** The apps `TUNAKO_APPS` enables, in the order they are started (the hub is a service, not an app). */
+export const appIds = ['id', 'home', 'people', 'drive', 'chat', 'tasks', 'mail', 'notes'];
+
+/** The engines of phase 2, where each app's own compose file puts them (see its README). */
+export const engines = {
+  livekit: env.LIVEKIT_HEALTH_URL ?? 'http://127.0.0.1:5134',
+  stalwart: env.STALWART_URL ?? 'http://127.0.0.1:5190',
 };
 
 /** Where the shared stack listens (platform `npm run stack:services`). */

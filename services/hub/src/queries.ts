@@ -18,7 +18,7 @@ export interface Hit {
 
 export interface InboxItem {
   id: number;
-  reason: 'mention' | 'assigned';
+  reason: 'mention' | 'assigned' | 'message';
   actorId: string;
   urn: string;
   createdAt: string;
