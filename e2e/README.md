@@ -66,33 +66,20 @@ stop the next ones.
 | Leave request, "À faire", approval | The employee's request shows up in the admin's Home list (a person with no manager is routed to the admin), approving there makes People say "Approuvé" | People's leave API says `approved` |
 | Home's admin console | 4 apps on out of 16, ID and Home "Toujours active", Mail/Docs/Expenses/Sign need Drive and are off, the Drive disable preview | `/api/admin/apps` lists the four; a member gets 403 |
 | Immediate departure | People's departure board shows ID's report (done) and Drive's (error: no successor named) | |
-| Account disabled and person refused | ID lists the account as left; her next visit to Drive ends on ID's sign-in and her own passkey is refused | ID `/api/me` answers 401 "the account is not active" |
+| Account disabled and person refused | ID lists the account as left; her next visit to Drive ends on ID's sign-in and her own passkey is refused | ID `/api/me` answers 401 ("not active" or "token revoked") |
+| Departed person's token refused | | Drive, People and the hub answer 401 to the token |
+| Revoked session (`3-session-revocation.spec.ts`) | Two sessions of one person (Chrome and Firefox devices); one is revoked from "Mon compte" > "Sécurité" | Drive and People answer 401 to the revoked token within 10 s, 200 to the other |
 
 `tests/2-accessibility.spec.ts` runs axe (`@axe-core/playwright`) on the main screen of Home, People, Drive and ID
 (`/account/security`) and on ID's sign-in page, as a signed-in admin of its own, and fails on any serious or
 critical violation.
 
-## Known bugs these tests report (they fail on purpose)
+## Known bugs
 
-Two tests fail on the current apps. They are the evidence, not flakiness; do not skip them.
-
-1. **Drive: the first visit after single sign-on is a blank page.** `drive/web/src/main.tsx` puts `BrowserRouter`
-   around `TunakoApp`; after the OIDC callback the kit rewrites the URL with `history.replaceState`, which the
-   router never sees, and `App.tsx` has no route for `/callback` ("No routes matched location /callback"). A reload
-   fixes it. People and Home are not hit (a catch-all route, router inside the app). Test: "Drive opens without a
-   new sign-in". The other tests reach Drive through `open()` in `tests/helpers.ts`, which reloads once.
-2. **A person who left keeps access to Drive, People, Home and the hub until the access token expires (1 hour).**
-   `@tunako/nest`'s guard (`platform/packages/nest/src/auth.guard.ts`) checks signature, issuer, audience and expiry
-   only. ID refuses at once (`/api/me` 401) and sends the browser back to sign in because the SPAs call ID's
-   `/api/users`, but the same token still gets `200` from Drive's `/api/spaces`, People's `/api/employees` and the
-   hub's `/api/search` (which returns the departed person's files). Test: "Drive refuses the access token of a
-   person who left".
-
-Smaller things seen, not asserted: Drive's "Propriétaire" column and the share window's aria labels show the account
-id (`camille-durand`, "Rôle de admin") rather than the name; Drive's upload panel covers the row buttons until closed
-(the test closes it); People's leave to-do reads "du 2026-12-29 au 2026-12-30" (raw dates) and the generic leave types
-are English in a French screen; Home's to-do shows ID's notice ("has one passkey only", "Dismiss") in English; People's
-arrivals list says "Compte planifié" for an account ID already shows as active.
+None open. The two bugs the first version of this suite reported on purpose are fixed and their tests pass: Drive's
+blank page on the first visit after single sign-on ("Drive opens without a new sign-in", `open()` no longer reloads),
+and a departed person's token still accepted by Drive, People and the hub ("Drive, People and the hub refuse the
+access token of a person who left", now `401` from each: the kit's guard refuses disabled users and revoked sessions).
 
 One expectation that is not a bug: the brief for the console test said the Drive preview lists Mail, Docs, Expenses
 and Sign. Home's preview (`web/src/cascade.ts`, and its spec "only counts what is enabled") counts only apps that run,
@@ -106,7 +93,7 @@ Drive". The test asserts that, and that the four rows show "Requiert Drive" and 
   security-key flow, no password or TOTP sign-in, no recovery codes).
 - Not tested: scheduled departures and arrivals in the future, guests, imports (Entra, CSV), SCIM, SAML, external
   share links, deposit links, versions, trash, quotas, OCR, antivirus (Drive marks every file `skipped`),
-  notifications and web push, the privacy queue, backups, the audit journal, phone layouts.
+  notifications and web push, the privacy queue, backups, the audit journal, the phone layout (below 640 px), the bar's app switcher and "Pour vous" tabs.
 - Departure checks stop at the apps' reports and ID's refusal: the successor hand-over of Drive files is not tested
   (nobody is named as successor, which is why Drive reports an error), and no mail is involved (ID sends none).
 - The leave test uses a leave type from People's generic rules, one working day, no balance or accrual.

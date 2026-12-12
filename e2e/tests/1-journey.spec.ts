@@ -55,7 +55,7 @@ test.describe('single sign-on: one sign-in, every app open', () => {
     });
   });
 
-  // Known bug, see the README: the first visit to Drive through SSO lands on /callback and stays blank.
+  // The first visit to Drive after the sign-on callback renders at once: no reload.
   test('Drive opens without a new sign-in', async ({ browser }) => {
     await as(browser, 'admin', async ({ page }) => {
       await page.goto(urls.drive);
@@ -130,8 +130,10 @@ test.describe('sharing a file', () => {
       });
       const row = page.getByRole('row', { name: new RegExp(fileName) });
       await expect(row).toBeVisible();
-      // The upload panel covers the row's buttons until it is closed.
+      // The upload panel is docked and folds by itself once everything is sent: open it again to read
+      // the outcome, then close it.
       const uploads = page.getByRole('complementary', { name: 'Envois et synchronisation' });
+      await uploads.getByRole('button', { name: 'Afficher' }).click();
       await expect(uploads.getByText('Envoyé', { exact: true })).toBeVisible();
       await uploads.getByRole('button', { name: 'Fermer' }).click();
 
@@ -154,7 +156,8 @@ test.describe('sharing a file', () => {
       await expect(page.getByRole('row', { name: new RegExp(fileName) })).toBeVisible();
 
       await open(page, 'home', '/search');
-      const box = page.getByLabel('Rechercher dans toutes les applis');
+      // The bar carries a search box of the same name: the page's own one is told by its id.
+      const box = page.locator('#search-q');
       // The file reaches the search index a moment after the upload.
       await expect(async () => {
         await box.fill(searchTerm);
@@ -176,8 +179,8 @@ test.describe('sharing a file', () => {
     await as(browser, 'outsider', async ({ page }) => {
       await registerPasskey(page, enrolLink(people.outsider.id));
       await open(page, 'home', '/search');
-      await page.getByLabel('Rechercher dans toutes les applis').fill(searchTerm);
-      await page.getByLabel('Rechercher dans toutes les applis').press('Enter');
+      await page.locator('#search-q').fill(searchTerm);
+      await page.locator('#search-q').press('Enter');
       await expect(page.getByRole('heading', { name: /^0 résultat/ })).toBeVisible();
       await expect(page.getByText(fileName)).toHaveCount(0);
 
@@ -193,16 +196,18 @@ test('a leave request by the employee reaches the admin\'s "À faire" and approv
   await as(browser, 'admin', async ({ page }) => {
     await open(page, 'people', '/admin/settings');
     await page.getByRole('button', { name: 'Ajouter les règles génériques' }).click();
-    await expect(page.getByRole('row', { name: /Unpaid leave/ })).toBeVisible();
+    await expect(page.getByRole('row', { name: /Congé sans solde/ })).toBeVisible();
   });
   const day = workingDay(14);
   await as(browser, 'employee', async ({ page }) => {
     await open(page, 'people', '/leave');
-    await page.getByLabel('Type de congé').selectOption({ label: 'Unpaid leave' });
+    await page.getByLabel('Type de congé').selectOption({ label: 'Congé sans solde' });
     await page.getByLabel('Du', { exact: true }).fill(day);
     await page.getByLabel('Au (inclus)').fill(day);
     await page.getByRole('button', { name: 'Envoyer' }).click();
-    await expect(page.getByRole('row', { name: /Unpaid leave/ })).toContainText('En attente de validation');
+    await expect(page.getByRole('row', { name: /Congé sans solde/ })).toContainText(
+      'En attente de validation',
+    );
   });
   await as(browser, 'admin', async ({ page }) => {
     await open(page, 'home');
@@ -213,7 +218,7 @@ test('a leave request by the employee reaches the admin\'s "À faire" and approv
   });
   await as(browser, 'employee', async ({ page }) => {
     await open(page, 'people', '/leave');
-    await expect(page.getByRole('row', { name: /Unpaid leave/ })).toContainText('Approuvé');
+    await expect(page.getByRole('row', { name: /Congé sans solde/ })).toContainText('Approuvé');
     const { body } = await api(await tokenOf(page, 'people'), 'people', '/api/leave-requests');
     expect(body).toContainEqual(expect.objectContaining({ status: 'approved' }));
   });
@@ -304,16 +309,19 @@ test.describe('an immediate departure', () => {
       const token = await tokenOf(page, 'home');
       const me = await api(token, 'id', '/api/me');
       expect(me.status).toBe(401);
-      expect(me.body.message).toBe('the account is not active');
+      // ID closes the person's sessions when the account goes, so the token is refused as revoked; a
+      // still-valid session of a disabled account would say "not active". Either way: refused, and why.
+      expect(me.body.message).toMatch(/not active|revoked/);
     });
   });
 
-  // Known bug, see the README: the apps check the token's signature and expiry only, not the account.
-  test('Drive refuses the access token of a person who left', async ({ browser }) => {
+  // The kit's guard refuses the token of a disabled user or a revoked session, whatever its expiry.
+  test('Drive, People and the hub refuse the access token of a person who left', async ({ browser }) => {
     await as(browser, 'employee', async ({ page }) => {
       const token = await tokenOf(page, 'home');
-      expect((await api(token, 'drive', '/api/spaces')).status).toBeGreaterThanOrEqual(401);
-      expect((await api(token, 'hub', `/api/search?q=${searchTerm}`)).status).toBeGreaterThanOrEqual(401);
+      expect((await api(token, 'drive', '/api/spaces')).status).toBe(401);
+      expect((await api(token, 'people', '/api/employees')).status).toBe(401);
+      expect((await api(token, 'hub', `/api/search?q=${searchTerm}`)).status).toBe(401);
     });
   });
 });

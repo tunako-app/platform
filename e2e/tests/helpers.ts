@@ -29,13 +29,21 @@ const peopleDir = join(e2eDir, '.run', 'people');
  * Opens a person's browser, restoring what an earlier test saved for the same key. Nothing lives in memory
  * between tests: Playwright restarts its worker after a failed test, and one failure must not hide the rest.
  */
-export async function openPerson(browser: Browser, key: string): Promise<Person> {
+export async function openPerson(
+  browser: Browser,
+  key: string,
+  options: { userAgent?: string } = {},
+): Promise<Person> {
   mkdirSync(peopleDir, { recursive: true });
   const file = join(peopleDir, `${key}.json`);
   const saved = existsSync(file)
     ? JSON.parse(readFileSync(file, 'utf8'))
     : { storage: undefined, passkeys: [] };
-  const context = await browser.newContext({ storageState: saved.storage, locale: 'fr-FR' });
+  const context = await browser.newContext({
+    storageState: saved.storage,
+    locale: 'fr-FR',
+    userAgent: options.userAgent,
+  });
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
@@ -85,15 +93,9 @@ export async function registerPasskey(page: Page, link: string) {
   await expect(page).toHaveURL(/\/account\//);
 }
 
-/** Opens an app's page. Drive is given a second chance: see the bug described in the README (first visit). */
+/** Opens an app's page, as a person typing its address: no reload, no second chance. */
 export async function open(page: Page, app: App, path = '/') {
   await page.goto(urls[app] + path);
-  if (app === 'drive') {
-    await page
-      .getByRole('link', { name: 'Fichiers' })
-      .waitFor({ timeout: 8_000 })
-      .catch(() => page.reload());
-  }
 }
 
 /** The access token an app's SPA holds for the person (what the browser sends to the API). */
@@ -186,8 +188,13 @@ export const fileName = `rapport${run.run}.txt`;
 export const searchTerm = `rapport${run.run}`;
 
 /** Runs `fn` with a person's browser, and saves their state whatever happens. */
-export async function as<T>(browser: Browser, key: string, fn: (person: Person) => Promise<T>): Promise<T> {
-  const person = await openPerson(browser, key);
+export async function as<T>(
+  browser: Browser,
+  key: string,
+  fn: (person: Person) => Promise<T>,
+  options: { userAgent?: string } = {},
+): Promise<T> {
+  const person = await openPerson(browser, key, options);
   try {
     return await fn(person);
   } finally {
