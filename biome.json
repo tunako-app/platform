@@ -5,6 +5,7 @@
     "includes": [
       "**",
       "!!poc",
+      "!!e2e",
       "!**/node_modules",
       "!**/dist",
       "!**/generated",
