@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/mail-event-changed.schema.json",
+  "title": "MailEventChangedData",
+  "description": "Data of app.tunako.mail.event.created, .updated and .cancelled: a calendar event that a person created or changed. Consumers: Notes (the meeting note made from the event, C-046, follows its title, time and invitees, and shows \"cancelled\") and Chat (the call room attached to the event, T-016, follows its time and is closed when the event is cancelled). The all-day events Mail writes for task due dates (O-011) and the absences it writes from leave are NOT published: Mail makes them from other apps' events, and publishing them would loop. Free/busy is never in an event.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eventUrn",
+    "calendarUrn",
+    "title",
+    "start",
+    "end",
+    "allDay",
+    "organizerId",
+    "attendeeUserIds",
+    "refs"
+  ],
+  "properties": {
+    "eventUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "calendarUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "start": {
+      "type": "string",
+      "description": "Start. A date-time for a timed event, a plain date (YYYY-MM-DD) for an all-day one."
+    },
+    "end": {
+      "type": "string",
+      "description": "End, same form as `start` (exclusive for an all-day event, as in iCalendar)."
+    },
+    "allDay": {
+      "type": "boolean"
+    },
+    "timezone": {
+      "type": ["string", "null"],
+      "description": "IANA time zone the event was written in, `Europe/Paris`. Null for an all-day event."
+    },
+    "organizerId": {
+      "type": "string",
+      "description": "User id of the organizer."
+    },
+    "attendeeUserIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The invitees that are Tunako users. External invitees are not listed (their addresses stay in Mail)."
+    },
+    "externalAttendees": {
+      "type": "integer",
+      "description": "How many invitees are outside the organization.",
+      "minimum": 0
+    },
+    "callUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The Chat call room attached to the event, else null."
+    },
+    "kind": {
+      "enum": ["event", "booking"],
+      "description": "booking = made by a client from a booking page."
+    },
+    "changed": {
+      "type": "array",
+      "items": {
+        "enum": ["title", "time", "attendees", "call", "location", "description", "recurrence"]
+      },
+      "description": "What changed, on `.updated`. Absent on `.created` and `.cancelled`."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

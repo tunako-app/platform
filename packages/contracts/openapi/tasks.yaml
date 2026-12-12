@@ -1,11 +1,72 @@
 openapi: 3.1.0
 info:
   title: Tunako Tasks API
-  version: 0.1.0
+  version: 2026.12.3
   description: |
-    Tasks. A task is viewable by every member of the organization. `source` is the URN of the object the
-    task was created from (a chat message in journey 1). Creating emits `app.tunako.tasks.task.created`,
-    completing emits `app.tunako.tasks.task.completed`, both through the outbox.
+    Projects, lists and tasks. A **task** has one assignee and any number of watchers, four **logical
+    statuses** (`todo`, `in_progress`, `blocked`, `done`) that a project may rename for its own screens (the
+    API, the filters, "Mes tâches", the reminders and every event use the logical one), a priority, a due date
+    with an optional time, a recurrence, labels, two levels of sub-tasks, a checklist, Drive attachments, links
+    to objects of other apps and a comment thread. A **project** is a board with sections (`kind` project), a
+    shared list with no board for a team (`kind` team) or somebody's private list (`kind` personal).
+    `GET /api/todo` is the shared "To do" widget of Home (`todo.yaml`): the caller's tasks due or overdue.
+
+    **Where a task comes from.** `source` is the object a task was made from, `{ app, urn, label }`: a chat
+    message, a mail thread, a note page, a CRM opportunity, an invoice, a People arrival, a form answer. Other
+    apps create tasks with `POST /api/tasks` and the caller's token, or `POST /api/tasks/batch` for a service
+    (People makes the arrival checklist, Notes validates a meeting's actions). `externalKey` makes a retry safe: a
+    second create with the same `source.urn` and key returns the first task. Those tasks are in "Mes
+    tâches" with everything else: there is no list per app, only the `source` filter (a hand-typed task has no
+    source). The old `sourceUrn` string of the first version is still accepted on create and returned, and its `state` (`open` or `done`) is replaced by `status`. The
+    task keeps **no copy** of the object's content, only the reference: its card is built live from the owning
+    app, so a deleted file or document shows "supprimé" and the task stays.
+
+    **Comments.** With Chat enabled a task's comments are the messages of a Chat thread about the task URN
+    (`GET/POST /api/threads?about=` in `threads.yaml`); Tasks stores only a pointer and its endpoints below
+    proxy to Chat with the caller's token, so a comment is a Chat message with its mentions, reactions and
+    files. Without Chat Tasks keeps its own flat comment thread and the same endpoints answer from it. The
+    response says which one is in use (`backend`). When Chat is switched off the comments return to the
+    internal thread (those written in Chat stay in Chat, read only); this is the only part that moves.
+
+    **Rights are OpenFGA.** A `project` has `owner`, `editor`, `reader`, each a user or an ID group
+    (`team:<id>#member`); `organization#member` as reader is "visible to everyone" (the admin setting). A
+    personal list has an `owner` tuple and nothing else. A `task` is viewed by whoever views its project and by
+    its `creator`, `assignee` and `watcher`, so a task with no project is private to the people on it. Owner:
+    settings, members, archive, delete; editor: creates and edits tasks and sections; reader: views and comments.
+    Anyone who may view a task may comment on it. "Admin" below is the `role` claim. The admin can
+    always create and edit projects through the settings, but sees a private project only as a count.
+
+    **Projects, links and templates.** Creating a project may also make a Drive folder (editors
+    `project#can_edit`, readers `project#viewer`) and a Chat channel linked to it (Tasks calls Chat's
+    `POST /api/channels` with the creator's token), each only when that app is enabled and the admin offers it;
+    both stay as URNs on the project and can be unlinked. A **template** is a reusable project: sections, tasks,
+    and due dates relative to a reference date, with roles resolved when it is applied (the manager, HR, IT).
+    People's arrival and departure checklists are templates applied by Tasks when it consumes
+    `app.tunako.people.employee.joined | left`.
+
+    **Departures and disabled accounts.** When People records a departure, Tasks hands the person's open tasks to
+    `successors.tasks` of the event, else the manager, closes their personal lists, and publishes one
+    `app.tunako.tasks.handover.completed` with the list. When ID disables an account (`app.tunako.id.user.disabled`),
+    the tasks are not moved: they are taken off the person's queue, marked `assigneeDisabled`, and listed to the
+    owner of each project (their To do list; `GET /api/tasks?projectId=...&assigneeDisabled=true`), who
+    reassigns them. Without People the admin hands over by hand (`/api/admin/handovers`).
+
+    **Retention.** Active projects and tasks are never purged. An archived project is read only until the
+    admin's retention passes (24 months unless changed at install; 12, 60, any number, or never), then it is
+    deleted with its tasks, and the open `.deleted` events are published. Purging touches nothing in Drive, Docs or
+    Chat: tasks hold references only.
+
+    **Objects and cards.** URN types `tasks:task` and `tasks:project`; a task card shows title, status,
+    due date and assignee, live. Cards, search and "Mes tâches" never expose a task the caller may not view.
+
+    **Events** (outbox): `app.tunako.tasks.task.created | assigned | due.changed | updated | completed | reminded`,
+    `.handover.completed`, `.project.created`, `.project.members.changed`, `.lifecycle.reported` (arrival: the
+    arrival project exists, with its URN; departure: the handover is done) and the open `.deleted` for a task
+    or a project. Consumed: `app.tunako.people.employee.joined | left` (the arrival and departure
+    checklists, the handover), `app.tunako.id.user.disabled`, `app.tunako.chat.channel.archived` (the link from
+    a project to its channel shows "archivé"). Nothing comes from Notes: a checkbox ticked in a note is a `PATCH /api/tasks/{id}`
+    from Notes, and Notes follows the task back through `tasks.task.updated`. Leave and team changes (TSK-60) are V2. Tasks
+    calls Mail for nothing: Mail consumes the task events and writes the due dates itself.
 servers:
   - url: http://localhost:5102
 security:
@@ -22,62 +83,1032 @@ paths:
             description: Alive.,
             content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
           }
-  /api/refs/describe:
-    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
-  /api/tasks:
+  /api/config:
     get:
-      operationId: listTasks
-      summary: All tasks of the organization, newest first
+      operationId: getTasksConfig
+      summary: What the web needs to know about Tasks in this organization (any member)
+      description: The admin rules the caller must follow (who may create a project, custom status names allowed, which apps are offered at creation), the organization's time zone for due times, and the caller's own project creation right.
       responses:
         "200":
-          description: Tasks.
-          content:
-            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Task" } } } }
+          description: The configuration.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TasksConfig" } } }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/todo:
+    $ref: "todo.yaml#/paths/~1api~1todo"
+  /api/projects:
+    get:
+      operationId: listProjects
+      summary: The projects and lists the caller may view
+      description: |
+        With progress (done over total tasks), next due date and members, for the project cards. A personal list
+        of somebody else is never listed. Visibility follows the admin setting: with "sur invitation" only
+        projects the caller is a member of, directly or through a group, appear; with "visibles de tous" every
+        project that has `organization#member` as reader (every project made under that setting) does.
+      parameters:
+        - { name: status, in: query, schema: { enum: [active, paused, done, archived], default: active } }
+        - { name: kind, in: query, schema: { enum: [project, team, personal] } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page, by name.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ProjectPage" } } }
     post:
-      operationId: createTask
-      summary: Create a task
+      operationId: createProject
+      summary: Create a project, a team list or a personal list
+      description: |
+        A personal list is allowed to everyone; a project or team list follows `projectCreation` in the admin
+        settings (everyone, or members of chosen ID groups; 403 otherwise). The creator is `owner` unless
+        `ownerId` names another. `members` are the groups and people who get a role at once. With `templateId`
+        the project gets the template's sections, labels and tasks, due dates computed from `startDate` (or
+        from `anchorDate` for a template with another reference), `roles` resolving the template's roles
+        (`manager`, `hr`, `it`...) to people; `POST /api/templates/{id}/preview` shows the dates before. `createDriveFolder` and `createChatChannel`
+        make a Drive folder and a Chat channel linked to the project, when the apps are enabled and the admin
+        offers them. Emits `app.tunako.tasks.project.created` (not for a personal list) and `.project.members.changed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectCreate" }
+      responses:
+        "201":
+          description: The project.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } }
+        "400":
+          {
+            description: "An unknown template, group or role, or a template applied without its reference date.",
+          }
+        "403": { description: "The caller may not create projects." }
+  /api/projects/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getProject
+      summary: One project, with its sections, labels and status names (viewer)
+      responses:
+        "200":
+          description: The project.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } }
+        "403": { description: "Not allowed. Same answer whether or not it exists." }
+    patch:
+      operationId: updateProject
+      summary: Change a project (owner)
+      description: |
+        Name, description, colour, dates, `status` (active, paused, done; archiving has its own call), the
+        status names (only when the admin allows custom statuses, 400 otherwise; always the four logical
+        states, each with a display name), links to Drive and Chat (`null` unlinks, a URN links an existing
+        one: the caller must be able to edit it), and `wipLimits`, the optional maximum number of open tasks per
+        board column (by section or by status). An archived project is read only (409).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectPatch" }
+      responses:
+        "200":
+          description: The project.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } }
+        "400": { description: "Custom statuses are not allowed, or a name is empty." }
+        "403": { description: "Not the owner." }
+        "409": { description: "The project is archived." }
+    delete:
+      operationId: deleteProject
+      summary: Delete an archived project at once, with its tasks (owner, admin)
+      description: Only an archived project; the retention does it by itself otherwise. Publishes `.deleted` for the project and each task. Drive, Docs and Chat are not touched.
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not the owner or an admin." }
+        "409": { description: "The project is not archived." }
+  /api/projects/{id}/archive:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: archiveProject
+      summary: Archive a project (owner; idempotent)
+      description: Read only, out of the current search, in the "Archivés" tab, purged after the admin's retention (`purgeAt`). Its recurring tasks stop recurring.
+      responses:
+        "200":
+          description: The project.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } }
+        "403": { description: "Not the owner." }
+    delete:
+      operationId: unarchiveProject
+      summary: Take a project out of the archive, before it is purged (owner)
+      responses:
+        "200":
+          description: The project, `done`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } }
+        "403": { description: "Not the owner." }
+  /api/projects/{id}/duplicate:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: duplicateProject
+      summary: Make a copy of a project (viewer who may create projects)
+      description: |
+        Sections, labels, status names and tasks (open ones, or all with `includeDone`), with dates kept as they
+        are. Members and the Drive and Chat links are not copied; the caller is owner of the copy.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [title]
+              additionalProperties: false
               properties:
-                title: { type: string, minLength: 1 }
-                assigneeId: { type: string }
-                sourceUrn: { type: string, description: URN of the object the task comes from. }
-                dueOn: { type: string, format: date, description: "Due date, YYYY-MM-DD." }
+                name: { type: string }
+                includeDone: { type: boolean, default: false }
       responses:
         "201":
-          description: The created task.
-          content: { application/json: { schema: { $ref: "#/components/schemas/Task" } } }
+          description: The copy.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } }
+        "403": { description: "Not allowed." }
+  /api/projects/{id}/members:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listProjectMembers
+      summary: People and groups with a role on a project (viewer)
+      responses:
+        "200":
+          description: Members, owners first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/ProjectMember" } } },
+            }
+        "403": { description: "Not allowed." }
+    put:
+      operationId: setProjectMembers
+      summary: Replace the roles on a project (owner)
+      description: |
+        The whole list, as the settings screen has it. A group gives its role to everyone in it, and to people
+        who join it later, without another call. Writes and deletes the `owner`, `editor` and `reader` tuples (and
+        the `organization#member` reader tuple when the project is made visible to all). At least one owner
+        remains. Linked Drive folder and Chat channel are not changed. Emits `app.tunako.tasks.project.members.changed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: array, items: { $ref: "#/components/schemas/ProjectMember" } }
+      responses:
+        "200":
+          description: The list as saved.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/ProjectMember" } } },
+            }
+        "400": { description: "No owner left, or an unknown group." }
+        "403": { description: "Not the owner." }
+        "409": { description: "The project is archived." }
+  /api/projects/{id}/sections:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listSections
+      summary: The sections of a project in order (viewer)
+      responses:
+        "200":
+          description: Sections.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Section" } } } }
+        "403": { description: "Not allowed." }
+    post:
+      operationId: createSection
+      summary: Add a section (editor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                position: { type: integer, minimum: 0 }
+      responses:
+        "201":
+          description: The section.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Section" } } }
+        "403": { description: "Not an editor." }
+  /api/sections/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateSection
+      summary: Rename or move a section (editor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                position: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: The section.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Section" } } }
+        "403": { description: "Not an editor." }
+    delete:
+      operationId: deleteSection
+      summary: Delete a section; its tasks move to another (editor)
+      parameters:
+        - {
+            name: moveTo,
+            in: query,
+            schema: { type: string },
+            description: "The section that receives the tasks. Default: none (the tasks have no section).",
+          }
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not an editor." }
+  /api/projects/{id}/labels:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listLabels
+      summary: The labels of a project (viewer)
+      responses:
+        "200":
+          description: Labels.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Label" } } } }
+        "403": { description: "Not allowed." }
+    post:
+      operationId: createLabel
+      summary: Add a label (editor)
+      description: A label has a name and a colour; the name is always shown, so colour is never the only signal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LabelInput" }
+      responses:
+        "201":
+          description: The label.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Label" } } }
+        "403": { description: "Not an editor." }
+        "409": { description: "Name already used in this project." }
+  /api/labels/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateLabel
+      summary: Rename or recolour a label (editor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LabelInput" }
+      responses:
+        "200":
+          description: The label.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Label" } } }
+        "403": { description: "Not an editor." }
+    delete:
+      operationId: deleteLabel
+      summary: Delete a label, taking it off every task (editor)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not an editor." }
+  /api/templates:
+    get:
+      operationId: listTemplates
+      summary: The project templates the caller may use
+      description: The organization's (made by an admin or a project lead) and the caller's own, with what each is for (`purpose`) and how many times it was used.
+      parameters:
+        - { name: purpose, in: query, schema: { enum: [arrival, departure, project, other] } }
+      responses:
+        "200":
+          description: Templates.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Template" } } },
+            }
+    post:
+      operationId: createTemplate
+      summary: Make a template, from nothing or from a project (a project lead; an admin for an organization one)
+      description: |
+        `fromProjectId` copies the sections, labels and tasks of a project and turns their dates into offsets from
+        the project's start. `scope` organization is for everybody and needs an admin; `personal` is the caller's.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TemplateInput" }
+      responses:
+        "201":
+          description: The template.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Template" } } }
+        "403":
+          {
+            description: "An organization template without being an admin, or not allowed to create projects.",
+          }
+  /api/templates/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getTemplate
+      summary: One template (any member for an organization template; its owner for a personal one)
+      responses:
+        "200":
+          description: The template.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Template" } } }
+        "403": { description: "Not allowed." }
+    put:
+      operationId: updateTemplate
+      summary: Replace a template (its owner, or an admin)
+      description: "Projects already made from it do not change: a project does not follow its template."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TemplateInput" }
+      responses:
+        "200":
+          description: The template.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Template" } } }
+        "403": { description: "Not allowed." }
+    delete:
+      operationId: deleteTemplate
+      summary: Delete a template (its owner, or an admin)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not allowed." }
+  /api/templates/{id}/preview:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: previewTemplate
+      summary: Show the real dates and people before a template is applied
+      description: |
+        Same body as `anchorDate` and `roles` of a project creation. Creates nothing. Relative dates count in
+        calendar days ("J-5" five days before the anchor); a date falling on a weekend is kept as it is and
+        flagged `weekend`, never moved silently. The `roles` the template needs are resolved: from the
+        subject's manager, from an organization role (`hr`) or from a user chosen in the template.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TemplatePreviewRequest" }
+      responses:
+        "200":
+          description: The tasks with their dates and assignees.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TemplatePreview" } } }
+        "400": { description: "A role that cannot be resolved." }
+        "403": { description: "Not allowed." }
+  /api/views:
+    get:
+      operationId: listViews
+      summary: Saved views (filters) the caller can use
+      description: The caller's own, and the ones shared with a team or a project.
+      parameters:
+        - { name: projectId, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Views.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/SavedView" } } },
+            }
+    post:
+      operationId: createView
+      summary: Save a filter as a view
+      description: "`scope` personal, or `project` to share it with whoever views that project (owner or editor of the project)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SavedViewInput" }
+      responses:
+        "201":
+          description: The view.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SavedView" } } }
+        "403": { description: "Not allowed to share on that project." }
+  /api/views/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: updateView
+      summary: Change a view (its owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SavedViewInput" }
+      responses:
+        "200":
+          description: The view.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SavedView" } } }
+        "403": { description: "Not the owner of the view." }
+    delete:
+      operationId: deleteView
+      summary: Delete a view (its owner)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not the owner of the view." }
+  /api/my/tasks:
+    get:
+      operationId: listMyTasks
+      summary: '"Mes tâches": what the caller has to do, grouped by when'
+      description: |
+        The assigned tasks of the caller, anywhere, whatever their origin: groups `overdue`, `today`, `upcoming`
+        and `noDate`, and the tasks done today in `doneToday` (collapsed by default). Tasks other apps made for
+        the caller are in it, with `source`, and are told apart only by the `source` filter: `manual` for the ones
+        typed by hand, an app id (`crm`, `invoicerr`, `people`, `chat`, `mail`, `notes`...) for the ones that app
+        made, repeatable. `counts.bySource` gives the numbers for the filter chips. A task with a due date earlier
+        than today and a status other than `done` is overdue; the logical status decides, not the project's names.
+        The mobile home screen is this call.
+      parameters:
+        - {
+            name: source,
+            in: query,
+            schema: { type: array, items: { type: string } },
+            style: form,
+            explode: true,
+            description: "`manual` or app ids.",
+          }
+        - { name: projectId, in: query, schema: { type: string } }
+        - {
+            name: includeWatching,
+            in: query,
+            schema: { type: boolean, default: false },
+            description: "Also tasks the caller only watches.",
+          }
+      responses:
+        "200":
+          description: The groups.
+          content: { application/json: { schema: { $ref: "#/components/schemas/MyTasks" } } }
+  /api/tasks:
+    get:
+      operationId: listTasks
+      summary: Tasks the caller may view, filtered
+      description: |
+        Every filter is combined with AND, and rights are applied before anything: a task the caller may not
+        view is never in an answer or a count. This is the call of the list, board and calendar views (the
+        calendar asks `dueFrom` and `dueTo`; dragging is a `PATCH` of `dueOn`), of the saved views, of a
+        project's overdue tasks of disabled accounts (`assigneeDisabled`) and of an app that wants its tasks
+        back by `sourceUrn`. Sub-tasks are included unless `topLevel` is true.
+      parameters:
+        - { name: projectId, in: query, schema: { type: string } }
+        - { name: sectionId, in: query, schema: { type: string } }
+        - { name: assigneeId, in: query, schema: { type: string } }
+        - { name: watcherId, in: query, schema: { type: string } }
+        - {
+            name: status,
+            in: query,
+            schema: { type: array, items: { $ref: "#/components/schemas/Status" } },
+            style: form,
+            explode: true,
+          }
+        - { name: labelId, in: query, schema: { type: string } }
+        - { name: priority, in: query, schema: { $ref: "#/components/schemas/Priority" } }
+        - { name: dueFrom, in: query, schema: { type: string, format: date } }
+        - { name: dueTo, in: query, schema: { type: string, format: date } }
+        - { name: overdue, in: query, schema: { type: boolean } }
+        - { name: sourceApp, in: query, schema: { type: string } }
+        - { name: sourceUrn, in: query, schema: { $ref: "#/components/schemas/Urn" } }
+        - {
+            name: linkedUrn,
+            in: query,
+            schema: { $ref: "#/components/schemas/Urn" },
+            description: 'Tasks whose source or whose links include this object: the panel "Tâches" of a CRM account, a note or a file (TSK-54).',
+          }
+        - { name: parentId, in: query, schema: { type: string } }
+        - { name: topLevel, in: query, schema: { type: boolean, default: false } }
+        - {
+            name: assigneeDisabled,
+            in: query,
+            schema: { type: boolean },
+            description: "Tasks whose assignee's account was disabled.",
+          }
+        - {
+            name: q,
+            in: query,
+            schema: { type: string },
+            description: "Words in the title and the description.",
+          }
+        - {
+            name: sort,
+            in: query,
+            schema: { enum: [position, due, priority, created, updated], default: position },
+          }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TaskPage" } } }
+    post:
+      operationId: createTask
+      summary: Create a task
+      description: |
+        With `projectId` the caller must be an editor of it; without, the task is the caller's own (assigned to
+        them unless `assigneeId` says otherwise). `title` is the only required field. `parentId` makes a
+        sub-task (two levels at most: 400 under a sub-task). `source` is the object it comes from. The caller
+        must be able to view that object: Tasks checks through the owning app's card and refuses (403) a source
+        the caller cannot see, so a task cannot be used to probe objects. When `externalKey` is given and a
+        task with the same `source.urn` and key exists, it is returned (200) and nothing is created. Setting an
+        assignee other than the caller notifies them (`app.tunako.tasks.task.assigned`). Emits
+        `app.tunako.tasks.task.created`. The first version's body (`title`, `assigneeId`, `sourceUrn`, `dueOn`) is
+        still valid.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskCreate" }
+      responses:
+        "200":
+          {
+            description: "A task with this `externalKey` already existed.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Task" } } },
+          }
+        "201":
+          {
+            description: "The task.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Task" } } },
+          }
+        "400": { description: "Empty title, a third level of sub-task, or a section of another project." }
+        "403": { description: "Not an editor of the project, or the caller may not view the source." }
+        "404": { description: "Unknown project, section or parent." }
+        "409": { description: "The project is archived." }
+  /api/tasks/batch:
+    post:
+      operationId: createTasksBatch
+      summary: Create up to 100 tasks at once (service account, or the caller for their own project)
+      description: |
+        For People's arrival checklist, a template and a validated list of actions. All or nothing: one invalid
+        task refuses the batch (400, with the index). Each task follows `createTask`, `externalKey` included, so a
+        replayed batch creates nothing twice. The events are published per task.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [tasks]
+              properties:
+                tasks:
+                  {
+                    type: array,
+                    items: { $ref: "#/components/schemas/TaskCreate" },
+                    minItems: 1,
+                    maxItems: 100,
+                  }
+      responses:
+        "201":
+          description: The tasks, in the order sent.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Task" } } } }
+        "400": { description: "A task is invalid." }
+        "403": { description: "Not allowed on one of the projects." }
+  /api/tasks/parse:
+    post:
+      operationId: parseQuickAdd
+      summary: 'Read a quick-add line ("Relancer Verdier demain @Karim #devis")'
+      description: |
+        One parser for the web line, the phone's quick add and Chat's `/task`, so they agree. It recognises a
+        date ("demain", "lundi", "17 décembre", "dans 3 jours"), an optional time ("à 17h"), `@name` (a person the
+        caller may assign) and `#project` (a project the caller may edit), and what remains is the title. It creates
+        nothing: the screen shows "Reconnu : Titre, Échéance, Responsable, Projet" and the user confirms with
+        `createTask`. Words are read in `locale`; a mention that matches several people comes back in
+        `ambiguous`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 500 }
+                locale: { type: string, default: fr }
+                timezone: { type: string, description: "Default: the organization's." }
+      responses:
+        "200":
+          description: What was recognised.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Parsed" } } }
   /api/tasks/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     get:
       operationId: getTask
-      summary: One task
+      summary: One task, with its checklist, attachments, links and sub-tasks (viewer)
       responses:
         "200":
-          {
-            description: The task.,
-            content: { application/json: { schema: { $ref: "#/components/schemas/Task" } } },
-          }
-        "404": { description: Unknown task. }
+          description: The task.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TaskDetail" } } }
+        "403": { description: "Not allowed. Same answer whether or not it exists." }
+    patch:
+      operationId: updateTask
+      summary: Change a task (editor of its project, its assignee, its creator)
+      description: |
+        Any field of the form. Moving between sections or reordering sets `sectionId` and `position`.
+        `status` is the logical one (`done` is the same as `complete`, with the same effects). Changing the
+        assignee publishes `.task.assigned`, the due date `.task.due.changed`, the rest `.task.updated`. The
+        priority, the labels (of the project's own) and the description (Markdown, with <@userId> mentions)
+        are here too. A task of an archived project is read only (409).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskPatch" }
+      responses:
+        "200":
+          description: The task.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Task" } } }
+        "400": { description: "A label or section of another project, or an invalid recurrence." }
+        "403": { description: "Not allowed." }
+        "409": { description: "The project is archived." }
+    delete:
+      operationId: deleteTask
+      summary: Delete a task and its sub-tasks (editor of its project, its creator)
+      description: Written to the audit trail of Home (who, which task). Publishes `app.tunako.tasks.task.deleted`. The comment thread in Chat stays in Chat.
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not allowed." }
   /api/tasks/{id}/complete:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
       operationId: completeTask
       summary: Mark a task done (idempotent)
+      description: |
+        Sets `done`, `completedAt` and `completedBy`, publishes `app.tunako.tasks.task.completed` and
+        `.task.updated`. A recurring task creates its next occurrence now, due the next date of the rule counted
+        from the due date (or from today when it has none), with the same assignee, labels, checklist unticked
+        and links; its URN is `nextOccurrenceUrn`. A task with open sub-tasks can be completed: they stay as
+        they are. This is the "Marquer comme fait" button of Chat's notification and the To do action of Home.
       responses:
         "200":
-          {
-            description: The completed task.,
-            content: { application/json: { schema: { $ref: "#/components/schemas/Task" } } },
+          description: The completed task.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Task" } } }
+        "403": { description: "Not allowed." }
+        "409": { description: "The project is archived." }
+  /api/tasks/{id}/reopen:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: reopenTask
+      summary: Put a done task back to `todo` (idempotent)
+      description: Publishes `.task.updated` with status todo. The occurrence a recurring task already created stays.
+      responses:
+        "200":
+          description: The task.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Task" } } }
+        "403": { description: "Not allowed." }
+  /api/tasks/{id}/watchers/{userId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: userId, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: addWatcher
+      summary: Add a watcher (editor, or the person themselves; idempotent)
+      description: A watcher is told of assignment changes, due date changes, completion and comments, and sees the task even without a right on its project. Writes the `watcher` tuple.
+      responses:
+        "204": { description: "Added." }
+        "403": { description: "Not allowed." }
+    delete:
+      operationId: removeWatcher
+      summary: Remove a watcher (editor, or the person themselves)
+      responses:
+        "204": { description: "Removed." }
+        "403": { description: "Not allowed." }
+  /api/tasks/{id}/checklist:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: addChecklistItem
+      summary: Add a checklist box (editor)
+      description: A box has a text and a tick, no assignee and no date (those are sub-tasks).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text: { type: string, minLength: 1, maxLength: 300 }
+                position: { type: integer, minimum: 0 }
+      responses:
+        "201":
+          description: The box.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistItem" } } }
+        "403": { description: "Not allowed." }
+  /api/checklist-items/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateChecklistItem
+      summary: Tick, rename or move a box (editor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                text: { type: string, minLength: 1, maxLength: 300 }
+                done: { type: boolean }
+                position: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: The box.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistItem" } } }
+        "403": { description: "Not allowed." }
+    delete:
+      operationId: deleteChecklistItem
+      summary: Delete a box (editor)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not allowed." }
+  /api/tasks/{id}/attachments:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: attachFile
+      summary: Attach a Drive file (editor)
+      description: |
+        The file stays in Drive; the task keeps its URN. The caller must be able to view it. Tasks asks Drive to
+        share it with the audience of the project (`project#viewer` as reader), so everyone who sees the task can open
+        the file; if Drive refuses (the caller is not the owner and may not share) the attachment is still made and
+        `shareWarning` says people cannot open it yet. Needs Drive; the web uploads a photo to Drive first. The
+        file's name and preview come from Drive's card.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fileUrn]
+              properties: { fileUrn: { $ref: "#/components/schemas/Urn" } }
+      responses:
+        "201":
+          description: The attachment.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Attachment" } } }
+        "403": { description: "Not allowed, or the caller may not view the file." }
+        "409": { description: "Drive is not enabled." }
+  /api/tasks/{id}/attachments/{attachmentId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: attachmentId, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: detachFile
+      summary: Detach a file (editor; the file and its sharing stay)
+      responses:
+        "204": { description: "Detached." }
+        "403": { description: "Not allowed." }
+  /api/tasks/{id}/links:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: addLink
+      summary: Link an object of another app to the task (editor)
+      description: "A document, a CRM opportunity, an invoice, a note page: shown as a card, live. `rel` is why it is linked. Linking shares nothing."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [urn]
+              properties:
+                urn: { $ref: "#/components/schemas/Urn" }
+                rel: { enum: [related, source, document], default: related }
+      responses:
+        "201":
+          description: The link.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TaskLink" } } }
+        "403": { description: "Not allowed, or the caller may not view the object." }
+        "409": { description: "Already linked." }
+  /api/tasks/{id}/links/{linkId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: linkId, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: removeLink
+      summary: Remove a link (editor)
+      responses:
+        "204": { description: "Removed." }
+        "403": { description: "Not allowed." }
+  /api/tasks/{id}/comments:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listComments
+      summary: The comments of a task, oldest first (viewer)
+      description: |
+        `backend` says whether they are Chat messages (a thread about the task URN) or Tasks' own. With
+        `chat`, each comment is a Chat message (`messageUrn`) and `threadUrn` the thread to open in Chat. Mentions
+        of people who cannot view the task are not notified. The web may call `GET /api/threads?about=` of Chat
+        directly: it is the same data.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/CommentPage" } } }
+        "403": { description: "Not allowed." }
+    post:
+      operationId: addComment
+      summary: Comment on a task (viewer)
+      description: |
+        Posts in the Chat thread when Chat is enabled, otherwise in the internal thread. A mention
+        `<@userId>` notifies the person and the task shows up in their search if they may view it (O-010). Watchers
+        and the assignee are told. Needs only the right to view the task: a reader of the project comments.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties: { text: { type: string, minLength: 1, maxLength: 10000 } }
+      responses:
+        "201":
+          description: The comment.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Comment" } } }
+        "403": { description: "Not allowed." }
+  /api/tasks/{id}/comments/{commentId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: commentId, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: editComment
+      summary: Edit one's own comment
+      description: In Chat mode this is Chat's edit of the message, with the same rules.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties: { text: { type: string, minLength: 1, maxLength: 10000 } }
+      responses:
+        "200":
+          description: The comment.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Comment" } } }
+        "403": { description: "Not the author." }
+    delete:
+      operationId: deleteComment
+      summary: Delete a comment (its author, a project owner)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not allowed." }
+  /api/tasks/{id}/activity:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getTaskActivity
+      summary: Who changed what, and when (viewer)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Entries, latest first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ActivityPage" } } }
+        "403": { description: "Not allowed." }
+  /api/search:
+    get:
+      operationId: searchTasks
+      summary: Search the tasks and projects the caller may view
+      description: |
+        Title, description and comments (the internal ones; Chat's comments are searched in Chat), with rights
+        applied to every hit. Archived projects are left out unless `archived` is true. Home's federated search
+        calls it (O-089). The hub also indexes task titles from `task.created` and `task.updated`.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: archived, in: query, schema: { type: boolean, default: false } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: Hits, best first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/SearchHit" } } },
+            }
+  /api/admin/settings:
+    get:
+      operationId: getTasksAdminSettings
+      summary: The Tasks settings (admin)
+      responses:
+        "200":
+          description: The settings.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setTasksAdminSettings
+      summary: Change the Tasks settings (admin)
+      description: |
+        The retention of archived projects (the number of months chosen at install, 24 by default, or `null` for
+        never: lowering it purges the older archives at the next night's run, so the screen shows how many would go
+        before it is saved, `dryRun`), whether projects may rename their statuses (turning it off puts every
+        project back to the default names), who sees which projects, who may create one, whether the creation
+        screen offers a Chat channel and a Drive folder, the automatic handover at a departure, and the warning
+        to project owners about disabled accounts. Journaled; Home's audit shows it.
+      parameters:
+        - {
+            name: dryRun,
+            in: query,
+            schema: { type: boolean, default: false },
+            description: "Answer with `wouldPurge` and save nothing.",
           }
-        "404": { description: Unknown task. }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminSettings" }
+      responses:
+        "200":
+          description: The settings as saved, with `wouldPurge` on a dry run.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettingsResult" } } }
+        "400": { description: "An invalid duration." }
+        "403": { description: "Not an admin." }
+  /api/admin/handovers:
+    get:
+      operationId: listHandovers
+      summary: Handovers of tasks that happened, latest first (admin)
+      description: "The report of the admin screen: who left, who took over, how many tasks, the list. Tasks of accounts that were disabled and still wait for an owner are in `pendingDisabled`."
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/HandoverPage" } } }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: createHandover
+      summary: Hand the open tasks of somebody to somebody else, by hand (admin)
+      description: |
+        For an organization without People, or an account disabled without a departure. Every open task assigned to
+        `fromUserId` (or the ones in `taskIds`) goes to `toUserId`; done tasks stay in the old name. Closes the
+        person's personal lists. Publishes `.task.assigned` per task (reason `admin`) and one
+        `.handover.completed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fromUserId, toUserId]
+              properties:
+                fromUserId: { type: string }
+                toUserId: { type: string }
+                taskIds:
+                  {
+                    type: array,
+                    items: { type: string },
+                    description: "Only these. Default: all open tasks.",
+                  }
+      responses:
+        "201":
+          description: The handover.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Handover" } } }
+        "400": { description: "The two users are the same, or the target's account is disabled." }
+        "403": { description: "Not an admin." }
+  /api/admin/audit:
+    get:
+      operationId: listTasksAudit
+      summary: The Tasks journal, settings and handovers (admin)
+      description: |
+        Creation, assignment, rights and deletion are written to Home's common audit from the events
+        (`tasks.project.created`, `.task.assigned`, `.project.members.changed`, `.deleted`); this journal adds what
+        has no event: the settings changed, the retention purge, the handovers.
+      parameters:
+        - { name: type, in: query, schema: { type: string } }
+        - { name: actorId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Entries, latest first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AuditPage" } } }
+        "403": { description: "Not an admin." }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -85,18 +1116,712 @@ components:
     Health:
       type: object
       properties: { status: { const: ok }, app: { type: string } }
-    Task:
+    Urn:
+      type: string
+      pattern: "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    Status:
+      enum: [todo, in_progress, blocked, done]
+      description: The four logical statuses. A project shows its own names for them (`statusLabel`).
+    Priority: { enum: [low, normal, high, urgent] }
+    TasksConfig:
       type: object
-      required: [id, urn, title, state, createdBy, createdAt]
+      required:
+        [canCreateProject, customStatuses, timezone, projectVisibility, offerChatChannel, offerDriveFolder]
+      properties:
+        canCreateProject:
+          {
+            type: boolean,
+            description: "Whether the caller may make a project or a team list, under the admin rule.",
+          }
+        customStatuses: { type: boolean }
+        timezone:
+          {
+            type: string,
+            examples: [Europe/Paris],
+            description: "The organization's, in which `dueTime` is read.",
+          }
+        projectVisibility: { enum: [everyone, invitation] }
+        offerChatChannel:
+          { type: boolean, description: "The creation screen offers a Chat channel (and Chat is enabled)." }
+        offerDriveFolder: { type: boolean }
+        archiveRetentionMonths: { type: [integer, "null"] }
+        defaultStatusNames:
+          type: object
+          required: [todo, in_progress, blocked, done]
+          properties:
+            todo: { type: string, examples: [À faire] }
+            in_progress: { type: string, examples: [En cours] }
+            blocked: { type: string, examples: [Bloquée] }
+            done: { type: string, examples: [Terminée] }
+    Source:
+      type: object
+      required: [app, urn]
+      properties:
+        app:
+          {
+            type: string,
+            examples: [chat],
+            description: "The app that owns the object, or `people`, `invoicerr`... for the apps that create tasks without a URN type of their own.",
+          }
+        urn: { $ref: "#/components/schemas/Urn" }
+        label:
+          {
+            type: [string, "null"],
+            description: "A short text for the Source column, `Message de Sofia`. Optional: the card has the real title.",
+          }
+    Reminder:
+      type: object
+      description: When to remind the assignee. Either `minutesBefore` the due date and time, or the day `daysBefore` at `atTime`.
+      properties:
+        minutesBefore: { type: integer, minimum: 0 }
+        daysBefore: { type: integer, minimum: 0, maximum: 30 }
+        atTime: { type: string, pattern: "^\\d{2}:\\d{2}$", examples: ["10:00"] }
+    Recurrence:
+      type: object
+      required: [freq]
+      description: A new occurrence is created when the task is completed, not before.
+      properties:
+        freq: { enum: [daily, weekly, monthly, quarterly, yearly] }
+        interval: { type: integer, minimum: 1, default: 1 }
+        until: { type: [string, "null"], format: date }
+    Section:
+      type: object
+      required: [id, projectId, name, position]
       properties:
         id: { type: string }
-        urn: { type: string, examples: ["urn:tunako:acme:tasks:task:9b1d..."] }
-        title: { type: string }
-        state: { enum: [open, done] }
+        projectId: { type: string }
+        name: { type: string }
+        position: { type: integer }
+        taskCount: { type: integer }
+        doneCount: { type: integer }
+    Label:
+      allOf:
+        - { $ref: "#/components/schemas/LabelInput" }
+        - type: object
+          required: [id, projectId]
+          properties:
+            id: { type: string }
+            projectId: { type: string }
+    LabelInput:
+      type: object
+      additionalProperties: false
+      required: [name, color]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 40 }
+        color: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+    StatusNames:
+      type: object
+      description: The display names a project gives to the four logical statuses. Missing keys take the default name.
+      properties:
+        todo: { type: string, maxLength: 40 }
+        in_progress: { type: string, maxLength: 40 }
+        blocked: { type: string, maxLength: 40 }
+        done: { type: string, maxLength: 40 }
+    ProjectMember:
+      type: object
+      required: [subjectType, subjectId, role]
+      properties:
+        subjectType: { enum: [user, team] }
+        subjectId: { type: string, description: "A user id, or an ID group id." }
+        name: { type: string, readOnly: true }
+        memberCount: { type: integer, readOnly: true, description: "For a group." }
+        role: { enum: [owner, editor, reader] }
+        viaGroup: { type: [string, "null"], readOnly: true }
+    Project:
+      type: object
+      required: [id, urn, name, kind, status, role, createdAt]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string }
+        description: '{ type: [string, "null"] }'
+        color: { type: [string, "null"] }
+        kind: { enum: [project, team, personal] }
+        status: { enum: [active, paused, done, archived] }
+        ownerId: { type: [string, "null"] }
+        startDate: { type: [string, "null"], format: date }
+        endDate: { type: [string, "null"], format: date }
+        role: { enum: [owner, editor, reader], description: "The caller's role." }
+        visibleToAll: { type: boolean }
+        statusNames: { $ref: "#/components/schemas/StatusNames" }
+        wipLimits:
+          type: object
+          description: Optional maximum of open tasks per board column, keyed by section id or logical status.
+          additionalProperties: { type: integer, minimum: 1 }
+        sections: { type: array, items: { $ref: "#/components/schemas/Section" } }
+        labels: { type: array, items: { $ref: "#/components/schemas/Label" } }
+        driveFolderUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        chatChannelUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        templateId:
+          {
+            type: [string, "null"],
+            description: "The template it was made from. The project does not follow it afterwards.",
+          }
+        sourceUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "The object it was made for (an arrival checklist: the People employee).",
+          }
+        progress:
+          type: object
+          properties:
+            total: { type: integer }
+            done: { type: integer }
+            overdue: { type: integer }
+        nextDueOn: { type: [string, "null"], format: date }
+        memberPreview:
+          {
+            type: array,
+            maxItems: 5,
+            items: { type: string },
+            description: "User ids, for the avatars on the card.",
+          }
+        purgeAt:
+          {
+            type: [string, "null"],
+            format: date-time,
+            description: "On an archived project: when the retention deletes it.",
+          }
+        createdAt: { type: string, format: date-time }
+    ProjectPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Project" } }
+        nextCursor: { type: [string, "null"] }
+    ProjectCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        kind: { enum: [project, team, personal], default: project }
+        description: "{ type: string }"
+        color: { type: string }
+        ownerId: { type: string }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        members: { type: array, items: { $ref: "#/components/schemas/ProjectMember" } }
+        templateId: { type: string }
+        anchorDate:
+          {
+            type: string,
+            format: date,
+            description: "Reference date of a template that is not the start: an arrival date.",
+          }
+        roles:
+          type: object
+          additionalProperties: { type: string }
+          description: 'Template role key to user id (`{ "hr": "u1", "it": "u2" }`); the roles the template resolves itself (the manager of the subject) need not be here.'
+        sourceUrn: { $ref: "#/components/schemas/Urn" }
+        purpose: { enum: [arrival, departure, null] }
+        visibleToAll: { type: boolean }
+        createDriveFolder: { type: boolean, default: false }
+        createChatChannel: { type: boolean, default: false }
+    ProjectPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        description: '{ type: [string, "null"] }'
+        color: { type: string }
+        status: { enum: [active, paused, done] }
+        startDate: { type: [string, "null"], format: date }
+        endDate: { type: [string, "null"], format: date }
+        visibleToAll: { type: boolean }
+        statusNames: { $ref: "#/components/schemas/StatusNames" }
+        wipLimits: { type: object, additionalProperties: { type: [integer, "null"], minimum: 1 } }
+        driveFolderUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        chatChannelUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+    TemplateTask:
+      type: object
+      required: [title]
+      properties:
+        title: "{ type: string }"
+        description: '{ type: [string, "null"] }'
+        sectionName: { type: [string, "null"] }
+        roleKey: { type: [string, "null"], description: "Who it is for: a key of `roles`." }
+        dueOffsetDays:
+          {
+            type: [integer, "null"],
+            description: "Calendar days from the anchor date, negative before it (J-5 is -5).",
+          }
+        priority: { $ref: "#/components/schemas/Priority" }
+        labels: { type: array, items: { type: string } }
+        checklist: { type: array, items: { type: string } }
+    TemplateRole:
+      type: object
+      required: [key, label, resolver]
+      properties:
+        key: { type: string, examples: [hr] }
+        label: { type: string, examples: [RH] }
+        resolver:
+          type: object
+          required: [type]
+          description: How the person is found. `subject-manager` is the manager of the employee the project is for; `org-role` a role of People's settings (`hr`, `director`); `user` a fixed person; `ask` leaves it to the creator.
+          properties:
+            type: { enum: [subject-manager, org-role, user, ask] }
+            role: { type: string }
+            userId: { type: string }
+    TemplateInput:
+      type: object
+      additionalProperties: false
+      required: [name, scope]
+      properties:
+        name: { type: string, minLength: 1 }
+        description: "{ type: string }"
+        scope: { enum: [organization, personal] }
+        purpose: { enum: [arrival, departure, project, other], default: project }
+        anchor:
+          {
+            enum: [start, arrival, departure, stage],
+            default: start,
+            description: "What the offsets count from.",
+          }
+        fromProjectId: { type: string }
+        sections: { type: array, items: { type: string } }
+        roles: { type: array, items: { $ref: "#/components/schemas/TemplateRole" } }
+        labels: { type: array, items: { $ref: "#/components/schemas/LabelInput" } }
+        tasks: { type: array, items: { $ref: "#/components/schemas/TemplateTask" } }
+    Template:
+      allOf:
+        - { $ref: "#/components/schemas/TemplateInput" }
+        - type: object
+          required: [id, usedCount]
+          properties:
+            id: { type: string }
+            ownerId: { type: [string, "null"] }
+            usedCount: { type: integer }
+            appliedBy:
+              {
+                type: [string, "null"],
+                description: "The app or event that applies it by itself (`people.employee.joined` for the arrival template).",
+              }
+    TemplatePreviewRequest:
+      type: object
+      additionalProperties: false
+      required: [anchorDate]
+      properties:
+        anchorDate: { type: string, format: date }
+        subjectUserId: { type: string, description: "Whose manager the `subject-manager` role is." }
+        roles: { type: object, additionalProperties: { type: string } }
+    TemplatePreview:
+      type: object
+      required: [roles, tasks]
+      properties:
+        roles:
+          type: array
+          items:
+            type: object
+            required: [key]
+            properties:
+              key: { type: string }
+              label: { type: string }
+              userId: { type: [string, "null"] }
+        tasks:
+          type: array
+          items:
+            type: object
+            required: [title, dueOn]
+            properties:
+              title: "{ type: string }"
+              sectionName: { type: [string, "null"] }
+              dueOn: { type: [string, "null"], format: date }
+              weekend: { type: boolean }
+              assigneeId: { type: [string, "null"] }
+    ViewFilter:
+      type: object
+      additionalProperties: false
+      properties:
+        assigneeId: { type: string }
+        status: { type: array, items: { $ref: "#/components/schemas/Status" } }
+        labelId: { type: string }
+        priority: { $ref: "#/components/schemas/Priority" }
+        dueFrom: { type: string, format: date }
+        dueTo: { type: string, format: date }
+        overdue: { type: boolean }
+        sourceApp: { type: string }
+        q: { type: string }
+    SavedViewInput:
+      type: object
+      additionalProperties: false
+      required: [name, scope, filter]
+      properties:
+        name: { type: string, minLength: 1 }
+        scope: { enum: [personal, project] }
+        projectId: { type: string, description: "Required for `project`." }
+        layout: { enum: [list, board, calendar] }
+        groupBy: { enum: [status, section, assignee, none] }
+        sortBy: { enum: [position, due, priority] }
+        filter: { $ref: "#/components/schemas/ViewFilter" }
+    SavedView:
+      allOf:
+        - { $ref: "#/components/schemas/SavedViewInput" }
+        - type: object
+          required: [id, ownerId]
+          properties:
+            id: { type: string }
+            ownerId: { type: string }
+    TaskBase:
+      type: object
+      properties:
+        title: "{ type: string, minLength: 1, maxLength: 300 }"
+        description: '{ type: [string, "null"], maxLength: 100000, description: "Markdown. A mention is <@userId>." }'
+        priority: { $ref: "#/components/schemas/Priority" }
+        assigneeId: { type: [string, "null"] }
+        dueOn: { type: [string, "null"], format: date, description: "Due date, YYYY-MM-DD." }
+        dueTime:
+          {
+            type: [string, "null"],
+            pattern: "^\\d{2}:\\d{2}$",
+            description: "Time of day, in the organization's time zone. Null for a date alone.",
+          }
+        reminder: { oneOf: [{ $ref: "#/components/schemas/Reminder" }, { type: "null" }] }
+        recurrence: { oneOf: [{ $ref: "#/components/schemas/Recurrence" }, { type: "null" }] }
+        labelIds: { type: array, items: { type: string } }
+        watcherIds: { type: array, items: { type: string } }
+    TaskCreate:
+      allOf:
+        - { $ref: "#/components/schemas/TaskBase" }
+        - type: object
+          required: [title]
+          properties:
+            projectId: { type: [string, "null"] }
+            sectionId: { type: [string, "null"] }
+            parentId: { type: [string, "null"] }
+            status: { $ref: "#/components/schemas/Status" }
+            source: { $ref: "#/components/schemas/Source" }
+            sourceUrn: { $ref: "#/components/schemas/Urn" }
+            externalKey: { type: string, maxLength: 128 }
+            checklist: { type: array, items: { type: string, maxLength: 300 } }
+            attachments:
+              { type: array, items: { $ref: "#/components/schemas/Urn" }, description: "Drive file URNs." }
+            links: { type: array, items: { $ref: "#/components/schemas/Urn" } }
+    TaskPatch:
+      allOf:
+        - { $ref: "#/components/schemas/TaskBase" }
+        - type: object
+          properties:
+            status: { $ref: "#/components/schemas/Status" }
+            projectId: { type: [string, "null"] }
+            sectionId: { type: [string, "null"] }
+            position: { type: integer, minimum: 0 }
+    Task:
+      type: object
+      required: [id, urn, title, status, createdBy, createdAt]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        title: "{ type: string }"
+        description: '{ type: [string, "null"] }'
+        status: { $ref: "#/components/schemas/Status" }
+        statusLabel: { type: string, description: "The name the project gives it." }
+        priority: { $ref: "#/components/schemas/Priority" }
+        projectId: { type: [string, "null"] }
+        projectUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        projectName: { type: [string, "null"] }
+        sectionId: { type: [string, "null"] }
+        parentId: { type: [string, "null"] }
+        position: { type: integer }
         createdBy: { type: string }
         assigneeId: { type: [string, "null"] }
-        sourceUrn: { type: [string, "null"] }
+        assigneeDisabled:
+          {
+            type: boolean,
+            description: "The assignee's account was disabled: the task is off their queue and waits for an owner.",
+          }
+        watcherIds: { type: array, items: { type: string } }
         dueOn: { type: [string, "null"], format: date, description: "Due date, YYYY-MM-DD." }
+        dueTime: { type: [string, "null"] }
+        overdue: { type: boolean, description: "Due before today and not done." }
+        reminder: { oneOf: [{ $ref: "#/components/schemas/Reminder" }, { type: "null" }] }
+        recurrence: { oneOf: [{ $ref: "#/components/schemas/Recurrence" }, { type: "null" }] }
+        labels: { type: array, items: { $ref: "#/components/schemas/Label" } }
+        source: { oneOf: [{ $ref: "#/components/schemas/Source" }, { type: "null" }] }
+        sourceUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "Same as `source.urn`, kept from the first version.",
+          }
+        subtasks: { type: object, properties: { total: { type: integer }, done: { type: integer } } }
+        checklist: { type: object, properties: { total: { type: integer }, done: { type: integer } } }
+        attachmentCount: { type: integer }
+        commentCount: { type: integer }
+        nextOccurrenceUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
         createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
         completedAt: { type: [string, "null"], format: date-time }
         completedBy: { type: [string, "null"] }
+        can: { type: object, properties: { edit: { type: boolean }, comment: { type: boolean } } }
+    TaskPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Task" } }
+        nextCursor: { type: [string, "null"] }
+    ChecklistItem:
+      type: object
+      required: [id, text, done, position]
+      properties:
+        id: { type: string }
+        text: { type: string }
+        done: { type: boolean }
+        position: { type: integer }
+    Attachment:
+      type: object
+      required: [id, fileUrn, addedBy, addedAt]
+      properties:
+        id: { type: string }
+        fileUrn: { $ref: "#/components/schemas/Urn" }
+        addedBy: { type: string }
+        addedAt: { type: string, format: date-time }
+        shareWarning: { type: [string, "null"] }
+    TaskLink:
+      type: object
+      required: [id, urn, rel]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        rel: { enum: [related, source, document] }
+    TaskDetail:
+      allOf:
+        - { $ref: "#/components/schemas/Task" }
+        - type: object
+          properties:
+            checklistItems: { type: array, items: { $ref: "#/components/schemas/ChecklistItem" } }
+            attachments: { type: array, items: { $ref: "#/components/schemas/Attachment" } }
+            links: { type: array, items: { $ref: "#/components/schemas/TaskLink" } }
+            subtaskList: { type: array, items: { $ref: "#/components/schemas/Task" } }
+            comments:
+              type: object
+              properties:
+                backend: { enum: [chat, internal] }
+                threadUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+    MyTasks:
+      type: object
+      required: [overdue, today, upcoming, noDate, doneToday, counts]
+      properties:
+        overdue: { type: array, items: { $ref: "#/components/schemas/Task" } }
+        today: { type: array, items: { $ref: "#/components/schemas/Task" } }
+        upcoming: { type: array, items: { $ref: "#/components/schemas/Task" } }
+        noDate: { type: array, items: { $ref: "#/components/schemas/Task" } }
+        doneToday: { type: array, items: { $ref: "#/components/schemas/Task" } }
+        counts:
+          type: object
+          required: [open, overdue, bySource]
+          properties:
+            open: { type: integer }
+            overdue: { type: integer }
+            bySource:
+              type: object
+              description: Open tasks by `manual` or app id.
+              additionalProperties: { type: integer }
+    Parsed:
+      type: object
+      required: [title]
+      properties:
+        title: "{ type: string }"
+        dueOn: { type: [string, "null"], format: date }
+        dueTime: { type: [string, "null"] }
+        assigneeId: { type: [string, "null"] }
+        projectId: { type: [string, "null"] }
+        priority: { oneOf: [{ $ref: "#/components/schemas/Priority" }, { type: "null" }] }
+        ambiguous:
+          type: array
+          items:
+            type: object
+            required: [token, candidates]
+            properties:
+              token: { type: string, examples: ["@Claire"] }
+              candidates:
+                {
+                  type: array,
+                  items:
+                    {
+                      type: object,
+                      required: [id, name],
+                      properties: { id: { type: string }, name: { type: string } },
+                    },
+                }
+    Comment:
+      type: object
+      required: [id, authorId, text, createdAt]
+      properties:
+        id: { type: string }
+        authorId: { type: string }
+        former: { type: boolean, description: 'The author left: show "Ancien salarié".' }
+        text: { type: string }
+        messageUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "The Chat message, in `chat` mode.",
+          }
+        editedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+    CommentPage:
+      type: object
+      required: [backend, items, nextCursor]
+      properties:
+        backend: { enum: [chat, internal] }
+        threadUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        items: { type: array, items: { $ref: "#/components/schemas/Comment" } }
+        nextCursor: { type: [string, "null"] }
+    ActivityPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, at, actorId, action]
+            properties:
+              id: { type: string }
+              at: { type: string, format: date-time }
+              actorId: { type: string }
+              action:
+                {
+                  enum:
+                    [
+                      created,
+                      created-from-source,
+                      assigned,
+                      status-changed,
+                      due-changed,
+                      priority-changed,
+                      renamed,
+                      attached,
+                      detached,
+                      linked,
+                      watcher-added,
+                      watcher-removed,
+                      moved,
+                      completed,
+                      reopened,
+                      commented,
+                    ],
+                }
+              detail: { type: object, additionalProperties: true }
+        nextCursor: { type: [string, "null"] }
+    SearchHit:
+      type: object
+      required: [urn, type, title]
+      properties:
+        urn: { $ref: "#/components/schemas/Urn" }
+        type: { enum: [task, project] }
+        title: "{ type: string }"
+        excerpt: { type: string, maxLength: 280 }
+        status: { type: string }
+        projectName: { type: [string, "null"] }
+        dueOn: { type: [string, "null"], format: date }
+    AdminSettings:
+      type: object
+      required:
+        [
+          archiveRetentionMonths,
+          customStatuses,
+          projectVisibility,
+          projectCreation,
+          offerChatChannel,
+          offerDriveFolder,
+          handoverOnDeparture,
+          notifyOnDisabledAccounts,
+        ]
+      properties:
+        archiveRetentionMonths:
+          {
+            type: [integer, "null"],
+            minimum: 1,
+            description: "Months an archived project is kept before the purge. 24 by default; null: never.",
+          }
+        customStatuses: { type: boolean, description: "Projects may rename their statuses." }
+        projectVisibility:
+          {
+            enum: [everyone, invitation],
+            description: "everyone: every person sees every project and may join; invitation: members and invited groups only.",
+          }
+        projectCreation:
+          type: object
+          required: [who]
+          properties:
+            who: { enum: [everyone, groups] }
+            teamIds:
+              {
+                type: array,
+                items: { type: string },
+                description: "For `groups`: ID groups whose members may.",
+              }
+        offerChatChannel: { type: boolean }
+        offerDriveFolder: { type: boolean }
+        handoverOnDeparture:
+          {
+            type: boolean,
+            description: "Hand the open tasks of a leaver to the manager on `people.employee.left`.",
+          }
+        notifyOnDisabledAccounts:
+          { type: boolean, description: "Tell the project owners when a disabled account leaves tasks." }
+        externalAssignees: { type: boolean, readOnly: true, description: "V2. Always false." }
+    AdminSettingsResult:
+      allOf:
+        - { $ref: "#/components/schemas/AdminSettings" }
+        - type: object
+          properties:
+            wouldPurge:
+              {
+                type: integer,
+                description: "On a dry run: archived projects the new retention would delete.",
+              }
+    Handover:
+      type: object
+      required: [id, fromUserId, toUserId, reason, count, at]
+      properties:
+        id: { type: string }
+        fromUserId: { type: string }
+        toUserId: { type: string }
+        reason: { enum: [departure, disabled, admin] }
+        count: { type: integer }
+        at: { type: string, format: date-time }
+        tasks:
+          type: array
+          items:
+            type: object
+            required: [taskUrn, title]
+            properties:
+              taskUrn: { $ref: "#/components/schemas/Urn" }
+              title: "{ type: string }"
+              projectName: { type: [string, "null"] }
+              dueOn: { type: [string, "null"], format: date }
+    HandoverPage:
+      type: object
+      required: [items, pendingDisabled, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Handover" } }
+        pendingDisabled:
+          type: array
+          description: Disabled accounts that still have open tasks, and who was told.
+          items:
+            type: object
+            required: [userId, openTasks]
+            properties:
+              userId: { type: string }
+              disabledAt: { type: string, format: date-time }
+              openTasks: { type: integer }
+              projectOwnerIds: { type: array, items: { type: string } }
+        nextCursor: { type: [string, "null"] }
+    AuditPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, at, type, actorId]
+            properties:
+              id: { type: string }
+              at: { type: string, format: date-time }
+              type: { type: string, examples: [settings.changed, purge.run, handover.created] }
+              actorId: { type: string }
+              subject: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+              detail: { type: object, additionalProperties: true }
+        nextCursor: { type: [string, "null"] }

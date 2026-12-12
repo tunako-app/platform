@@ -22,7 +22,19 @@ info:
 
     Each app that takes part in an arrival or a departure answers with
     `app.tunako.<app>.lifecycle.reported` (done or failed, with a reason): that is the tracking board of
-    People. Today `id` and `drive` publish it.
+    People. Today `id`, `drive`, `chat`, `mail`, `notes` and `tasks` publish it (with `urns` for what they made:
+    `mailbox`, `personalSpace`, `arrivalProject`).
+
+    Phase 2 adds Chat, Mail, Notes and Tasks. Their URNs are `urn:tunako:<org>:chat:channel | message | conversation |
+    call`, `mail:mailbox | mailthread | calendar | event | addressbook`, `notes:space | page` and `tasks:task | project`.
+    **No event ever carries the content of an end to end encrypted conversation**: a direct message or a group
+    has no message URN and no `message.created`; Chat publishes only `chat.conversation.notified` (who, which
+    conversation, which sequence number) and `chat.call.ended` (who was there, for how long). Mail publishes no
+    event for a message and none for the all-day events it writes from tasks and leave (it makes them from other
+    events, publishing them would loop). Notes publishes a page event at most once a minute per page. Tasks
+    publishes a `task.assigned` for every assignment, creation included, so Chat, Mail and the hub have one
+    event to read; a consumer that already reads `task.created` ignores `reason: creation`. Consumers of each
+    event are named in its schema and in the `receive` operations below.
     Events are validated with Ajv on publish AND on consume (an invalid one is dropped and logged).
 defaultContentType: application/json
 servers:
@@ -228,6 +240,115 @@ channels:
     address: tunako.drive.privacy.reported
     messages:
       drivePrivacyReported: { $ref: "#/components/messages/drivePrivacyReported" }
+
+  chatChannelCreated:
+    address: tunako.chat.channel.created
+    messages:
+      chatChannelCreated: { $ref: "#/components/messages/chatChannelCreated" }
+  chatChannelArchived:
+    address: tunako.chat.channel.archived
+    messages:
+      chatChannelArchived: { $ref: "#/components/messages/chatChannelArchived" }
+  chatCallEnded:
+    address: tunako.chat.call.ended
+    messages:
+      chatCallEnded: { $ref: "#/components/messages/chatCallEnded" }
+  chatConversationNotified:
+    address: tunako.chat.conversation.notified
+    messages:
+      chatConversationNotified: { $ref: "#/components/messages/chatConversationNotified" }
+  chatLifecycleReported:
+    address: tunako.chat.lifecycle.reported
+    messages:
+      chatLifecycleReported: { $ref: "#/components/messages/chatLifecycleReported" }
+  mailMailboxProvisioned:
+    address: tunako.mail.mailbox.provisioned
+    messages:
+      mailMailboxProvisioned: { $ref: "#/components/messages/mailMailboxProvisioned" }
+  mailEventCreated:
+    address: tunako.mail.event.created
+    messages:
+      mailEventCreated: { $ref: "#/components/messages/mailEventCreated" }
+  mailEventUpdated:
+    address: tunako.mail.event.updated
+    messages:
+      mailEventUpdated: { $ref: "#/components/messages/mailEventUpdated" }
+  mailEventCancelled:
+    address: tunako.mail.event.cancelled
+    messages:
+      mailEventCancelled: { $ref: "#/components/messages/mailEventCancelled" }
+  mailBookingCreated:
+    address: tunako.mail.booking.created
+    messages:
+      mailBookingCreated: { $ref: "#/components/messages/mailBookingCreated" }
+  mailLifecycleReported:
+    address: tunako.mail.lifecycle.reported
+    messages:
+      mailLifecycleReported: { $ref: "#/components/messages/mailLifecycleReported" }
+  notesPageCreated:
+    address: tunako.notes.page.created
+    messages:
+      notesPageCreated: { $ref: "#/components/messages/notesPageCreated" }
+  notesPageUpdated:
+    address: tunako.notes.page.updated
+    messages:
+      notesPageUpdated: { $ref: "#/components/messages/notesPageUpdated" }
+  notesPageTrashed:
+    address: tunako.notes.page.trashed
+    messages:
+      notesPageTrashed: { $ref: "#/components/messages/notesPageTrashed" }
+  notesPageRestored:
+    address: tunako.notes.page.restored
+    messages:
+      notesPageRestored: { $ref: "#/components/messages/notesPageRestored" }
+  notesCommentCreated:
+    address: tunako.notes.comment.created
+    messages:
+      notesCommentCreated: { $ref: "#/components/messages/notesCommentCreated" }
+  notesSpaceCreated:
+    address: tunako.notes.space.created
+    messages:
+      notesSpaceCreated: { $ref: "#/components/messages/notesSpaceCreated" }
+  notesSpacePermissionsChanged:
+    address: tunako.notes.space.permissions.changed
+    messages:
+      notesSpacePermissionsChanged: { $ref: "#/components/messages/notesSpacePermissionsChanged" }
+  notesLifecycleReported:
+    address: tunako.notes.lifecycle.reported
+    messages:
+      notesLifecycleReported: { $ref: "#/components/messages/notesLifecycleReported" }
+  tasksTaskAssigned:
+    address: tunako.tasks.task.assigned
+    messages:
+      tasksTaskAssigned: { $ref: "#/components/messages/tasksTaskAssigned" }
+  tasksTaskDueChanged:
+    address: tunako.tasks.task.due.changed
+    messages:
+      tasksTaskDueChanged: { $ref: "#/components/messages/tasksTaskDueChanged" }
+  tasksTaskUpdated:
+    address: tunako.tasks.task.updated
+    messages:
+      tasksTaskUpdated: { $ref: "#/components/messages/tasksTaskUpdated" }
+  tasksTaskReminded:
+    address: tunako.tasks.task.reminded
+    messages:
+      tasksTaskReminded: { $ref: "#/components/messages/tasksTaskReminded" }
+  tasksHandoverCompleted:
+    address: tunako.tasks.handover.completed
+    messages:
+      tasksHandoverCompleted: { $ref: "#/components/messages/tasksHandoverCompleted" }
+  tasksProjectCreated:
+    address: tunako.tasks.project.created
+    messages:
+      tasksProjectCreated: { $ref: "#/components/messages/tasksProjectCreated" }
+  tasksProjectMembersChanged:
+    address: tunako.tasks.project.members.changed
+    messages:
+      tasksProjectMembersChanged: { $ref: "#/components/messages/tasksProjectMembersChanged" }
+  tasksLifecycleReported:
+    address: tunako.tasks.lifecycle.reported
+    messages:
+      tasksLifecycleReported: { $ref: "#/components/messages/tasksLifecycleReported" }
 
   anyObjectDeleted:
     address: tunako.{app}.{type}.deleted
@@ -442,6 +563,398 @@ operations:
     action: receive
     channel: { $ref: "#/channels/tasksTaskCompleted" }
     summary: Chat (durable `chat-task-completed`) posts a system message under the source message.
+  chatPublishesChannelCreated:
+    action: send
+    channel: { $ref: "#/channels/chatChannelCreated" }
+    summary: "Chat publishes a created channel (outbox)."
+  hubConsumesChatChannelCreated:
+    action: receive
+    channel: { $ref: "#/channels/chatChannelCreated" }
+    summary: "Hub indexes the channel for search."
+  chatPublishesChannelArchived:
+    action: send
+    channel: { $ref: "#/channels/chatChannelArchived" }
+    summary: "Chat publishes an archived or deleted channel (a deleted one keeps its Drive folder 90 days) (outbox)."
+  driveConsumesChatChannelArchived:
+    action: receive
+    channel: { $ref: "#/channels/chatChannelArchived" }
+    summary: "Drive archives the channel folder."
+  tasksConsumesChatChannelArchived:
+    action: receive
+    channel: { $ref: "#/channels/chatChannelArchived" }
+    summary: "Tasks shows the project link as archived."
+  chatPublishesCallEnded:
+    action: send
+    channel: { $ref: "#/channels/chatCallEnded" }
+    summary: "Chat publishes the summary of an ended call, never anything said in it (outbox)."
+  driveConsumesChatCallEnded:
+    action: receive
+    channel: { $ref: "#/channels/chatCallEnded" }
+    summary: "Drive files the recording next to the channel files (V2)."
+  notesConsumesChatCallEnded:
+    action: receive
+    channel: { $ref: "#/channels/chatCallEnded" }
+    summary: "Notes turns the transcript into a meeting page (V2)."
+  hubConsumesChatCallEnded:
+    action: receive
+    channel: { $ref: "#/channels/chatCallEnded" }
+    summary: "Hub keeps the activity edge."
+  chatPublishesConversationNotified:
+    action: send
+    channel: { $ref: "#/channels/chatConversationNotified" }
+    summary: "Chat publishes a content-free notice for an end to end encrypted conversation (outbox)."
+  hubConsumesChatConversationNotified:
+    action: receive
+    channel: { $ref: "#/channels/chatConversationNotified" }
+    summary: "Hub makes an unread item and a push saying only that an encrypted message arrived."
+  chatPublishesLifecycleReported:
+    action: send
+    channel: { $ref: "#/channels/chatLifecycleReported" }
+    summary: "Chat publishes its part of an arrival or a departure to People (outbox) (outbox)."
+  peopleConsumesChatLifecycleReported:
+    action: receive
+    channel: { $ref: "#/channels/chatLifecycleReported" }
+    summary: "People shows it on the tracking board."
+  mailPublishesMailboxProvisioned:
+    action: send
+    channel: { $ref: "#/channels/mailMailboxProvisioned" }
+    summary: "Mail publishes a provisioned mailbox and its addresses (outbox)."
+  idConsumesMailMailboxProvisioned:
+    action: receive
+    channel: { $ref: "#/channels/mailMailboxProvisioned" }
+    summary: "Id declares the address and the aliases on the user."
+  hubConsumesMailMailboxProvisioned:
+    action: receive
+    channel: { $ref: "#/channels/mailMailboxProvisioned" }
+    summary: "Hub links the user to the mailbox."
+  mailPublishesEventCreated:
+    action: send
+    channel: { $ref: "#/channels/mailEventCreated" }
+    summary: "Mail publishes a calendar event a person created (outbox)."
+  notesConsumesMailEventCreated:
+    action: receive
+    channel: { $ref: "#/channels/mailEventCreated" }
+    summary: "Notes keeps the header of the meeting note right."
+  chatConsumesMailEventCreated:
+    action: receive
+    channel: { $ref: "#/channels/mailEventCreated" }
+    summary: "Chat keeps the call room in step."
+  mailPublishesEventUpdated:
+    action: send
+    channel: { $ref: "#/channels/mailEventUpdated" }
+    summary: "Mail publishes a changed calendar event, `changed` names what (outbox)."
+  notesConsumesMailEventUpdated:
+    action: receive
+    channel: { $ref: "#/channels/mailEventUpdated" }
+    summary: "Notes keeps the header of the meeting note right."
+  chatConsumesMailEventUpdated:
+    action: receive
+    channel: { $ref: "#/channels/mailEventUpdated" }
+    summary: "Chat keeps the call room in step."
+  mailPublishesEventCancelled:
+    action: send
+    channel: { $ref: "#/channels/mailEventCancelled" }
+    summary: "Mail publishes a cancelled calendar event (outbox)."
+  notesConsumesMailEventCancelled:
+    action: receive
+    channel: { $ref: "#/channels/mailEventCancelled" }
+    summary: "Notes shows the meeting note as cancelled."
+  chatConsumesMailEventCancelled:
+    action: receive
+    channel: { $ref: "#/channels/mailEventCancelled" }
+    summary: "Chat closes the call room."
+  mailPublishesBookingCreated:
+    action: send
+    channel: { $ref: "#/channels/mailBookingCreated" }
+    summary: "Mail publishes a booking made on a public page (outbox)."
+  crmConsumesMailBookingCreated:
+    action: receive
+    channel: { $ref: "#/channels/mailBookingCreated" }
+    summary: "Crm creates the contact and the timeline entry."
+  hubConsumesMailBookingCreated:
+    action: receive
+    channel: { $ref: "#/channels/mailBookingCreated" }
+    summary: "Hub makes an inbox item for the host."
+  mailPublishesLifecycleReported:
+    action: send
+    channel: { $ref: "#/channels/mailLifecycleReported" }
+    summary: "Mail publishes its part of an arrival or a departure to People (outbox) (outbox)."
+  peopleConsumesMailLifecycleReported:
+    action: receive
+    channel: { $ref: "#/channels/mailLifecycleReported" }
+    summary: "People shows it on the tracking board."
+  notesPublishesPageCreated:
+    action: send
+    channel: { $ref: "#/channels/notesPageCreated" }
+    summary: "Notes publishes a created page (outbox)."
+  hubConsumesNotesPageCreated:
+    action: receive
+    channel: { $ref: "#/channels/notesPageCreated" }
+    summary: "Hub indexes it for search."
+  notesPublishesPageUpdated:
+    action: send
+    channel: { $ref: "#/channels/notesPageUpdated" }
+    summary: "Notes publishes an edited page (at most once a minute per page) (outbox)."
+  hubConsumesNotesPageUpdated:
+    action: receive
+    channel: { $ref: "#/channels/notesPageUpdated" }
+    summary: "Hub indexes it and makes an item for each mention."
+  notesPublishesPageTrashed:
+    action: send
+    channel: { $ref: "#/channels/notesPageTrashed" }
+    summary: "Notes publishes a trashed page (outbox)."
+  hubConsumesNotesPageTrashed:
+    action: receive
+    channel: { $ref: "#/channels/notesPageTrashed" }
+    summary: "Hub removes the search document."
+  notesPublishesPageRestored:
+    action: send
+    channel: { $ref: "#/channels/notesPageRestored" }
+    summary: "Notes publishes a restored page (outbox)."
+  hubConsumesNotesPageRestored:
+    action: receive
+    channel: { $ref: "#/channels/notesPageRestored" }
+    summary: "Hub restores the search document."
+  notesPublishesCommentCreated:
+    action: send
+    channel: { $ref: "#/channels/notesCommentCreated" }
+    summary: "Notes publishes a page comment (outbox)."
+  hubConsumesNotesCommentCreated:
+    action: receive
+    channel: { $ref: "#/channels/notesCommentCreated" }
+    summary: "Hub makes inbox items for mentions and answers."
+  notesPublishesSpaceCreated:
+    action: send
+    channel: { $ref: "#/channels/notesSpaceCreated" }
+    summary: "Notes publishes a created space (outbox)."
+  homeConsumesNotesSpaceCreated:
+    action: receive
+    channel: { $ref: "#/channels/notesSpaceCreated" }
+    summary: "Home writes it to the audit journal."
+  notesPublishesSpacePermissionsChanged:
+    action: send
+    channel: { $ref: "#/channels/notesSpacePermissionsChanged" }
+    summary: "Notes publishes a change of rights, before and after (outbox)."
+  homeConsumesNotesSpacePermissionsChanged:
+    action: receive
+    channel: { $ref: "#/channels/notesSpacePermissionsChanged" }
+    summary: "Home writes it to the audit journal."
+  notesPublishesLifecycleReported:
+    action: send
+    channel: { $ref: "#/channels/notesLifecycleReported" }
+    summary: "Notes publishes its part of an arrival or a departure to People (outbox) (outbox)."
+  peopleConsumesNotesLifecycleReported:
+    action: receive
+    channel: { $ref: "#/channels/notesLifecycleReported" }
+    summary: "People shows it on the tracking board."
+  tasksPublishesTaskAssigned:
+    action: send
+    channel: { $ref: "#/channels/tasksTaskAssigned" }
+    summary: "Tasks publishes an assignment (creation included) (outbox)."
+  chatConsumesTasksTaskAssigned:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskAssigned" }
+    summary: "Chat posts a card with a Done button in the assignee's Tunako channel."
+  mailConsumesTasksTaskAssigned:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskAssigned" }
+    summary: "Mail writes the due date in the calendar."
+  hubConsumesTasksTaskAssigned:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskAssigned" }
+    summary: "Hub makes an inbox item."
+  tasksPublishesTaskDueChanged:
+    action: send
+    channel: { $ref: "#/channels/tasksTaskDueChanged" }
+    summary: "Tasks publishes a due date change (outbox)."
+  mailConsumesTasksTaskDueChanged:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskDueChanged" }
+    summary: "Mail moves the all-day event."
+  chatConsumesTasksTaskDueChanged:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskDueChanged" }
+    summary: "Chat announces it in the linked channel."
+  tasksPublishesTaskUpdated:
+    action: send
+    channel: { $ref: "#/channels/tasksTaskUpdated" }
+    summary: "Tasks publishes a title, status, assignee or project change (outbox)."
+  hubConsumesTasksTaskUpdated:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskUpdated" }
+    summary: "Hub updates the search document."
+  notesConsumesTasksTaskUpdated:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskUpdated" }
+    summary: "Notes ticks the checkbox line."
+  mailConsumesTasksTaskUpdated:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskUpdated" }
+    summary: "Mail renames the due-date event."
+  tasksPublishesTaskReminded:
+    action: send
+    channel: { $ref: "#/channels/tasksTaskReminded" }
+    summary: "Tasks publishes a reminder (outbox)."
+  hubConsumesTasksTaskReminded:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskReminded" }
+    summary: "Hub rings the bell and pushes."
+  chatConsumesTasksTaskReminded:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskReminded" }
+    summary: "Chat posts a message in the Tunako channel."
+  tasksPublishesHandoverCompleted:
+    action: send
+    channel: { $ref: "#/channels/tasksHandoverCompleted" }
+    summary: "Tasks publishes a handover (departure, disabled account, admin) with the list (outbox)."
+  chatConsumesTasksHandoverCompleted:
+    action: receive
+    channel: { $ref: "#/channels/tasksHandoverCompleted" }
+    summary: "Chat sends the list to the new owner."
+  hubConsumesTasksHandoverCompleted:
+    action: receive
+    channel: { $ref: "#/channels/tasksHandoverCompleted" }
+    summary: "Hub makes an inbox item."
+  tasksPublishesProjectCreated:
+    action: send
+    channel: { $ref: "#/channels/tasksProjectCreated" }
+    summary: "Tasks publishes a created project (outbox)."
+  homeConsumesTasksProjectCreated:
+    action: receive
+    channel: { $ref: "#/channels/tasksProjectCreated" }
+    summary: "Home writes it to the audit journal."
+  hubConsumesTasksProjectCreated:
+    action: receive
+    channel: { $ref: "#/channels/tasksProjectCreated" }
+    summary: "Hub indexes it for search."
+  notesConsumesTasksProjectCreated:
+    action: receive
+    channel: { $ref: "#/channels/tasksProjectCreated" }
+    summary: "Notes builds the arrival checklist page."
+  tasksPublishesProjectMembersChanged:
+    action: send
+    channel: { $ref: "#/channels/tasksProjectMembersChanged" }
+    summary: "Tasks publishes a change of roles on a project, before and after (outbox)."
+  homeConsumesTasksProjectMembersChanged:
+    action: receive
+    channel: { $ref: "#/channels/tasksProjectMembersChanged" }
+    summary: "Home writes it to the audit journal."
+  tasksPublishesLifecycleReported:
+    action: send
+    channel: { $ref: "#/channels/tasksLifecycleReported" }
+    summary: "Tasks publishes its part of an arrival or a departure to People (outbox) (outbox)."
+  peopleConsumesTasksLifecycleReported:
+    action: receive
+    channel: { $ref: "#/channels/tasksLifecycleReported" }
+    summary: "People shows it on the tracking board."
+  chatConsumesPeopleEmployeeJoined:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeJoined" }
+    summary: "Chat default channels of the team, welcome message, the Tunako channel."
+  chatConsumesPeopleEmployeeTeamChanged:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeTeamChanged" }
+    summary: "Chat adds and removes the default channels."
+  chatConsumesPeopleEmployeeLeft:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeLeft" }
+    summary: "Chat leaves the private channels, the author name shows as former employee."
+  chatConsumesIdUserCreated:
+    action: receive
+    channel: { $ref: "#/channels/idUserCreated" }
+    summary: "Chat the account of an invited guest exists (kind guest)."
+  chatConsumesIdUserDisabled:
+    action: receive
+    channel: { $ref: "#/channels/idUserDisabled" }
+    summary: "Chat closes sessions, removes guests, keeps messages."
+  chatConsumesTasksTaskCreated:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskCreated" }
+    summary: "Chat card under the source message, announcement in the linked channel."
+  mailConsumesPeopleEmployeeJoined:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeJoined" }
+    summary: "Mail provisions the mailbox and joins the team lists."
+  mailConsumesPeopleEmployeeUpdated:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeUpdated" }
+    summary: "Mail keeps the directory address book right."
+  mailConsumesPeopleEmployeeLeft:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeLeft" }
+    summary: "Mail redirection, auto-reply, archive."
+  mailConsumesPeopleEmployeeTeamChanged:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeTeamChanged" }
+    summary: "Mail team lists."
+  mailConsumesPeopleTeamCreated:
+    action: receive
+    channel: { $ref: "#/channels/peopleTeamCreated" }
+    summary: "Mail team list and team calendar."
+  mailConsumesPeopleTeamUpdated:
+    action: receive
+    channel: { $ref: "#/channels/peopleTeamUpdated" }
+    summary: "Mail renames them."
+  mailConsumesPeopleLeaveApproved:
+    action: receive
+    channel: { $ref: "#/channels/peopleLeaveApproved" }
+    summary: "Mail absence in the team calendar and the auto-reply."
+  mailConsumesPeopleLeaveCancelled:
+    action: receive
+    channel: { $ref: "#/channels/peopleLeaveCancelled" }
+    summary: "Mail removes them."
+  mailConsumesIdUserCreated:
+    action: receive
+    channel: { $ref: "#/channels/idUserCreated" }
+    summary: "Mail binds the mailbox to the account."
+  mailConsumesIdUserDisabled:
+    action: receive
+    channel: { $ref: "#/channels/idUserDisabled" }
+    summary: "Mail cuts access to the mailbox and calendar."
+  mailConsumesIdUserEnabled:
+    action: receive
+    channel: { $ref: "#/channels/idUserEnabled" }
+    summary: "Mail restores it."
+  mailConsumesTasksTaskCreated:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskCreated" }
+    summary: "Mail all-day due-date event."
+  mailConsumesTasksTaskCompleted:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskCompleted" }
+    summary: "Mail marks the event done."
+  notesConsumesPeopleEmployeeJoined:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeJoined" }
+    summary: "Notes personal space."
+  notesConsumesPeopleEmployeeLeft:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeLeft" }
+    summary: "Notes archives the personal space, hands the wiki pages to the successor."
+  notesConsumesIdTeamCreated:
+    action: receive
+    channel: { $ref: "#/channels/idTeamCreated" }
+    summary: "Notes creates the team space of a People team."
+  notesConsumesIdTeamUpdated:
+    action: receive
+    channel: { $ref: "#/channels/idTeamUpdated" }
+    summary: "Notes renames it."
+  notesConsumesTasksTaskCompleted:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskCompleted" }
+    summary: "Notes ticks the checkbox line."
+  tasksConsumesPeopleEmployeeJoined:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeJoined" }
+    summary: "Tasks applies the arrival template."
+  tasksConsumesPeopleEmployeeLeft:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeLeft" }
+    summary: "Tasks hands the open tasks to the successor or the manager."
+  tasksConsumesIdUserDisabled:
+    action: receive
+    channel: { $ref: "#/channels/idUserDisabled" }
+    summary: "Tasks takes the tasks off the queue and tells the project owners."
   appsPublishDeleted:
     action: send
     channel: { $ref: "#/channels/anyObjectDeleted" }
@@ -904,3 +1417,246 @@ components:
           - properties:
               type: { const: app.tunako.drive.privacy.reported }
               data: { $ref: "events/privacy-reported.schema.json" }
+    chatChannelCreated:
+      name: app.tunako.chat.channel.created
+      title: A chat channel was created
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.chat.channel.created }
+              data: { $ref: "events/chat-channel-created.schema.json" }
+    chatChannelArchived:
+      name: app.tunako.chat.channel.archived
+      title: A chat channel was archived or deleted
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.chat.channel.archived }
+              data: { $ref: "events/chat-channel-archived.schema.json" }
+    chatCallEnded:
+      name: app.tunako.chat.call.ended
+      title: A call ended
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.chat.call.ended }
+              data: { $ref: "events/chat-call-ended.schema.json" }
+    chatConversationNotified:
+      name: app.tunako.chat.conversation.notified
+      title: A message reached an encrypted conversation (no content)
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.chat.conversation.notified }
+              data: { $ref: "events/chat-conversation-notified.schema.json" }
+    chatLifecycleReported:
+      name: app.tunako.chat.lifecycle.reported
+      title: Chat reported its part of an arrival or a departure
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.chat.lifecycle.reported }
+              data: { $ref: "events/lifecycle-reported.schema.json" }
+    mailMailboxProvisioned:
+      name: app.tunako.mail.mailbox.provisioned
+      title: A mailbox was provisioned
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.mail.mailbox.provisioned }
+              data: { $ref: "events/mail-mailbox-provisioned.schema.json" }
+    mailEventCreated:
+      name: app.tunako.mail.event.created
+      title: A calendar event was created
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.mail.event.created }
+              data: { $ref: "events/mail-event-changed.schema.json" }
+    mailEventUpdated:
+      name: app.tunako.mail.event.updated
+      title: A calendar event was changed
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.mail.event.updated }
+              data: { $ref: "events/mail-event-changed.schema.json" }
+    mailEventCancelled:
+      name: app.tunako.mail.event.cancelled
+      title: A calendar event was cancelled
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.mail.event.cancelled }
+              data: { $ref: "events/mail-event-changed.schema.json" }
+    mailBookingCreated:
+      name: app.tunako.mail.booking.created
+      title: A client booked a slot on a booking page
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.mail.booking.created }
+              data: { $ref: "events/mail-booking-created.schema.json" }
+    mailLifecycleReported:
+      name: app.tunako.mail.lifecycle.reported
+      title: Mail reported its part of an arrival or a departure
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.mail.lifecycle.reported }
+              data: { $ref: "events/lifecycle-reported.schema.json" }
+    notesPageCreated:
+      name: app.tunako.notes.page.created
+      title: A note page was created
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.notes.page.created }
+              data: { $ref: "events/notes-page-created.schema.json" }
+    notesPageUpdated:
+      name: app.tunako.notes.page.updated
+      title: A note page was edited
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.notes.page.updated }
+              data: { $ref: "events/notes-page-updated.schema.json" }
+    notesPageTrashed:
+      name: app.tunako.notes.page.trashed
+      title: A note page was moved to the trash
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.notes.page.trashed }
+              data: { $ref: "events/notes-page-trash.schema.json" }
+    notesPageRestored:
+      name: app.tunako.notes.page.restored
+      title: A note page was restored from the trash
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.notes.page.restored }
+              data: { $ref: "events/notes-page-trash.schema.json" }
+    notesCommentCreated:
+      name: app.tunako.notes.comment.created
+      title: A comment was added to a note page
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.notes.comment.created }
+              data: { $ref: "events/notes-comment-created.schema.json" }
+    notesSpaceCreated:
+      name: app.tunako.notes.space.created
+      title: A notes space was created
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.notes.space.created }
+              data: { $ref: "events/notes-space-created.schema.json" }
+    notesSpacePermissionsChanged:
+      name: app.tunako.notes.space.permissions.changed
+      title: The rights of a notes space changed
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.notes.space.permissions.changed }
+              data: { $ref: "events/notes-space-permissions-changed.schema.json" }
+    notesLifecycleReported:
+      name: app.tunako.notes.lifecycle.reported
+      title: Notes reported its part of an arrival or a departure
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.notes.lifecycle.reported }
+              data: { $ref: "events/lifecycle-reported.schema.json" }
+    tasksTaskAssigned:
+      name: app.tunako.tasks.task.assigned
+      title: A task was assigned
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.tasks.task.assigned }
+              data: { $ref: "events/tasks-task-assigned.schema.json" }
+    tasksTaskDueChanged:
+      name: app.tunako.tasks.task.due.changed
+      title: The due date of a task changed
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.tasks.task.due.changed }
+              data: { $ref: "events/tasks-task-due-changed.schema.json" }
+    tasksTaskUpdated:
+      name: app.tunako.tasks.task.updated
+      title: A task was changed
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.tasks.task.updated }
+              data: { $ref: "events/tasks-task-updated.schema.json" }
+    tasksTaskReminded:
+      name: app.tunako.tasks.task.reminded
+      title: A task reminder fired
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.tasks.task.reminded }
+              data: { $ref: "events/tasks-task-reminded.schema.json" }
+    tasksHandoverCompleted:
+      name: app.tunako.tasks.handover.completed
+      title: Open tasks were handed to somebody else
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.tasks.handover.completed }
+              data: { $ref: "events/tasks-handover-completed.schema.json" }
+    tasksProjectCreated:
+      name: app.tunako.tasks.project.created
+      title: A project was created
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.tasks.project.created }
+              data: { $ref: "events/tasks-project-created.schema.json" }
+    tasksProjectMembersChanged:
+      name: app.tunako.tasks.project.members.changed
+      title: The members of a project changed
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.tasks.project.members.changed }
+              data: { $ref: "events/tasks-project-members-changed.schema.json" }
+    tasksLifecycleReported:
+      name: app.tunako.tasks.lifecycle.reported
+      title: Tasks reported its part of an arrival or a departure
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.tasks.lifecycle.reported }
+              data: { $ref: "events/lifecycle-reported.schema.json" }

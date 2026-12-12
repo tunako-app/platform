@@ -1,0 +1,2891 @@
+openapi: 3.1.0
+info:
+  title: Tunako Mail API
+  version: 2026.12.3
+  description: |
+    Mail, calendars, contacts and booking pages, in one service. **Stalwart** (SMTP, IMAP, JMAP, CalDAV,
+    CardDAV, spam and virus filtering) runs behind it and is never exposed: this API is the one the Mail web
+    app and the other Tunako apps use. Mail provisions accounts, domains, aliases and lists in Stalwart and
+    talks JMAP to it for messages, calendars and contacts, so the same data answers a third-party client
+    (Thunderbird, Apple Mail) over IMAP, SMTP, CalDAV and CardDAV with an app password
+    (`/api/me/app-passwords`) or a passkey. Nothing here describes Stalwart's own API; a field exists
+    because a screen or another app needs it.
+
+    **Mailboxes.** A personal mailbox is made for each person when `app.tunako.people.employee.joined`
+    arrives (an arrival never waits for the account: the mailbox is bound to the user when
+    `app.tunako.id.user.created` follows) and Mail publishes `app.tunako.mail.mailbox.provisioned`. A shared
+    mailbox (support@) has managers and members, users or ID groups, written as OpenFGA tuples on
+    `mailbox`. An admin gets no right to read a mailbox; the admin screens work on sizes, addresses and
+    limits only, and "an admin reads a mailbox" means adding oneself as a member, which is journaled. Domains
+    are owned by ID (`/api/domains`: adding and verifying a domain); Mail adds what is Mail's, the SPF, DKIM
+    and DMARC records and their live status, and the sending identity of each domain.
+
+    **Attachments are Drive links, and Mail requires Drive.** Sending: a draft lists Drive file URNs; on send
+    Mail shares each file with the recipients (an internal recipient gets a reader tuple, an external one
+    gets a Drive external link whose lifetime follows Drive's settings) and the message carries links
+    (T-057, C-072). A file larger than the attachment limit is forced to a link (MAIL-019). A recipient who
+    needs a real attachment gets a copy instead, per send (`mode: copy`, MAIL-020). Receiving: Mail stores
+    each attachment in Drive, in a folder per sender under the receiving mailbox's owner (a shared
+    mailbox's folder is readable by `mailbox#viewer`), and the message keeps the link (T-056, C-073); until the
+    copy is done an attachment shows `saving`. A virus-flagged attachment is never stored and shows `blocked`.
+    There is no fallback without Drive: if Drive is off, Mail is off (P-100 was removed).
+
+    **Sending is at human pace.** Not two messages within `minIntervalMs` (500 by default), not more than
+    `perMinute` (100) per account, and no daily quota. An account that goes over is suspended **for sending
+    only** (it still receives and reads) and the admins are told (`/api/admin/send-suspensions`); the answer
+    is 429 with `Retry-After` for a short burst and 403 `send-suspended` after a suspension. Mass mailing and
+    prospecting are not supported. The automatic mail of the other apps (invoices, signature reminders, form
+    confirmations) does not use a person's mailbox: it goes through `POST /api/transactional`, is queued and
+    spread out, and is never refused for being fast (MAIL-052).
+
+    **Calendars.** A person has a personal calendar and sees the team and company calendars they were given
+    (reader or editor, by user or ID group). Mail also keeps two calendars of its own per person that it writes
+    from other apps: "Mes tâches" (an all-day event on the due date of each task assigned to the person,
+    updated or removed when the date changes, the task completes or it is reassigned: Mail consumes
+    `app.tunako.tasks.task.created | assigned | due.changed | updated | completed` and the open `.deleted`), and
+    the team calendars' "Absences" (an all-day event for each approved leave, from `app.tunako.people.leave.approved`
+    and removed on `.cancelled`; the same leave also switches on the auto-reply, MAIL-009). Those events are
+    read only in Mail and are not published as `mail.event.*`. Invitations are iTIP/iMIP mail; an answer
+    changes the attendee's status. Free/busy is open to every member and shows when, never why; an external
+    invitee's availability is `unknown`.
+
+    **Chat in the calendar.** `POST /api/events/{id}/call` asks Chat for a call room attached to the event
+    (`eventUrn`) and adds its link to the invitation and to every invitee's copy (T-016). Notes makes a
+    meeting note from an event by reading it here and adding itself with `POST /api/events/{id}/links`.
+
+    **Contacts.** Personal and shared address books, groups inside them, the company directory (read only,
+    mirrored from People) and the CRM's contacts (an address book of kind `crm`, written by the CRM through
+    `POST /api/contacts` with `source`, T-106). Autocomplete (`/api/contact-suggestions`) searches contacts,
+    the directory and the people the caller shares Drive files with.
+
+    **Booking pages** are public pages with no sign-in under `/api/public/booking-pages/{slug}`. A client
+    picks a slot, gives a name and an address and gets a mail with links to confirm, cancel or move; the event
+    appears in the host's calendar and Mail publishes `app.tunako.mail.booking.created`, which the CRM turns
+    into a contact (T-086). The public calls are rate limited by address and answer the same 404 for an unknown
+    and a closed page.
+
+    **Objects and cards.** URN types: `mail:mailbox`, `mail:mailthread`, `mail:calendar`, `mail:event`,
+    `mail:addressbook`. A thread has no OpenFGA tuple by default (a mailbox holds millions of them): the first
+    time another app cites one, the caller makes it citable with `POST /api/threads/{id}/reference`, which writes
+    the `mailbox` tuple and returns the URN. A card then shows the subject and a short excerpt to people who
+    may view the mailbox, and a restricted card to anyone else (T-061). `GET /api/todo` lists the invitations
+    that wait for an answer, and carries the unread count of the inbox as its badge, for Home.
+
+    **Events.** Published (outbox): `app.tunako.mail.mailbox.provisioned`, `.event.created | updated |
+    cancelled` (for people-made events), `.booking.created`, `.lifecycle.reported` (arrival: the mailbox
+    exists; departure: the redirection and the archive are scheduled) and `.deleted` for an event. Consumed:
+    `app.tunako.people.employee.joined | updated | left | team.changed` (the directory address book too),
+    `app.tunako.people.team.created | updated`
+    (lists and team calendars), `app.tunako.people.leave.approved | cancelled`, `app.tunako.id.user.created |
+    disabled | enabled` and the task events above.
+servers:
+  - url: http://localhost:5105
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          {
+            description: Alive.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
+          }
+  /api/config:
+    get:
+      operationId: getMailConfig
+      summary: What the web needs to know about Mail in this organization (any member)
+      description: Sizes and limits readable by everyone, the sending identities of the caller's domain, the server names for third-party clients.
+      responses:
+        "200":
+          description: The configuration.
+          content: { application/json: { schema: { $ref: "#/components/schemas/MailConfig" } } }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/todo:
+    $ref: "todo.yaml#/paths/~1api~1todo"
+  /api/mailboxes:
+    get:
+      operationId: listMailboxes
+      summary: The mailboxes the caller can open
+      description: Their own, then the shared ones they manage or belong to. Each with its size and unread count.
+      responses:
+        "200":
+          description: Mailboxes.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Mailbox" } } } }
+  /api/mailboxes/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getMailbox
+      summary: One mailbox, with its folders (viewer)
+      responses:
+        "200":
+          description: The mailbox.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Mailbox" } } }
+        "403": { description: "Not allowed. Same answer whether or not it exists." }
+  /api/mailboxes/{id}/members:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listMailboxMembers
+      summary: Who may use a shared mailbox (viewer)
+      description: A personal mailbox has no members (400).
+      responses:
+        "200":
+          description: Managers and members, users and ID groups.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/MailboxMember" } } },
+            }
+        "400": { description: "A personal mailbox." }
+        "403": { description: "Not allowed." }
+    put:
+      operationId: setMailboxMembers
+      summary: Replace the members of a shared mailbox (manager, admin)
+      description: |
+        Writes the `manager` and `member` tuples. A removed person loses the mailbox and its Drive folder at
+        once. An admin who adds themselves is journaled ("accès à une boîte partagée"). The last manager cannot
+        be removed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: array, items: { $ref: "#/components/schemas/MailboxMember" } }
+      responses:
+        "200":
+          description: The members as saved.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/MailboxMember" } } },
+            }
+        "400": { description: "No manager left, or a personal mailbox." }
+        "403": { description: "Not a manager or an admin." }
+  /api/mailboxes/{id}/folders:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listFolders
+      summary: Folders of a mailbox, with counters (viewer)
+      description: |
+        The system folders (`inbox`, `drafts`, `sent`, `archive`, `junk`, `trash`) and the person's own, as a
+        tree. The trash keeps messages 30 days, then Mail deletes them (MAIL-006). Labels are V2.
+      responses:
+        "200":
+          description: Folders.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Folder" } } } }
+        "403": { description: "Not allowed." }
+    post:
+      operationId: createFolder
+      summary: Create a folder (viewer of a personal mailbox, member of a shared one)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                parentId: { type: [string, "null"] }
+      responses:
+        "201":
+          description: The folder.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Folder" } } }
+        "403": { description: "Not allowed." }
+        "409": { description: "Name already used here." }
+  /api/folders/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateFolder
+      summary: Rename or move a folder of one's own
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                parentId: { type: [string, "null"] }
+      responses:
+        "200":
+          description: The folder.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Folder" } } }
+        "400": { description: "A system folder, or a move into itself." }
+        "403": { description: "Not allowed." }
+    delete:
+      operationId: deleteFolder
+      summary: Delete a folder; its messages go to the trash
+      responses:
+        "204": { description: "Deleted." }
+        "400": { description: "A system folder." }
+        "403": { description: "Not allowed." }
+  /api/mailboxes/{id}/threads:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listThreads
+      summary: Conversations of a folder, or the result of a search (viewer)
+      description: |
+        `view` `threads` groups messages into conversations, `list` shows one line per message. Search is
+        full text over subject, body, addresses and attachment names (MAIL-007); `participant` is how the CRM
+        shows the mail exchanged with a contact on its timeline (T-064): the caller only ever gets threads of
+        mailboxes they may view, so a colleague's mail is not exposed by it.
+      parameters:
+        - { name: folderId, in: query, schema: { type: string }, description: "Default: the inbox." }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string }, description: "Sender address or name." }
+        - {
+            name: participant,
+            in: query,
+            schema: { type: string },
+            description: "An address anywhere in from, to or cc.",
+          }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: until, in: query, schema: { type: string, format: date-time } }
+        - { name: hasAttachment, in: query, schema: { type: boolean } }
+        - { name: unread, in: query, schema: { type: boolean } }
+        - { name: view, in: query, schema: { enum: [threads, list], default: threads } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page, latest first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ThreadPage" } } }
+        "403": { description: "Not allowed." }
+  /api/threads/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getThread
+      summary: A conversation with its messages, oldest first (viewer of its mailbox)
+      description: |
+        Bodies are sanitised HTML and plain text; remote images are replaced until the reader allows them
+        (`externalImagesBlocked`). Opening does not mark read by itself: the web sends the action after a
+        moment. There is no read receipt and no tracking pixel is ever added to outgoing mail.
+      responses:
+        "200":
+          description: The thread.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } }
+        "403": { description: "Not allowed. Same answer whether or not it exists." }
+  /api/thread-actions:
+    post:
+      operationId: actOnThreads
+      summary: Move, archive, trash, mark or delete conversations or messages in bulk
+      description: |
+        One call for the list's checkboxes and the phone's swipe. `delete` is final and only allowed from the
+        trash. Moving out of `junk` marks "not spam" for the filter. Everything must be in mailboxes the caller
+        may use, otherwise nothing is done (403).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ThreadAction" }
+      responses:
+        "200":
+          description: How many were changed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [changed]
+                properties: { changed: { type: integer, minimum: 0 } }
+        "400": { description: "Neither `threadIds` nor `messageIds`, or `move` without `folderId`." }
+        "403": { description: "Not allowed on all of them." }
+  /api/threads/{id}/reference:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: makeThreadCitable
+      summary: Make a conversation citable by other apps (viewer of its mailbox; idempotent)
+      description: |
+        Writes the `mailthread:<id>#mailbox` tuple and returns the URN: what "Créer une tâche" (T-059), "Partager
+        dans Chat" (T-061) and the CRM call before they put the thread in an object. Citing does not share the
+        mail: only people who may view the mailbox open it, the others get a restricted card. A shared
+        mailbox's thread is therefore visible to that mailbox's members, wherever it is cited.
+      responses:
+        "200":
+          description: The URN.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [urn]
+                properties: { urn: { $ref: "#/components/schemas/Urn" } }
+        "403": { description: "Not allowed." }
+  /api/messages/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getMessage
+      summary: One message with its headers (viewer of its mailbox)
+      parameters:
+        - {
+            name: showImages,
+            in: query,
+            schema: { type: boolean, default: false },
+            description: "Load remote images for this message.",
+          }
+      responses:
+        "200":
+          description: The message.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Message" } } }
+        "403": { description: "Not allowed." }
+  /api/drafts:
+    post:
+      operationId: createDraft
+      summary: Start a message, a reply or a forward
+      description: |
+        With `inReplyTo` and a `mode` the draft is prefilled (recipients, `Re:`, quoted text, references); with
+        none it is empty. The sending address is `identityId`, one of `/api/identities`; the signature of the
+        identity is added, followed by the company signature the admin imposes, under it and not removable
+        (MAIL-005). Saved automatically as the person types, with `PUT`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DraftCreate" }
+      responses:
+        "201":
+          description: The draft.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } }
+        "403":
+          {
+            description: "The identity is not the caller's, or the message to answer is not in a mailbox they may view.",
+          }
+  /api/drafts/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getDraft
+      summary: A draft (its author)
+      responses:
+        "200":
+          description: The draft.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } }
+        "403": { description: "Not the author, or not a member of the shared mailbox it belongs to." }
+    put:
+      operationId: saveDraft
+      summary: Save a draft (its author)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DraftUpdate" }
+      responses:
+        "200":
+          description: The draft.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } }
+        "403": { description: "Not the author." }
+    delete:
+      operationId: deleteDraft
+      summary: Throw a draft away
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not the author." }
+  /api/drafts/{id}/attachments:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: attachDriveFile
+      summary: Attach a Drive file to a draft
+      description: |
+        The file is chosen in Drive (or just uploaded there, a photo from the phone included): Mail never takes an
+        upload. The caller must be able to view the file. Over `maxAttachmentBytes` a `copy` becomes a `link`
+        and `autoLinked` says so (MAIL-019). The sharing is done at send time, not now, so nothing is shared
+        by a draft that is never sent; `shareWarnings` lists the recipients who cannot yet open it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fileUrn]
+              properties:
+                fileUrn: { $ref: "#/components/schemas/Urn" }
+                mode:
+                  {
+                    enum: [link, copy],
+                    default: link,
+                    description: "copy attaches the bytes, for a recipient who cannot use a link (MAIL-020).",
+                  }
+      responses:
+        "201":
+          description: The draft's attachment.
+          content: { application/json: { schema: { $ref: "#/components/schemas/DraftAttachment" } } }
+        "403": { description: "The caller may not view the file." }
+        "404": { description: "Unknown file." }
+  /api/drafts/{id}/attachments/{attachmentId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: attachmentId, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: removeDraftAttachment
+      summary: Detach a file (the Drive file is not touched)
+      responses:
+        "204": { description: "Detached." }
+        "403": { description: "Not the author." }
+  /api/drafts/{id}/send:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: sendDraft
+      summary: Send a draft (its author)
+      description: |
+        Checks the human-pace limits first. Then, for each attached Drive file, grants the recipients a read
+        right (or an external link for outsiders), or attaches the copy. A shared mailbox sends as itself and
+        keeps the message in its Sent folder, with the sender recorded. DKIM-signed with the domain's key. The
+        answer says what was shared; if sharing failed for a recipient the mail still goes and `shareWarnings`
+        tells the sender. Scheduled sending and the 10-second undo are V2.
+      responses:
+        "200":
+          description: Sent.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SendResult" } } }
+        "400": { description: "No recipient, or an address that is not valid." }
+        "403": { description: "`send-suspended`: the account was suspended for sending, or not the author." }
+        "429": { description: "Too fast. `Retry-After` says when." }
+  /api/identities:
+    get:
+      operationId: listIdentities
+      summary: The addresses the caller can send from
+      description: Their own address and aliases, and the shared mailboxes they may send as. Each has its signature.
+      responses:
+        "200":
+          description: Identities, default first.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Identity" } } },
+            }
+  /api/identities/{id}/signature:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setSignature
+      summary: Set the signature of an address
+      description: The company signature, set by an admin, comes under it and cannot be edited here. A shared mailbox has no personal signature, only the company's.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [html]
+              properties: { html: { type: string, maxLength: 20000, description: "Sanitised HTML." } }
+      responses:
+        "200":
+          description: The identity.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Identity" } } }
+        "403": { description: "Not the caller's address, or a shared mailbox." }
+  /api/me/settings:
+    get:
+      operationId: getMailSettings
+      summary: The caller's reading preferences
+      responses:
+        "200":
+          description: Settings.
+          content: { application/json: { schema: { $ref: "#/components/schemas/MySettings" } } }
+    put:
+      operationId: setMailSettings
+      summary: Change them
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MySettings" }
+      responses:
+        "200":
+          description: Settings.
+          content: { application/json: { schema: { $ref: "#/components/schemas/MySettings" } } }
+  /api/me/rules:
+    get:
+      operationId: listRules
+      summary: The caller's sorting rules, in the order they run
+      responses:
+        "200":
+          description: Rules.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Rule" } } } }
+    post:
+      operationId: createRule
+      summary: Add a sorting rule
+      description: |
+        Conditions on sender, subject or recipient; actions: move to a folder, mark read, redirect. A
+        **redirect to an address outside the organization** is allowed but written to the admins' journal (who
+        redirects to which address); the admin may forbid it (`forbidExternalRedirect`, 403 then). Rules run in
+        the mail server when a message arrives, in order.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RuleInput" }
+      responses:
+        "201":
+          description: The rule.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Rule" } } }
+        "400": { description: "Unknown folder, bad address or no condition." }
+        "403": { description: "External redirects are forbidden." }
+  /api/me/rules/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: updateRule
+      summary: Change a rule, or switch it off
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RuleInput" }
+      responses:
+        "200":
+          description: The rule.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Rule" } } }
+        "403": { description: "Not the caller's rule, or external redirects are forbidden." }
+    delete:
+      operationId: deleteRule
+      summary: Delete a rule
+      responses:
+        "204": { description: "Deleted." }
+  /api/me/rules-order:
+    put:
+      operationId: orderRules
+      summary: Set the order the rules run in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties: { ids: { type: array, items: { type: string } } }
+      responses:
+        "200":
+          description: Rules in their new order.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Rule" } } } }
+        "400": { description: "Not exactly the caller's rules." }
+  /api/me/auto-reply:
+    get:
+      operationId: getAutoReply
+      summary: The caller's out-of-office reply
+      responses:
+        "200":
+          description: The reply and its state.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutoReply" } } }
+    put:
+      operationId: setAutoReply
+      summary: Set the out-of-office reply
+      description: |
+        Answers each sender once a day while it is on, between `from` and `until` (MAIL-009). A leave approved in
+        People switches it on for the leave dates with this message, unless `followLeave` is false; the person
+        sees why in `source`. Never answers lists, bulk mail or no-reply senders.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AutoReply" }
+      responses:
+        "200":
+          description: The reply and its state.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutoReply" } } }
+        "400": { description: "`until` before `from`." }
+  /api/me/app-passwords:
+    get:
+      operationId: listAppPasswords
+      summary: The passwords made for third-party clients
+      responses:
+        "200":
+          description: Passwords, never their value.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/AppPassword" } } },
+            }
+    post:
+      operationId: createAppPassword
+      summary: Make an app password for IMAP, SMTP, CalDAV and CardDAV (shown once)
+      description: |
+        One per client, revocable. The Tunako password is not accepted by these protocols. The value is returned
+        once, in this answer. Signing in with a passkey in a client that supports it needs no password and is
+        managed in ID.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties: { name: { type: string, examples: ["Thunderbird, ordinateur de bureau"] } }
+      responses:
+        "201":
+          description: The password.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AppPasswordCreated" } } }
+  /api/me/app-passwords/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: revokeAppPassword
+      summary: Revoke an app password
+      responses:
+        "204": { description: "Revoked." }
+        "404": { description: "Not the caller's." }
+  /api/search:
+    get:
+      operationId: searchAll
+      summary: Search mail, events and contacts the caller may see
+      description: |
+        What Home's search calls (O-084) with the user's token: threads of the mailboxes they may view, events
+        of the calendars they may view or are invited to, and contacts of the address books they may view.
+        Each hit is one card: `urn`, `type`, a title and an excerpt. A thread hit has the URN of the
+        thread only once it was made citable; before that `urn` is null and `id` opens it in Mail.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - {
+            name: types,
+            in: query,
+            schema: { type: array, items: { enum: [mail, event, contact] } },
+            style: form,
+            explode: false,
+          }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        "200":
+          description: Hits, best first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/SearchHit" } } },
+            }
+  /api/calendars:
+    get:
+      operationId: listCalendars
+      summary: The calendars the caller sees, to tick in the agenda
+      description: |
+        Their own, the team and company calendars they were given, "Mes tâches" and the absences of their
+        teams. `role` is what the caller may do in each.
+      responses:
+        "200":
+          description: Calendars.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Calendar" } } },
+            }
+    post:
+      operationId: createCalendar
+      summary: Create a calendar (anyone for a personal one; an admin or team lead for a shared one)
+      description: |
+        `kind` personal is the caller's own; `team` is shared with an ID group; `company` with everybody. The
+        creator becomes `owner`. Rights are `reader` or `editor`, by user or ID group, set with
+        `PUT /api/calendars/{id}/shares` (MAIL-026).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, kind]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                kind: { enum: [personal, team, company] }
+                color: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+                teamId: { type: string, description: "For kind `team`: the ID group that gets `editor`." }
+      responses:
+        "201":
+          description: The calendar.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Calendar" } } }
+        "403": { description: "Not allowed to create a shared calendar." }
+  /api/calendars/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateCalendar
+      summary: Rename or recolour a calendar (owner; the colour is also a personal choice for any viewer)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                color: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+      responses:
+        "200":
+          description: The calendar.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Calendar" } } }
+        "403": { description: "Not allowed." }
+    delete:
+      operationId: deleteCalendar
+      summary: Delete a calendar and its events (owner; not a system calendar)
+      responses:
+        "204": { description: "Deleted." }
+        "400": { description: 'The personal calendar, "Mes tâches" and absences cannot be deleted.' }
+        "403": { description: "Not the owner." }
+  /api/calendars/{id}/shares:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listCalendarShares
+      summary: Who has which right on a calendar (viewer)
+      responses:
+        "200":
+          description: Shares.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Share" } } } }
+        "403": { description: "Not allowed." }
+    put:
+      operationId: setCalendarShares
+      summary: Replace the shares of a calendar (owner)
+      description: Writes `reader` and `editor` tuples for users, ID groups or the whole organization.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: array, items: { $ref: "#/components/schemas/Share" } }
+      responses:
+        "200":
+          description: The shares.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Share" } } } }
+        "403": { description: "Not the owner." }
+  /api/events:
+    get:
+      operationId: listEvents
+      summary: Events in a time range, recurrences expanded (viewer of each calendar)
+      description: |
+        For the day, week and month views and for the mobile "agenda du jour". Includes the all-day events
+        written from tasks and leave. Events of the caller's invitations show even when their calendar is
+        not ticked. Times come in the event's own zone and in UTC.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date-time } }
+        - {
+            name: calendarIds,
+            in: query,
+            schema: { type: array, items: { type: string } },
+            style: form,
+            explode: false,
+          }
+        - {
+            name: userId,
+            in: query,
+            schema: { type: string },
+            description: "Somebody else's events as the caller may see them: busy blocks only if they have no right on the calendar.",
+          }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 500 } }
+      responses:
+        "200":
+          description: Occurrences, by start.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Event" } } } }
+    post:
+      operationId: createEvent
+      summary: Create an event, and invite
+      description: |
+        Needs `editor` on the calendar. `attendees` are Tunako users (by `userId`) or addresses; an invitation
+        is mailed to each with `sendInvites` (default true), as iMIP, so outside calendars understand it. The
+        organizer is the caller. A conflict is not an error: the planner (`/api/availability`) is how one
+        avoids it. Publishes `app.tunako.mail.event.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventInput" }
+      responses:
+        "201":
+          description: The event.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Event" } } }
+        "400": { description: "End before start, or a bad recurrence." }
+        "403": { description: "Not an editor of the calendar." }
+  /api/events/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - {
+          name: occurrence,
+          in: query,
+          schema: { type: string, format: date-time },
+          description: "For a recurring event: the start of the occurrence meant. Without it the whole series.",
+        }
+    get:
+      operationId: getEvent
+      summary: One event (viewer)
+      description: |
+        With the attendees' answers, the call room, the links (Drive files, a meeting note) and, for each
+        linked Drive file, the invitees who cannot open it (`missingAccessUserIds`), so the screen can offer to
+        give them access (Drive's own share call does it).
+      responses:
+        "200":
+          description: The event.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Event" } } }
+        "403": { description: "Not allowed. Same answer whether or not it exists." }
+    patch:
+      operationId: updateEvent
+      summary: Change an event (organizer, or editor of its calendar)
+      description: |
+        `scope` says how far a change to a recurring event goes: `this` (default with `occurrence`),
+        `following` or `all`. Changing the time or the attendees mails an update; removing an attendee mails a
+        cancellation to them. Publishes `app.tunako.mail.event.updated`. A task-due or absence event is read only (403).
+      parameters:
+        - { name: scope, in: query, schema: { enum: [this, following, all], default: all } }
+        - { name: sendUpdates, in: query, schema: { type: boolean, default: true } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventPatch" }
+      responses:
+        "200":
+          description: The event.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Event" } } }
+        "400": { description: "End before start." }
+        "403": { description: "Not allowed, or a read-only event." }
+    delete:
+      operationId: cancelEvent
+      summary: Cancel or delete an event
+      description: |
+        The organizer's delete mails a cancellation and publishes `app.tunako.mail.event.cancelled` (a call room
+        attached to it is closed by Chat); an invitee's delete only removes it from their calendar and declines.
+        `.deleted` is published when it is gone for good.
+      parameters:
+        - { name: scope, in: query, schema: { enum: [this, following, all], default: all } }
+        - { name: sendUpdates, in: query, schema: { type: boolean, default: true } }
+      responses:
+        "204": { description: "Cancelled or removed." }
+        "403": { description: "Not allowed." }
+  /api/events/{id}/rsvp:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: occurrence, in: query, schema: { type: string, format: date-time } }
+    post:
+      operationId: respondToEvent
+      summary: Accept, decline or answer "maybe" (an invitee)
+      description: Mails the answer to the organizer. A non-Tunako organizer gets an iMIP reply.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [response]
+              properties:
+                response: { enum: [accepted, declined, tentative] }
+                comment: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: The event, with the new answer.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Event" } } }
+        "403": { description: "The caller is not invited." }
+  /api/events/{id}/call:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: addEventCall
+      summary: Add a Chat call room to the event (organizer, editor; idempotent)
+      description: |
+        Asks Chat to make a room for `eventUrn` with the caller's token, stores its URN and link, and adds the
+        link to the description and the invitation of every invitee, an outside one included (T-016; the room
+        link works for guests, with the 24 hour limit of Chat's guest links, which Chat renews for an event
+        that is still to come). 409 when Chat is not enabled, the button is hidden then.
+      responses:
+        "200":
+          description: The event, with `call`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Event" } } }
+        "403": { description: "Not allowed." }
+        "409": { description: "Chat is not enabled." }
+    delete:
+      operationId: removeEventCall
+      summary: Take the room off the event
+      responses:
+        "200":
+          description: The event.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Event" } } }
+        "403": { description: "Not allowed." }
+  /api/events/{id}/links:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: addEventLink
+      summary: Link a Drive file, a page or another object to the event (editor, organizer, or an invitee for Notes)
+      description: |
+        What the "Documents liés" list holds. Notes uses it to attach a meeting note (`rel` `notes`) and any
+        invitee may add that one; a Drive file needs `editor`. The caller must be able to view the object.
+        Linking shares nothing: invitees who cannot open it are reported in `missingAccessUserIds`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [urn]
+              properties:
+                urn: { $ref: "#/components/schemas/Urn" }
+                rel: { enum: [attachment, notes, other], default: attachment }
+      responses:
+        "201":
+          description: The link.
+          content: { application/json: { schema: { $ref: "#/components/schemas/EventLink" } } }
+        "403": { description: "Not allowed, or the caller may not view the object." }
+        "409": { description: "Already linked." }
+  /api/events/{id}/links/{linkId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: linkId, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: removeEventLink
+      summary: Remove a link (same right as adding it)
+      responses:
+        "204": { description: "Removed." }
+        "403": { description: "Not allowed." }
+  /api/availability:
+    post:
+      operationId: getAvailability
+      summary: When are these people busy (any member)
+      description: |
+        Busy blocks of Tunako users in a range, from every calendar of theirs, with no title and no detail. A
+        tentative answer shows as `tentative`. An address that is not a Tunako user comes back `unknown`.
+        Absences count as busy. This is what the planner draws.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [attendees, from, to]
+              properties:
+                attendees:
+                  { type: array, items: { $ref: "#/components/schemas/Attendee" }, minItems: 1, maxItems: 50 }
+                from: { type: string, format: date-time }
+                to: { type: string, format: date-time }
+                excludeEventId:
+                  {
+                    type: string,
+                    description: "The event being edited, which must not count against itself.",
+                  }
+      responses:
+        "200":
+          description: One entry per attendee.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Busy" } } } }
+        "400": { description: "A range over 31 days." }
+  /api/availability/suggestions:
+    post:
+      operationId: suggestSlots
+      summary: Find slots where everybody is free (any member)
+      description: |
+        Up to `count` slots (default 3) of `durationMinutes` inside the working hours of the people who are Tunako
+        users, within the range, best first (earliest, with the lunch break avoided when it can be). Outside
+        invitees are ignored since their availability is unknown, and the answer says so.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [attendees, from, to, durationMinutes]
+              properties:
+                attendees:
+                  { type: array, items: { $ref: "#/components/schemas/Attendee" }, minItems: 1, maxItems: 50 }
+                from: { type: string, format: date-time }
+                to: { type: string, format: date-time }
+                durationMinutes: { type: integer, minimum: 5, maximum: 720 }
+                count: { type: integer, minimum: 1, maximum: 10, default: 3 }
+                excludeEventId: { type: string }
+      responses:
+        "200":
+          description: The slots.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Suggestions" } } }
+  /api/addressbooks:
+    get:
+      operationId: listAddressBooks
+      summary: The address books the caller sees
+      description: Their personal one, shared ones, the company directory (read only, mirrored from People, MAIL-040) and the CRM's (read only here).
+      responses:
+        "200":
+          description: Address books.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/AddressBook" } } },
+            }
+    post:
+      operationId: createAddressBook
+      summary: Create a shared address book (an admin or a team lead)
+      description: A personal one exists already. Shared books are for the external contacts of a team (MAIL-041).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties: { name: { type: string, minLength: 1, maxLength: 120 } }
+      responses:
+        "201":
+          description: The address book.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AddressBook" } } }
+        "403": { description: "Not allowed." }
+  /api/addressbooks/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateAddressBook
+      summary: Rename an address book (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: { name: { type: string, minLength: 1, maxLength: 120 } }
+      responses:
+        "200":
+          description: The address book.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AddressBook" } } }
+        "403": { description: "Not the owner." }
+    delete:
+      operationId: deleteAddressBook
+      summary: Delete a shared address book and its contacts (owner)
+      responses:
+        "204": { description: "Deleted." }
+        "400": { description: "The personal book, the directory or the CRM book." }
+        "403": { description: "Not the owner." }
+  /api/addressbooks/{id}/shares:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setAddressBookShares
+      summary: Replace who may read or edit an address book (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: array, items: { $ref: "#/components/schemas/Share" } }
+      responses:
+        "200":
+          description: The shares.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Share" } } } }
+        "403": { description: "Not the owner." }
+  /api/addressbooks/{id}/groups:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listContactGroups
+      summary: Groups of contacts in an address book (viewer)
+      responses:
+        "200":
+          description: Groups.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/ContactGroup" } } },
+            }
+    post:
+      operationId: createContactGroup
+      summary: Make a group of contacts (editor)
+      description: Typing a group's name in a recipient field expands to its members.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1 }
+                contactIds: { type: array, items: { type: string } }
+      responses:
+        "201":
+          description: The group.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ContactGroup" } } }
+        "403": { description: "Not an editor." }
+  /api/contact-groups/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: updateContactGroup
+      summary: Rename a group or replace its members (editor of its book)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, contactIds]
+              properties:
+                name: { type: string, minLength: 1 }
+                contactIds: { type: array, items: { type: string } }
+      responses:
+        "200":
+          description: The group.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ContactGroup" } } }
+        "403": { description: "Not an editor." }
+    delete:
+      operationId: deleteContactGroup
+      summary: Delete a group (the contacts stay)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not an editor." }
+  /api/contacts:
+    get:
+      operationId: listContacts
+      summary: Contacts of the address books the caller sees
+      parameters:
+        - { name: addressBookId, in: query, schema: { type: string } }
+        - { name: groupId, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page, by name.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ContactPage" } } }
+    post:
+      operationId: createContact
+      summary: Add a contact (editor of the address book)
+      description: |
+        The CRM uses this to mirror a contact it created into its address book (`source`, T-106) and
+        `PATCH` to follow an address change (T-107); `source` makes the call idempotent per object: creating
+        again with the same `source.urn` updates the contact. A contact edited in the CRM book here is
+        overwritten by the next CRM change: the CRM owns it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContactInput" }
+      responses:
+        "201":
+          description: The contact.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Contact" } } }
+        "200":
+          {
+            description: "Updated: the `source` already existed.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Contact" } } },
+          }
+        "403": { description: "Not an editor of the book." }
+  /api/contact-suggestions:
+    get:
+      operationId: suggestContacts
+      summary: Recipient autocomplete
+      description: |
+        Contacts, the company directory and the people the caller shares Drive files with (C-092), most used
+        first. Only name and address: this is called on every keystroke of the compose field.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 8 } }
+      responses:
+        "200":
+          description: Suggestions.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/Suggestion" } } },
+            }
+  /api/contacts/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getContact
+      summary: One contact (viewer of its book)
+      responses:
+        "200":
+          description: The contact.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Contact" } } }
+        "403": { description: "Not allowed." }
+    patch:
+      operationId: updateContact
+      summary: Change a contact (editor of its book)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContactInput" }
+      responses:
+        "200":
+          description: The contact.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Contact" } } }
+        "403": { description: "Not allowed." }
+    delete:
+      operationId: deleteContact
+      summary: Delete a contact (editor of its book)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not allowed." }
+  /api/booking-pages:
+    get:
+      operationId: listBookingPages
+      summary: The caller's booking pages, with this month's count
+      responses:
+        "200":
+          description: Pages.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/BookingPage" } } },
+            }
+    post:
+      operationId: createBookingPage
+      summary: Create a type of appointment with its own public page
+      description: |
+        The host is the caller. The public URL is `<mail public url>/rdv/<slug>`, in the company's colours
+        (`branding` of the admin settings). A page starts unpublished. Slots are the host's availability
+        windows, minus anything already in any of their calendars, spaced by `durationMinutes` plus the
+        buffer, and capped by `maxPerDay`. A questionnaire before the appointment (Forms) and team round robin
+        are V2.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookingPageInput" }
+      responses:
+        "201":
+          description: The page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/BookingPage" } } }
+        "400": { description: "A window ends before it starts, or a duration is not allowed." }
+        "409": { description: "The slug is used." }
+  /api/booking-pages/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getBookingPage
+      summary: One booking page (its host)
+      responses:
+        "200":
+          description: The page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/BookingPage" } } }
+        "403": { description: "Not the host." }
+    patch:
+      operationId: updateBookingPage
+      summary: Change a booking page, publish or close it (its host)
+      description: A change does not move bookings that exist. Closing the page (`published` false) makes its public URL answer 404; the links in confirmation mails keep working for the people who booked.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookingPageInput" }
+      responses:
+        "200":
+          description: The page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/BookingPage" } } }
+        "403": { description: "Not the host." }
+    delete:
+      operationId: deleteBookingPage
+      summary: Delete a booking page (its host)
+      description: Future bookings are cancelled, each client is mailed the cancellation, the events leave the host's calendar.
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not the host." }
+  /api/booking-pages/{id}/bookings:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listBookings
+      summary: The appointments booked on a page (its host)
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: status, in: query, schema: { enum: [booked, cancelled, moved] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/BookingPageList" } } }
+        "403": { description: "Not the host." }
+  /api/public/booking-pages/{slug}:
+    parameters:
+      - { name: slug, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getPublicBookingPage
+      summary: What a client sees (no sign-in)
+      description: Name of the company and host, the appointment type, duration, time zone of the host and the brand. No other data of the organization. 404 for an unknown or closed page.
+      security: []
+      responses:
+        "200":
+          description: The page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PublicBookingPage" } } }
+        "404": { description: "Unknown or closed." }
+        "429": { description: "Too many requests." }
+  /api/public/booking-pages/{slug}/slots:
+    parameters:
+      - { name: slug, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listPublicSlots
+      summary: Free slots of a page, for a client (no sign-in)
+      description: At most 31 days. Each slot is start and end in UTC; the client's browser shows them in its own zone. A slot already taken is not returned, nothing about why.
+      security: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Slots.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Slot" } } } }
+        "400": { description: "Range over 31 days." }
+        "404": { description: "Unknown or closed." }
+        "429": { description: "Too many requests." }
+  /api/public/booking-pages/{slug}/bookings:
+    parameters:
+      - { name: slug, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: bookSlot
+      summary: Book a slot (no sign-in)
+      description: |
+        Makes the event in the host's calendar (the client's address as an invitee), mails the confirmation
+        with the three links, and publishes `app.tunako.mail.booking.created`. The slot is checked again at
+        this moment (409 `slot-taken` if somebody was faster). A client may hold at most 3 upcoming bookings
+        on a page per address. Rate limited by address; a hidden `website` field that is filled makes the
+        answer a silent 200 (bots).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [start, name, email]
+              properties:
+                start: { type: string, format: date-time }
+                name: { type: string, minLength: 1, maxLength: 120 }
+                email: { type: string, format: email }
+                note: { type: string, maxLength: 1000 }
+                website: { type: string, description: "Honeypot. Leave empty." }
+      responses:
+        "201":
+          description: The booking, with its three links' token.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PublicBooking" } } }
+        "400": { description: "The slot is not one the page offers, or it starts before the minimum notice." }
+        "404": { description: "Unknown or closed." }
+        "409": { description: "`slot-taken`, or too many upcoming bookings." }
+        "429": { description: "Too many requests." }
+  /api/public/bookings/{token}:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getPublicBooking
+      summary: The confirmation page of a booking (no sign-in; the token is the key)
+      security: []
+      responses:
+        "200":
+          description: The booking.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PublicBooking" } } }
+        "404": { description: "Unknown token." }
+        "429": { description: "Too many requests." }
+  /api/public/bookings/{token}/cancel:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: cancelPublicBooking
+      summary: Cancel an appointment (no sign-in)
+      description: Allowed until `cancelUntilHours` before the start (24 by default, a setting of the page, MAIL-036). Frees the slot, removes the event, mails the host.
+      security: []
+      responses:
+        "200":
+          description: The booking, cancelled.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PublicBooking" } } }
+        "404": { description: "Unknown token." }
+        "409": { description: "`too-late`: inside the cancellation delay." }
+        "429": { description: "Too many requests." }
+  /api/public/bookings/{token}/reschedule:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: reschedulePublicBooking
+      summary: Move an appointment to another slot (no sign-in)
+      description: Same delay as cancelling. The old slot is freed and the new one taken in one step; the token stays the same.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [start]
+              properties: { start: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: The booking.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PublicBooking" } } }
+        "404": { description: "Unknown token." }
+        "409": { description: "`too-late` or `slot-taken`." }
+        "429": { description: "Too many requests." }
+  /api/transactional:
+    post:
+      operationId: sendTransactional
+      summary: Send a mail on behalf of the company, for another app (service account)
+      description: |
+        For Invoicerr (invoices, reminders, quotes), Sign (invitations and reminders), Forms (confirmations,
+        notifications), Expenses and People (P-001, P-002, T-068, T-092). The caller is a service account of
+        ID with the `mail:sender` app role; the mail goes out from `from`, an address of the organization that
+        the account was allowed (a mailbox, a shared mailbox or an alias): the sender is therefore the person
+        or team that issued the document, as a recipient expects. Attachments are Drive file URNs, shared as for
+        a person (a link; `mode` copy for a client who needs one). It is **queued and spread out**: the queue
+        sends at the human pace of the admin settings and never refuses for speed; `queuedFor` is the estimated
+        wait. `idempotencyKey` makes a retry (an outbox redelivery) send once. The message is kept in the
+        sender mailbox's Sent folder, and `source` lets the CRM timeline file it with the object it is about.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TransactionalMail" }
+      responses:
+        "202":
+          description: Queued.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TransactionalStatus" } } }
+        "400": { description: "No recipient, or no body." }
+        "403":
+          { description: "Not a service account with `mail:sender`, or `from` is not an address it may use." }
+        "409": { description: "`idempotencyKey` already used: the first status is returned." }
+  /api/transactional/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getTransactional
+      summary: Where a transactional mail stands (the service account that queued it, or an admin)
+      responses:
+        "200":
+          description: The status.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TransactionalStatus" } } }
+        "403": { description: "Not allowed." }
+        "404": { description: "Unknown." }
+  /api/admin/settings:
+    get:
+      operationId: getMailAdminSettings
+      summary: The Mail settings (admin)
+      responses:
+        "200":
+          description: The settings.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setMailAdminSettings
+      summary: Change the Mail settings (admin)
+      description: |
+        Mailbox size (25 GB by default, no ceiling imposed by Tunako) and the alert level (90 %); the human-pace
+        sending limits (`minIntervalMs`, `perMinute`; the daily limit does not exist and cannot be added); the
+        largest attachment; the company signature that is added under every personal signature; anti-virus
+        and anti-spam; the departure rule (redirect to the manager for 60 or 90 days, then archive the mailbox
+        in Drive or delete it, with an auto-reply); the branding of booking pages. A lower mailbox size
+        affects a box over the new limit only by blocking incoming mail after a warning mail to its owner,
+        never by deleting anything. Journaled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminSettings" }
+      responses:
+        "200":
+          description: The settings as saved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "400": { description: "An invalid number." }
+        "403": { description: "Not an admin." }
+  /api/admin/domains:
+    get:
+      operationId: listMailDomains
+      summary: The organization's domains as Mail uses them (admin)
+      description: |
+        The domains of ID (`/api/domains`, where they are added and verified) with Mail's side: whether mail is
+        enabled on them, the primary one, how many boxes, aliases and lists, and the state of the three DNS records.
+      responses:
+        "200":
+          description: Domains.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/MailDomain" } } },
+            }
+        "403": { description: "Not an admin." }
+  /api/admin/domains/{name}:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string, examples: [delcourt-atelier.fr] } }
+    put:
+      operationId: setMailDomain
+      summary: Turn mail on for a verified domain, or make it the primary one (admin)
+      description: Creates the domain in the mail server and makes its DKIM key. A domain that ID has not verified is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                mailEnabled: { type: boolean }
+                primary: { type: boolean }
+      responses:
+        "200":
+          description: The domain.
+          content: { application/json: { schema: { $ref: "#/components/schemas/MailDomain" } } }
+        "400": { description: "Not verified in ID." }
+        "403": { description: "Not an admin." }
+        "409": { description: "Mail is used on this domain and cannot be turned off." }
+  /api/admin/domains/{name}/dns:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getDomainDns
+      summary: The SPF, DKIM and DMARC records to publish, with their last check (admin)
+      description: The value to copy, what was found in DNS at the last check, and the state. DMARC `p=none` is `weak`, not `invalid`.
+      responses:
+        "200":
+          description: Records.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/DnsRecord" } } },
+            }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: checkDomainDns
+      summary: Check the records now (admin)
+      responses:
+        "200":
+          description: Records after the check.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/DnsRecord" } } },
+            }
+        "403": { description: "Not an admin." }
+  /api/admin/mailboxes:
+    get:
+      operationId: listAdminMailboxes
+      summary: Every mailbox with its size and state, no content (admin)
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - {
+            name: nearFull,
+            in: query,
+            schema: { type: boolean },
+            description: "Only boxes over the alert level.",
+          }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminMailboxPage" } } }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: provisionMailbox
+      summary: Make a personal mailbox by hand, or retry a failed provisioning (admin; idempotent per user)
+      description: Normally done on arrival. Publishes `app.tunako.mail.mailbox.provisioned` again with a new event id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [userId]
+              properties:
+                userId: { type: string }
+                localPart: { type: string, description: "Default prenom.nom." }
+                domain: { type: string }
+      responses:
+        "201":
+          description: The mailbox.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminMailbox" } } }
+        "400": { description: "The domain has no mail enabled, or the address is not valid." }
+        "403": { description: "Not an admin." }
+        "409": { description: "The address is taken." }
+  /api/admin/mailboxes/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateAdminMailbox
+      summary: Set the size of one mailbox, or null for the default (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: { quotaBytes: { type: [integer, "null"], minimum: 1 } }
+      responses:
+        "200":
+          description: The mailbox.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminMailbox" } } }
+        "403": { description: "Not an admin." }
+    delete:
+      operationId: deleteSharedMailbox
+      summary: Delete a shared mailbox (admin)
+      description: "Personal mailboxes are not deleted here: the departure rule archives or deletes them. A shared one is archived to Drive first when `archive` is true."
+      parameters:
+        - { name: archive, in: query, schema: { type: boolean, default: true } }
+      responses:
+        "204": { description: "Deleted." }
+        "400": { description: "A personal mailbox." }
+        "403": { description: "Not an admin." }
+  /api/admin/shared-mailboxes:
+    post:
+      operationId: createSharedMailbox
+      summary: Create a shared mailbox such as support@ (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [localPart, domain, name, managerIds]
+              properties:
+                localPart: { type: string }
+                domain: { type: string }
+                name: { type: string }
+                managerIds: { type: array, items: { type: string }, minItems: 1 }
+                memberIds: { type: array, items: { type: string } }
+                memberTeamIds: { type: array, items: { type: string } }
+      responses:
+        "201":
+          description: The mailbox.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminMailbox" } } }
+        "403": { description: "Not an admin." }
+        "409": { description: "The address is taken." }
+  /api/admin/aliases:
+    get:
+      operationId: listAliases
+      summary: Aliases and distribution lists (admin)
+      responses:
+        "200":
+          description: Addresses that are not a mailbox.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Alias" } } } }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: createAlias
+      summary: Create an alias or an internal distribution list (admin)
+      description: |
+        An alias redirects an address to one or more mailboxes. A list is an address with members; a list tied to
+        a team (`teamId`, an ID group of People's) follows it: arrivals and departures update it (T-075, MAIL-014).
+        Lists are internal: they accept mail from inside the organization unless `acceptExternal` is true.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AliasInput" }
+      responses:
+        "201":
+          description: The alias or list.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Alias" } } }
+        "403": { description: "Not an admin." }
+        "409": { description: "The address is taken." }
+  /api/admin/aliases/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: updateAlias
+      summary: Change an alias or a list (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AliasInput" }
+      responses:
+        "200":
+          description: The alias or list.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Alias" } } }
+        "403": { description: "Not an admin." }
+    delete:
+      operationId: deleteAlias
+      summary: Delete an alias or a list (admin)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not an admin." }
+  /api/admin/send-suspensions:
+    get:
+      operationId: listSendSuspensions
+      summary: Accounts suspended for sending (admin)
+      description: The account, when and why (how many in how long). Receiving and reading are not affected.
+      responses:
+        "200":
+          description: Suspensions.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/SendSuspension" } } },
+            }
+        "403": { description: "Not an admin." }
+  /api/admin/send-suspensions/{userId}:
+    parameters:
+      - { name: userId, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: restoreSending
+      summary: Let an account send again (admin)
+      responses:
+        "204": { description: "Restored." }
+        "403": { description: "Not an admin." }
+        "404": { description: "Not suspended." }
+  /api/admin/queue:
+    get:
+      operationId: getTransactionalQueue
+      summary: The queue of automatic mail, as numbers (admin)
+      description: How many are waiting, the oldest, the estimated time to drain. No recipient and no subject.
+      responses:
+        "200":
+          description: The queue.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QueueState" } } }
+        "403": { description: "Not an admin." }
+  /api/admin/quarantine:
+    get:
+      operationId: listQuarantine
+      summary: Mail held back by the filter (admin)
+      description: |
+        Sender, subject, reason (phishing, virus, spam) and date of the messages the filter kept for 30 days,
+        for every mailbox. The body is not returned. An admin sees the subject of mail they were not sent
+        because they have to decide; that is stated in the journal and the privacy notice.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuarantinePage" } } }
+        "403": { description: "Not an admin." }
+  /api/admin/quarantine/{id}/release:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: releaseQuarantined
+      summary: Deliver a held message (admin)
+      description: A message held for a virus cannot be released (409).
+      responses:
+        "204": { description: "Delivered." }
+        "403": { description: "Not an admin." }
+        "409": { description: "Virus." }
+  /api/admin/quarantine/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: deleteQuarantined
+      summary: Delete a held message (admin)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not an admin." }
+  /api/admin/sender-rules:
+    get:
+      operationId: getSenderRules
+      summary: Senders and domains always allowed or always blocked (admin)
+      responses:
+        "200":
+          description: The two lists.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SenderRules" } } }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setSenderRules
+      summary: Replace the two lists (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SenderRules" }
+      responses:
+        "200":
+          description: The lists.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SenderRules" } } }
+        "403": { description: "Not an admin." }
+  /api/admin/departures:
+    get:
+      operationId: listMailDepartures
+      summary: Mailboxes of people who left, with what happens next (admin)
+      description: |
+        Set by `app.tunako.people.employee.left`: from the departure the mailbox redirects to the manager (or
+        the successor `successors.mail`) for the delay of the settings, answers with the auto-reply, then is
+        archived to Drive or deleted (T-076, R-020). The first listed is the one nearest its end.
+      responses:
+        "200":
+          description: Departures.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/Departure" } } },
+            }
+        "403": { description: "Not an admin." }
+  /api/admin/migrations:
+    get:
+      operationId: listMigrations
+      summary: Migrations from Exchange Online, latest first (admin)
+      responses:
+        "200":
+          description: Migrations.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/Migration" } } },
+            }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: startMigration
+      summary: Start a migration from Exchange Online (admin)
+      description: |
+        Copies mail, calendars and contacts of the listed users, one mailbox at a time, through the Microsoft
+        Graph API with an application registration whose secret is read from Vault (`vaultSecretUrn`, never sent
+        here). Attachments are stored in Drive and replaced by links (T-100). Missing accounts are not created
+        here: they come from People and ID. Gmail and the incremental synchronisation until cut-over are V2.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source, tenantId, clientId, vaultSecretUrn, userIds]
+              properties:
+                source: { enum: [exchange-online] }
+                tenantId: { type: string }
+                clientId: { type: string }
+                vaultSecretUrn: { $ref: "#/components/schemas/Urn" }
+                userIds: { type: array, items: { type: string }, minItems: 1 }
+      responses:
+        "202":
+          description: Started.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Migration" } } }
+        "400": { description: "A user has no mailbox, or the secret cannot be read." }
+        "403": { description: "Not an admin." }
+  /api/admin/migrations/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getMigration
+      summary: One migration with its progress per mailbox (admin)
+      responses:
+        "200":
+          description: The migration.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Migration" } } }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown." }
+  /api/admin/migrations/{id}/mailboxes/{userId}/retry:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: userId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: retryMigrationMailbox
+      summary: Resume a mailbox that failed, from the last message copied (admin)
+      responses:
+        "202":
+          description: Resumed.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Migration" } } }
+        "403": { description: "Not an admin." }
+        "409": { description: "That mailbox did not fail." }
+  /api/admin/exports:
+    post:
+      operationId: startExport
+      summary: Export mailboxes, calendars or contacts to Drive (admin)
+      description: |
+        `mbox` (all folders of a mailbox, with the attachment links), `ics` (events, invitations, recurrences)
+        or `vcf` (personal and shared address books), for one mailbox, one user or `all`. The result is one file in
+        a Drive folder of the admin's, with an external link valid 7 days (P-116). The mailbox owner is not
+        notified, the export is journaled with the admin, the scope and the time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [format, scope]
+              properties:
+                format: { enum: [mbox, ics, vcf] }
+                scope:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    all: { type: boolean }
+                    mailboxId: { type: string }
+                    userId: { type: string }
+      responses:
+        "202":
+          description: Started.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExportJob" } } }
+        "400": { description: "No scope or several." }
+        "403": { description: "Not an admin." }
+  /api/admin/exports/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getExport
+      summary: One export (admin)
+      responses:
+        "200":
+          description: The export, with the Drive file when done.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExportJob" } } }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown." }
+  /api/admin/audit:
+    get:
+      operationId: listMailAudit
+      summary: The Mail journal (admin)
+      description: |
+        Sign-ins to the mail server, access to a shared mailbox (members added, admins included), redirections to
+        an outside address, exports, send suspensions and their lifting, settings changes, a message released from
+        quarantine, a migration. Never subjects or bodies of private mail.
+      parameters:
+        - { name: type, in: query, schema: { type: string } }
+        - { name: actorId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Entries, latest first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AuditPage" } } }
+        "403": { description: "Not an admin." }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Health:
+      type: object
+      properties: { status: { const: ok }, app: { type: string } }
+    Urn:
+      type: string
+      pattern: "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    Address:
+      type: object
+      required: [address]
+      properties:
+        name: { type: [string, "null"] }
+        address: { type: string, format: email }
+        userId:
+          { type: [string, "null"], description: "The Tunako user, when the address is one of a member." }
+    MailConfig:
+      type: object
+      required: [maxAttachmentBytes, defaultQuotaBytes, clientAccess]
+      properties:
+        maxAttachmentBytes:
+          {
+            type: integer,
+            description: "Largest file attached as a copy; above it a file goes as a Drive link.",
+          }
+        defaultQuotaBytes: { type: integer }
+        primaryDomain: { type: string }
+        forbidExternalRedirect: { type: boolean }
+        clientAccess:
+          type: array
+          description: What a third-party client needs (MAIL-063).
+          items:
+            type: object
+            required: [protocol, host, port, security]
+            properties:
+              protocol: { enum: [imap, smtp, caldav, carddav] }
+              host: { type: string }
+              port: { type: integer }
+              security: { enum: [tls, starttls, https] }
+        bookingBaseUrl:
+          { type: string, format: uri, description: "Where public booking pages live, `<url>/rdv/<slug>`." }
+    Mailbox:
+      type: object
+      required: [id, urn, kind, name, address, usedBytes, quotaBytes, unreadCount, role]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        kind: { enum: [personal, shared] }
+        name: { type: string }
+        address: { type: string }
+        usedBytes: { type: integer, minimum: 0 }
+        quotaBytes: { type: integer, minimum: 0 }
+        unreadCount: { type: integer, minimum: 0 }
+        role: { enum: [owner, manager, member] }
+        folders: { type: array, items: { $ref: "#/components/schemas/Folder" } }
+    MailboxMember:
+      type: object
+      required: [subjectType, subjectId, role]
+      properties:
+        subjectType: { enum: [user, team] }
+        subjectId: { type: string }
+        role: { enum: [manager, member] }
+    Folder:
+      type: object
+      required: [id, name, role, unreadCount, totalCount]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role:
+          {
+            enum: [inbox, drafts, sent, archive, junk, trash, null],
+            description: "A system folder's role, null for the person's own.",
+          }
+        parentId: { type: [string, "null"] }
+        unreadCount: { type: integer, minimum: 0 }
+        totalCount: { type: integer, minimum: 0 }
+    ThreadSummary:
+      type: object
+      required: [id, mailboxId, subject, from, snippet, lastMessageAt, messageCount, unread]
+      properties:
+        id: { type: string }
+        mailboxId: { type: string }
+        urn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "Set once the thread was made citable.",
+          }
+        subject: { type: string }
+        from:
+          {
+            type: array,
+            items: { $ref: "#/components/schemas/Address" },
+            description: "Participants other than the mailbox, latest first.",
+          }
+        snippet: { type: string, maxLength: 200 }
+        lastMessageAt: { type: string, format: date-time }
+        messageCount: { type: integer, minimum: 1 }
+        unread: { type: boolean }
+        flagged: { type: boolean }
+        hasAttachment: { type: boolean }
+        folderIds: { type: array, items: { type: string } }
+    ThreadPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/ThreadSummary" } }
+        nextCursor: { type: [string, "null"] }
+    MailAttachment:
+      type: object
+      required: [id, name, size, mimeType, status]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        size: { type: integer }
+        mimeType: { type: string }
+        status:
+          {
+            enum: [saving, saved, blocked, failed],
+            description: "saved: it is in Drive (`fileUrn`). blocked: the filter found a virus, nothing was stored.",
+          }
+        fileUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "The Drive file, whose card gives the preview (MAIL-022) and the right to open.",
+          }
+    Message:
+      type: object
+      required: [id, threadId, mailboxId, subject, from, to, date, unread, attachments]
+      properties:
+        id: { type: string }
+        threadId: { type: string }
+        mailboxId: { type: string }
+        messageIdHeader: { type: string }
+        subject: { type: string }
+        from: { $ref: "#/components/schemas/Address" }
+        to: { type: array, items: { $ref: "#/components/schemas/Address" } }
+        cc: { type: array, items: { $ref: "#/components/schemas/Address" } }
+        bcc:
+          {
+            type: array,
+            items: { $ref: "#/components/schemas/Address" },
+            description: "Only on a message the caller sent.",
+          }
+        replyTo: { type: array, items: { $ref: "#/components/schemas/Address" } }
+        date: { type: string, format: date-time }
+        unread: { type: boolean }
+        flagged: { type: boolean }
+        bodyHtml: { type: [string, "null"], description: "Sanitised." }
+        bodyText: { type: [string, "null"] }
+        externalImagesBlocked: { type: boolean }
+        attachments: { type: array, items: { $ref: "#/components/schemas/MailAttachment" } }
+        spam:
+          {
+            type: object,
+            properties: { score: { type: number }, verdict: { enum: [ham, suspicious, spam] } },
+          }
+        sentBy:
+          {
+            type: [string, "null"],
+            description: "On a message sent from a shared mailbox: the user who sent it.",
+          }
+    Thread:
+      type: object
+      required: [id, mailboxId, subject, messages]
+      properties:
+        id: { type: string }
+        mailboxId: { type: string }
+        urn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        subject: { type: string }
+        messages: { type: array, items: { $ref: "#/components/schemas/Message" } }
+    ThreadAction:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        threadIds: { type: array, items: { type: string }, maxItems: 200 }
+        messageIds: { type: array, items: { type: string }, maxItems: 200 }
+        action: { enum: [archive, trash, delete, move, read, unread, flag, unflag, spam, notSpam] }
+        folderId: { type: string, description: "For `move`." }
+    DraftCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        identityId: { type: string, description: "Default: the caller's default identity." }
+        inReplyTo: { type: string, description: "Message id." }
+        mode: { enum: [reply, replyAll, forward] }
+        to: { type: array, items: { $ref: "#/components/schemas/Address" } }
+        subject: { type: string }
+        bodyHtml: { type: string }
+    DraftUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        identityId: { type: string }
+        to: { type: array, items: { $ref: "#/components/schemas/Address" } }
+        cc: { type: array, items: { $ref: "#/components/schemas/Address" } }
+        bcc: { type: array, items: { $ref: "#/components/schemas/Address" } }
+        subject: { type: string }
+        bodyHtml: { type: string, maxLength: 2000000 }
+    DraftAttachment:
+      type: object
+      required: [id, fileUrn, name, size, mode]
+      properties:
+        id: { type: string }
+        fileUrn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string }
+        size: { type: integer }
+        mode: { enum: [link, copy] }
+        autoLinked:
+          {
+            type: boolean,
+            description: "A copy was asked and the file is over the limit: it goes as a link.",
+          }
+        shareWarnings: { type: array, items: { $ref: "#/components/schemas/ShareWarning" } }
+    ShareWarning:
+      type: object
+      required: [address, reason]
+      properties:
+        address: { type: string }
+        userId: { type: [string, "null"] }
+        reason: { enum: [no-access, external-links-forbidden, drive-error] }
+    Draft:
+      type: object
+      required: [id, identityId, to, cc, bcc, subject, bodyHtml, attachments, updatedAt]
+      properties:
+        id: { type: string }
+        identityId: { type: string }
+        inReplyTo: { type: [string, "null"] }
+        to: { type: array, items: { $ref: "#/components/schemas/Address" } }
+        cc: { type: array, items: { $ref: "#/components/schemas/Address" } }
+        bcc: { type: array, items: { $ref: "#/components/schemas/Address" } }
+        subject: { type: string }
+        bodyHtml: { type: string }
+        attachments: { type: array, items: { $ref: "#/components/schemas/DraftAttachment" } }
+        updatedAt: { type: string, format: date-time }
+    SendResult:
+      type: object
+      required: [messageId, threadId, sentAt, shared]
+      properties:
+        messageId: { type: string }
+        threadId: { type: string }
+        sentAt: { type: string, format: date-time }
+        shared:
+          type: array
+          items:
+            type: object
+            required: [fileUrn, address, how]
+            properties:
+              fileUrn: { $ref: "#/components/schemas/Urn" }
+              address: { type: string }
+              how: { enum: [internal-right, external-link, copy, none] }
+        shareWarnings: { type: array, items: { $ref: "#/components/schemas/ShareWarning" } }
+    Identity:
+      type: object
+      required: [id, address, mailboxId, default]
+      properties:
+        id: { type: string }
+        address: { type: string }
+        name: { type: string }
+        mailboxId: { type: string }
+        default: { type: boolean }
+        signatureHtml: { type: string }
+        companySignatureHtml:
+          { type: string, readOnly: true, description: "Added by Mail under the personal signature." }
+    MySettings:
+      type: object
+      properties:
+        defaultIdentityId: { type: string }
+        view: { enum: [threads, list], default: threads }
+        externalImages: { enum: [ask, always, never], default: ask }
+        language: { type: string }
+    Condition:
+      type: object
+      required: [field, op, value]
+      properties:
+        field: { enum: [from, subject, to] }
+        op: { enum: [contains, notContains, equals] }
+        value: { type: string }
+    RuleInput:
+      type: object
+      required: [name, conditions, actions]
+      properties:
+        name: { type: string }
+        enabled: { type: boolean, default: true }
+        conditions: { type: array, items: { $ref: "#/components/schemas/Condition" }, minItems: 1 }
+        actions:
+          type: object
+          additionalProperties: false
+          properties:
+            moveToFolderId: { type: string }
+            markRead: { type: boolean }
+            redirectTo: { type: string, format: email }
+    Rule:
+      allOf:
+        - { $ref: "#/components/schemas/RuleInput" }
+        - type: object
+          required: [id, order]
+          properties:
+            id: { type: string }
+            order: { type: integer }
+            externalRedirect:
+              {
+                type: boolean,
+                readOnly: true,
+                description: "The redirect leaves the organization: it is in the admins' journal.",
+              }
+    AutoReply:
+      type: object
+      required: [enabled, subject, body]
+      properties:
+        enabled: { type: boolean }
+        from: { type: [string, "null"], format: date-time }
+        until: { type: [string, "null"], format: date-time }
+        subject: { type: string }
+        body: { type: string }
+        followLeave:
+          { type: boolean, default: true, description: "Switch on by itself for an approved leave." }
+        source: { enum: [manual, leave, departure], readOnly: true }
+    AppPassword:
+      type: object
+      required: [id, name, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { enum: [password, passkey] }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: [string, "null"], format: date-time }
+    AppPasswordCreated:
+      allOf:
+        - { $ref: "#/components/schemas/AppPassword" }
+        - type: object
+          required: [value]
+          properties: { value: { type: string, description: "Shown once." } }
+    SearchHit:
+      type: object
+      required: [id, type, title]
+      properties:
+        id: { type: string }
+        urn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        type: { enum: [mail, event, contact] }
+        title: { type: string }
+        excerpt: { type: string, maxLength: 280 }
+        date: { type: [string, "null"], format: date-time }
+    Share:
+      type: object
+      required: [subjectType, subjectId, role]
+      properties:
+        subjectType: { enum: [user, team, organization] }
+        subjectId: { type: string, description: "A user id, an ID group id, or the organization slug." }
+        role: { enum: [reader, editor] }
+    Calendar:
+      type: object
+      required: [id, urn, name, kind, role]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string }
+        kind: { enum: [personal, team, company, tasks, absences] }
+        color: { type: string }
+        role: { enum: [owner, editor, reader] }
+        readOnly: { type: boolean, description: "Mail writes it from other apps." }
+        ownerId: { type: [string, "null"] }
+    Attendee:
+      type: object
+      properties:
+        userId: { type: string }
+        email: { type: string, format: email }
+        name: { type: string }
+        response: { enum: [needs-action, accepted, declined, tentative], readOnly: true }
+        organizer: { type: boolean, readOnly: true }
+        optional: { type: boolean }
+    EventLink:
+      type: object
+      required: [id, urn, rel]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        rel: { enum: [attachment, notes, other] }
+        title: { type: string }
+        missingAccessUserIds:
+          { type: array, items: { type: string }, description: "Invitees who cannot open it." }
+    Recurrence:
+      type: object
+      required: [freq]
+      properties:
+        freq: { enum: [daily, weekly, monthly, yearly] }
+        interval: { type: integer, minimum: 1, default: 1 }
+        byDay: { type: array, items: { enum: [MO, TU, WE, TH, FR, SA, SU] } }
+        until: { type: [string, "null"], format: date-time }
+        count: { type: [integer, "null"], minimum: 1 }
+    Event:
+      type: object
+      required: [id, urn, calendarId, title, start, end, allDay, kind, attendees]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        calendarId: { type: string }
+        title: { type: string }
+        description: { type: [string, "null"] }
+        location: { type: [string, "null"] }
+        start: { type: string, description: "A date-time, or a date (YYYY-MM-DD) for an all-day event." }
+        end: { type: string }
+        allDay: { type: boolean }
+        timezone: { type: [string, "null"], examples: [Europe/Paris] }
+        occurrenceStart:
+          {
+            type: [string, "null"],
+            format: date-time,
+            description: "For an expanded occurrence of a series.",
+          }
+        recurrence: { oneOf: [{ $ref: "#/components/schemas/Recurrence" }, { type: "null" }] }
+        kind: { enum: [event, booking, task-due, absence] }
+        organizerId: { type: [string, "null"] }
+        attendees: { type: array, items: { $ref: "#/components/schemas/Attendee" } }
+        reminders:
+          { type: array, items: { type: integer, minimum: 0 }, description: "Minutes before the start." }
+        call:
+          {
+            oneOf:
+              [
+                { type: "null" },
+                {
+                  type: object,
+                  required: [callUrn, url],
+                  properties:
+                    { callUrn: { $ref: "#/components/schemas/Urn" }, url: { type: string, format: uri } },
+                },
+              ],
+          }
+        links: { type: array, items: { $ref: "#/components/schemas/EventLink" } }
+        sourceUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "On a task-due or absence event: the task or leave it comes from.",
+          }
+        busy:
+          {
+            type: boolean,
+            description: "Only on somebody else's event the caller has no right on: the block, nothing else.",
+          }
+        myResponse: { enum: [needs-action, accepted, declined, tentative, null] }
+        readOnly: { type: boolean }
+    EventInput:
+      type: object
+      additionalProperties: false
+      required: [calendarId, title, start, end]
+      properties:
+        calendarId: { type: string }
+        title: { type: string, minLength: 1 }
+        description: { type: string }
+        location: { type: string }
+        start: { type: string }
+        end: { type: string }
+        allDay: { type: boolean, default: false }
+        timezone: { type: string }
+        recurrence: { $ref: "#/components/schemas/Recurrence" }
+        attendees: { type: array, items: { $ref: "#/components/schemas/Attendee" } }
+        reminders: { type: array, items: { type: integer, minimum: 0 } }
+        sendInvites: { type: boolean, default: true }
+        withCall: { type: boolean, default: false, description: "Add a Chat call room at once." }
+    EventPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        calendarId: { type: string }
+        title: { type: string, minLength: 1 }
+        description: { type: [string, "null"] }
+        location: { type: [string, "null"] }
+        start: { type: string }
+        end: { type: string }
+        allDay: { type: boolean }
+        timezone: { type: string }
+        recurrence: { oneOf: [{ $ref: "#/components/schemas/Recurrence" }, { type: "null" }] }
+        attendees: { type: array, items: { $ref: "#/components/schemas/Attendee" } }
+        reminders: { type: array, items: { type: integer, minimum: 0 } }
+    Busy:
+      type: object
+      required: [attendee, status, blocks]
+      properties:
+        attendee: { $ref: "#/components/schemas/Attendee" }
+        status: { enum: [known, unknown] }
+        workingHours:
+          {
+            type: object,
+            properties: { start: { type: string }, end: { type: string }, timezone: { type: string } },
+          }
+        blocks:
+          type: array
+          items:
+            type: object
+            required: [start, end, state]
+            properties:
+              start: { type: string, format: date-time }
+              end: { type: string, format: date-time }
+              state: { enum: [busy, tentative, away] }
+    Suggestions:
+      type: object
+      required: [slots, ignored]
+      properties:
+        slots:
+          type: array
+          items:
+            type: object
+            required: [start, end, everyoneFree]
+            properties:
+              start: { type: string, format: date-time }
+              end: { type: string, format: date-time }
+              everyoneFree: { type: boolean }
+              note: { type: string, examples: [Pendant la pause de midi] }
+        ignored:
+          {
+            type: array,
+            items: { $ref: "#/components/schemas/Attendee" },
+            description: "Outside invitees, whose availability is unknown.",
+          }
+    AddressBook:
+      type: object
+      required: [id, urn, name, kind, role]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string }
+        kind: { enum: [personal, shared, directory, crm] }
+        role: { enum: [owner, editor, reader] }
+        contactCount: { type: integer }
+    ContactGroup:
+      type: object
+      required: [id, addressBookId, name, contactIds]
+      properties:
+        id: { type: string }
+        addressBookId: { type: string }
+        name: { type: string }
+        contactIds: { type: array, items: { type: string } }
+    ContactInput:
+      type: object
+      additionalProperties: false
+      properties:
+        addressBookId: { type: string }
+        name: { type: string }
+        emails:
+          {
+            type: array,
+            items:
+              {
+                type: object,
+                required: [address],
+                properties: { address: { type: string, format: email }, label: { type: string } },
+              },
+          }
+        phones:
+          {
+            type: array,
+            items:
+              {
+                type: object,
+                required: [number],
+                properties: { number: { type: string }, label: { type: string } },
+              },
+          }
+        organization: { type: string }
+        jobTitle: { type: string }
+        notes: { type: string }
+        source:
+          {
+            type: object,
+            additionalProperties: false,
+            required: [app, urn],
+            properties: { app: { type: string, examples: [crm] }, urn: { $ref: "#/components/schemas/Urn" } },
+          }
+    Contact:
+      allOf:
+        - { $ref: "#/components/schemas/ContactInput" }
+        - type: object
+          required: [id, addressBookId, name]
+          properties:
+            id: { type: string }
+            addressBookId: { type: string }
+            name: { type: string }
+            photoUrl: { type: [string, "null"] }
+    ContactPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Contact" } }
+        nextCursor: { type: [string, "null"] }
+    Suggestion:
+      type: object
+      required: [name, address, origin]
+      properties:
+        name: { type: string }
+        address: { type: string }
+        userId: { type: [string, "null"] }
+        origin: { enum: [contact, directory, drive-share, group] }
+    Window:
+      type: object
+      required: [day, start, end]
+      properties:
+        day: { enum: [mon, tue, wed, thu, fri, sat, sun] }
+        start: { type: string, pattern: "^\\d{2}:\\d{2}$" }
+        end: { type: string, pattern: "^\\d{2}:\\d{2}$" }
+    BookingPageInput:
+      type: object
+      properties:
+        name: { type: string, examples: [Premier rendez-vous] }
+        slug: { type: string, pattern: "^[a-z0-9-]{3,60}$" }
+        description: { type: string }
+        durationMinutes: { type: integer, enum: [15, 30, 45, 60, 90] }
+        bufferMinutes: { type: integer, enum: [0, 10, 15, 30], default: 0 }
+        maxPerDay: { type: [integer, "null"], minimum: 1 }
+        minNoticeHours: { type: integer, minimum: 0, default: 24 }
+        cancelUntilHours: { type: integer, minimum: 0, default: 24 }
+        allowClientChanges: { type: boolean, default: true }
+        windows: { type: array, items: { $ref: "#/components/schemas/Window" } }
+        timezone: { type: string }
+        calendarId:
+          { type: string, description: "Where the appointments land. Default: the host's personal calendar." }
+        createCrmContact: { type: boolean, default: false }
+        withCall:
+          {
+            type: boolean,
+            default: false,
+            description: "Add a Chat call room to each appointment (V2, MAIL-037: accepted, ignored until then).",
+          }
+        published: { type: boolean, default: false }
+    BookingPage:
+      allOf:
+        - { $ref: "#/components/schemas/BookingPageInput" }
+        - type: object
+          required: [id, name, slug, durationMinutes, windows, published, publicUrl, hostId]
+          properties:
+            id: { type: string }
+            hostId: { type: string }
+            publicUrl: { type: string, format: uri }
+            bookingsThisMonth: { type: integer }
+    Booking:
+      type: object
+      required: [id, bookingPageId, start, end, guestName, guestEmail, status]
+      properties:
+        id: { type: string }
+        bookingPageId: { type: string }
+        eventUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        guestName: { type: string }
+        guestEmail: { type: string }
+        note: { type: [string, "null"] }
+        status: { enum: [booked, cancelled, moved] }
+    BookingPageList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Booking" } }
+        nextCursor: { type: [string, "null"] }
+    PublicBookingPage:
+      type: object
+      required: [name, durationMinutes, hostName, companyName, timezone]
+      properties:
+        name: { type: string }
+        description: { type: [string, "null"] }
+        durationMinutes: { type: integer }
+        hostName: { type: string }
+        companyName: { type: string }
+        location: { type: [string, "null"] }
+        timezone: { type: string }
+        accentColor: { type: string }
+        logoUrl: { type: [string, "null"], format: uri }
+    Slot:
+      type: object
+      required: [start, end]
+      properties:
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+    PublicBooking:
+      type: object
+      required: [token, status, start, end, pageName, hostName, canChange]
+      properties:
+        token: { type: string, description: "The key of the three links of the confirmation mail." }
+        status: { enum: [booked, cancelled, moved] }
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        pageName: { type: string }
+        hostName: { type: string }
+        canChange: { type: boolean, description: "Still before the cancellation delay." }
+        slug: { type: string }
+    TransactionalMail:
+      type: object
+      additionalProperties: false
+      required: [from, to, subject, idempotencyKey]
+      properties:
+        from: { type: string, format: email }
+        replyTo: { type: string, format: email }
+        to: { type: array, items: { $ref: "#/components/schemas/Address" }, minItems: 1, maxItems: 50 }
+        cc: { type: array, items: { $ref: "#/components/schemas/Address" } }
+        bcc: { type: array, items: { $ref: "#/components/schemas/Address" } }
+        subject: { type: string }
+        html: { type: string }
+        text: { type: string }
+        attachments:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [fileUrn]
+            properties:
+              fileUrn: { $ref: "#/components/schemas/Urn" }
+              mode: { enum: [link, copy], default: link }
+        source:
+          {
+            type: object,
+            additionalProperties: false,
+            required: [app, urn],
+            properties: { app: { type: string }, urn: { $ref: "#/components/schemas/Urn" } },
+            description: "The object the mail is about (an invoice, a signature request).",
+          }
+        idempotencyKey: { type: string, maxLength: 128 }
+    TransactionalStatus:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string }
+        status: { enum: [queued, sending, sent, failed] }
+        queuedFor: { type: integer, minimum: 0, description: "Estimated seconds before it leaves." }
+        messageId: { type: [string, "null"] }
+        error: { type: [string, "null"] }
+    AdminSettings:
+      type: object
+      required: [defaultQuotaBytes, quotaAlertPercent, sendLimits, maxAttachmentBytes, departure]
+      properties:
+        defaultQuotaBytes: { type: integer, minimum: 1, examples: [26843545600] }
+        quotaAlertPercent: { type: integer, minimum: 50, maximum: 100, default: 90 }
+        sendLimits:
+          type: object
+          required: [minIntervalMs, perMinute]
+          properties:
+            minIntervalMs: { type: integer, minimum: 0, default: 500 }
+            perMinute: { type: integer, minimum: 1, default: 100 }
+        maxAttachmentBytes: { type: integer, minimum: 1 }
+        companySignatureHtml: { type: string }
+        antivirus: { type: boolean, default: true }
+        antispam: { type: boolean, default: true }
+        forbidExternalRedirect: { type: boolean, default: false }
+        departure:
+          type: object
+          required: [redirectDays, after, autoReply]
+          properties:
+            redirectDays: { enum: [60, 90] }
+            after: { enum: [archive, delete] }
+            autoReply: { type: boolean, default: true }
+        branding:
+          type: object
+          properties:
+            companyName: { type: string }
+            accentColor: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+            logoFileUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+    DnsRecord:
+      type: object
+      required: [type, name, value, kind, state]
+      properties:
+        kind: { enum: [spf, dkim, dmarc, verification] }
+        type: { enum: [TXT, CNAME, MX] }
+        name: { type: string }
+        value: { type: string, description: "What to publish." }
+        found: { type: [string, "null"], description: "What DNS answered at the last check." }
+        state: { enum: [valid, missing, invalid, weak, pending] }
+        checkedAt: { type: [string, "null"], format: date-time }
+        hint: { type: [string, "null"], examples: [À renforcer, la politique est none] }
+    MailDomain:
+      type: object
+      required: [name, verified, mailEnabled, primary]
+      properties:
+        name: { type: string }
+        verified: { type: boolean }
+        mailEnabled: { type: boolean }
+        primary: { type: boolean }
+        mailboxCount: { type: integer }
+        aliasCount: { type: integer }
+        listCount: { type: integer }
+        dns: { type: array, items: { $ref: "#/components/schemas/DnsRecord" } }
+    AdminMailbox:
+      type: object
+      required: [id, urn, kind, address, usedBytes, quotaBytes, state]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        kind: { enum: [personal, shared] }
+        address: { type: string }
+        userId: { type: [string, "null"] }
+        name: { type: string }
+        usedBytes: { type: integer }
+        quotaBytes: { type: integer }
+        customQuota: { type: boolean, description: "A size set for this box alone." }
+        state: { enum: [ok, near-full, full, send-suspended, departed] }
+    AdminMailboxPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/AdminMailbox" } }
+        nextCursor: { type: [string, "null"] }
+    AliasInput:
+      type: object
+      additionalProperties: false
+      required: [address, kind]
+      properties:
+        address: { type: string, format: email }
+        kind: { enum: [alias, list] }
+        targetMailboxIds:
+          { type: array, items: { type: string }, description: "For an alias: where it delivers." }
+        memberUserIds: { type: array, items: { type: string }, description: "For a list." }
+        teamId: { type: [string, "null"], description: "For a list: an ID group it follows." }
+        acceptExternal: { type: boolean, default: false }
+    Alias:
+      allOf:
+        - { $ref: "#/components/schemas/AliasInput" }
+        - type: object
+          required: [id]
+          properties:
+            id: { type: string }
+            memberCount: { type: integer }
+    SendSuspension:
+      type: object
+      required: [userId, since, reason]
+      properties:
+        userId: { type: string }
+        since: { type: string, format: date-time }
+        reason: { type: string, examples: ["118 messages in 60 seconds, limit 100"] }
+    QueueState:
+      type: object
+      required: [waiting, estimatedSeconds]
+      properties:
+        waiting: { type: integer, minimum: 0 }
+        oldestWaitingSeconds: { type: [integer, "null"] }
+        estimatedSeconds: { type: integer, minimum: 0 }
+        failedLastDay: { type: integer }
+    QuarantinePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, sender, subject, reason, receivedAt, recipient]
+            properties:
+              id: { type: string }
+              sender: { type: string }
+              recipient: { type: string }
+              subject: { type: string }
+              reason: { enum: [phishing, virus, spam] }
+              receivedAt: { type: string, format: date-time }
+        nextCursor: { type: [string, "null"] }
+    SenderRules:
+      type: object
+      required: [allow, block]
+      properties:
+        allow: { type: array, items: { type: string }, description: "Addresses or domains." }
+        block: { type: array, items: { type: string } }
+    Departure:
+      type: object
+      required: [userId, mailboxId, departedOn, redirectTo, redirectUntil, then]
+      properties:
+        userId: { type: string }
+        mailboxId: { type: string }
+        departedOn: { type: string, format: date }
+        redirectTo: { type: string, description: "User id." }
+        redirectUntil: { type: string, format: date }
+        then: { enum: [archive, delete] }
+        state: { enum: [redirecting, archived, deleted] }
+        archiveFileUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+    Migration:
+      type: object
+      required: [id, source, status, createdAt, mailboxes]
+      properties:
+        id: { type: string }
+        source: { enum: [exchange-online] }
+        status: { enum: [running, done, failed, partial] }
+        createdAt: { type: string, format: date-time }
+        progress: { type: number, minimum: 0, maximum: 1 }
+        mailboxes:
+          type: array
+          items:
+            type: object
+            required: [userId, status]
+            properties:
+              userId: { type: string }
+              status: { enum: [waiting, running, done, error] }
+              progress: { type: number }
+              messagesCopied: { type: integer }
+              messagesTotal: { type: integer }
+              parts: { type: array, items: { enum: [mail, calendar, contacts] } }
+              error: { type: [string, "null"] }
+    ExportJob:
+      type: object
+      required: [id, format, status]
+      properties:
+        id: { type: string }
+        format: { enum: [mbox, ics, vcf] }
+        status: { enum: [running, done, failed] }
+        fileUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        linkExpiresAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+    AuditPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, at, type, actorId]
+            properties:
+              id: { type: string }
+              at: { type: string, format: date-time }
+              type:
+                {
+                  type: string,
+                  examples:
+                    [
+                      mailbox.member.added,
+                      redirect.external,
+                      export.started,
+                      send.suspended,
+                      quarantine.released,
+                    ],
+                }
+              actorId: { type: string }
+              subject: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+              detail: { type: object, additionalProperties: true }
+        nextCursor: { type: [string, "null"] }

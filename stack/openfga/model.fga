@@ -11,18 +11,64 @@ type organization
     define hr: [user]
     define dpo: [user]
     define director: [user]
+# Chat. A channel is public when Chat writes the `org` tuple (every member of the organization may read it,
+# that is how the directory and the search see it) and private when there is none. `roster` is who joined or
+# was added: they may post and they get the notifications; Chat writes it on join, add, leave and removal.
+# `owner` runs the channel. `guest` is an external person (an ID account of kind guest) limited to this one
+# channel: Chat deletes the tuple when the account expires. `reader` is the organization's people who may
+# read the channel (the roster, the owner, everybody for a public channel): it is what Drive shares the
+# channel's files with, because a guest sees messages but never Drive. `member` stays what it always was,
+# "may read": the readers, a guest, or a direct tuple.
 type channel
   relations
     define org: [organization]
-    define member: [user] or member from org
+    define owner: [user]
+    define roster: [user]
+    define guest: [user]
+    define reader: roster or owner or member from org
+    define member: [user] or reader or guest
+    define poster: roster or owner or guest
 type message
   relations
     define channel: [channel]
     define viewer: member from channel
+# A direct message or a group of 1 to 8 people, end to end encrypted. The server knows who takes part (it
+# routes the ciphertext) and nothing else. There is no `message` object for it: a ciphertext has no card.
+type conversation
+  relations
+    define participant: [user]
+    define viewer: participant
+# A call, started from a channel, from a conversation, from a calendar event or on its own. An external guest
+# is not here: a guest's room link is a random token checked by Chat, and LiveKit's token ends with the call.
+type call
+  relations
+    define channel: [channel]
+    define conversation: [conversation]
+    define host: [user]
+    define invitee: [user]
+    define viewer: host or invitee or member from channel or participant from conversation
+# Tasks. A project is a board, a team list (kind team) or a personal list (kind personal: only an `owner`
+# tuple, nobody else). A group of ID gives a role to all its members; `organization#member` as reader is
+# what "visible to everyone" means in the settings.
+type project
+  relations
+    define owner: [user, team#member]
+    define editor: [user, team#member, organization#member]
+    define reader: [user, team#member, organization#member]
+    define can_admin: owner
+    define can_edit: owner or editor
+    define viewer: owner or editor or reader
+# `org` is the phase 0 relation (every member sees the task); Tasks no longer writes it. A task is seen by
+# the people on it and by whoever sees its project, so a task with no project is private to them.
 type task
   relations
     define org: [organization]
-    define viewer: member from org
+    define project: [project]
+    define creator: [user]
+    define assignee: [user]
+    define watcher: [user]
+    define viewer: member from org or viewer from project or creator or assignee or watcher
+    define can_edit: can_edit from project or creator or assignee
 # A team is an ID group. Automatic groups (origin people) and manual ones look the same here.
 type team
   relations
@@ -36,16 +82,16 @@ type folder
   relations
     define parent: [folder]
     define owner: [user]
-    define editor: [user, team#member, organization#member, organization#admin, organization#hr]
-    define reader: [user, team#member, organization#member, organization#hr]
+    define editor: [user, team#member, organization#member, organization#admin, organization#hr, channel#roster, space#can_edit, project#can_edit]
+    define reader: [user, team#member, organization#member, organization#hr, channel#reader, space#viewer, project#viewer, mailbox#viewer]
     define can_edit: owner or editor or can_edit from parent
     define viewer: owner or editor or reader or viewer from parent
 type file
   relations
     define parent: [folder]
     define owner: [user]
-    define editor: [user, team#member, organization#member, organization#admin, organization#hr]
-    define reader: [user, team#member, organization#member, organization#hr]
+    define editor: [user, team#member, organization#member, organization#admin, organization#hr, channel#roster, space#can_edit, project#can_edit]
+    define reader: [user, team#member, organization#member, organization#hr, channel#reader, space#viewer, project#viewer, mailbox#viewer]
     define can_edit: owner or editor or can_edit from parent
     define viewer: owner or editor or reader or viewer from parent
 # People. `viewer` is the directory card, open to the whole organization. The sections of a record each
@@ -67,3 +113,68 @@ type leave
     define employee: [employee]
     define viewer: person from employee or manager from employee or hr from org
     define approver: manager from employee or hr from org
+# Notes. A space is one per team (editor or reader given to the ID group), one for the company, one per
+# employee (owner only). Rights are by ID group, four levels: reader, commenter, editor, admin. A restricted
+# space is a space where Notes never writes `organization#member`: nobody outside the groups that were given
+# a right sees the space, its pages, its search results or the links that lead to it. The `owner` is the
+# person the admin screen shows as owner; they hold every right.
+type space
+  relations
+    define owner: [user]
+    define admin: [user, team#member, organization#admin]
+    define editor: [user, team#member, organization#member]
+    define commenter: [user, team#member, organization#member]
+    define reader: [user, team#member, organization#member]
+    define can_admin: owner or admin
+    define can_edit: can_admin or editor
+    define can_comment: can_edit or commenter
+    define viewer: can_comment or reader
+# A page has no right of its own in the MVP (NOT-017 is V2): it takes its space's. `author` is who made it
+# and is what a leaver's pages are reassigned from.
+type page
+  relations
+    define space: [space]
+    define author: [user]
+    define viewer: viewer from space
+    define can_comment: can_comment from space
+    define can_edit: can_edit from space
+    define can_admin: can_admin from space
+# Mail. A personal mailbox has an `owner`; a shared one (support@) has `manager`s (the person responsible and
+# the admin who set it up) and `member`s, users or ID groups. Nobody else reads a mailbox, an admin included:
+# an admin who needs a box adds themselves, and that is journaled.
+type mailbox
+  relations
+    define owner: [user]
+    define manager: [user, team#member]
+    define member: [user, team#member]
+    define can_manage: manager
+    define viewer: owner or manager or member
+# A mail thread has no tuple by default (a mailbox holds millions): Mail writes the `mailbox` tuple the first
+# time another app cites the thread (a card in Chat, a task made from it), through `POST /api/threads/{id}/reference`.
+type mailthread
+  relations
+    define mailbox: [mailbox]
+    define viewer: viewer from mailbox
+# A calendar is personal (owner), a team's or the company's (editor, reader by group), or one Mail keeps for
+# you ("Mes tâches", absences). Free/busy is not a right: any member sees when somebody is busy, never why.
+type calendar
+  relations
+    define owner: [user]
+    define editor: [user, team#member, organization#member]
+    define reader: [user, team#member, organization#member]
+    define can_edit: owner or editor
+    define viewer: owner or editor or reader
+type event
+  relations
+    define calendar: [calendar]
+    define organizer: [user]
+    define attendee: [user]
+    define viewer: viewer from calendar or organizer or attendee
+    define can_edit: can_edit from calendar or organizer
+type addressbook
+  relations
+    define owner: [user]
+    define editor: [user, team#member, organization#member]
+    define reader: [user, team#member, organization#member]
+    define can_edit: owner or editor
+    define viewer: owner or editor or reader

@@ -1,12 +1,70 @@
 openapi: 3.1.0
 info:
   title: Tunako Chat API
-  version: 0.1.0
+  version: 2026.12.3
   description: |
-    Channels and messages. A user only sees the channels they are a member of (OpenFGA `member`).
-    Posting a message extracts the URNs and known app URLs from the text into `refs` (rel `mentions`) and
-    emits `app.tunako.chat.message.created` through the outbox. The service also consumes
-    `app.tunako.tasks.task.completed` and posts a system message under the source message.
+    Channels, direct messages and groups, calls. Chat holds two very different things and the API keeps
+    them apart.
+
+    **Channels** (public or private) are plaintext: the server stores and reads the text, so channels have
+    threads, reactions, pins, search, mentions, retention and an admin who can see what is going on. A
+    **public** channel carries an `org` tuple in OpenFGA, so every member of the organization may read it and
+    find it in the directory; only the people who joined (`roster`) post and are notified. A **private**
+    channel has no `org` tuple and is visible to its roster only. An external **guest** is an ID account of
+    kind guest with a `guest` tuple on one channel and nothing else: no Drive, no internal card. Every user
+    also has one read-only channel of kind `system`, named "Tunako", where the other apps' notifications
+    arrive (a task assigned with a "Marquer comme fait" button, an expense to approve): it is plaintext on
+    purpose, so that an app can post a card and a button there.
+
+    **Conversations** (a direct message of 2 people, a group of 3 to 8) are end to end encrypted with MLS
+    (RFC 9420, ciphersuite `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, library `ts-mls`). Chat is only
+    the MLS **delivery service**: it keeps one credential per device (`/api/e2ee/devices`), the key packages
+    clients upload and that others claim one per device (`/api/e2ee/key-packages`), and relays what clients
+    send, handshakes (commit, proposal, welcome) and application messages, as opaque ciphertext per
+    conversation with a sequence number the server gives (`seq`). It never sees plaintext: no text, no
+    mention, no reaction, no card, no attachment name. So a conversation has no message URN, no search, no
+    thread API, no `message.created` event, no moderation and no export by an admin; what Chat can do is
+    route, count unread items by `kind`, delete a ciphertext on its sender's request, and apply a generic
+    retention. Safety numbers are computed on the devices from the credentials this API serves. Files sent
+    in a conversation stay in Drive, under Drive's rights. The admin sees the limits before encryption is
+    turned on and they never change (`/api/admin/settings` `e2ee`).
+
+    **Calls** use LiveKit, self-hosted next to Chat. Chat is the only party that mints LiveKit tokens: a
+    member gets one from `POST /api/calls/{id}/join`, an external guest from the room link
+    (`/api/public/calls/{token}`), whose access ends with the call and at the latest 24 hours after the link
+    was made. A call is started from a channel, a conversation, a calendar event of Mail (the room link goes
+    into the invitation) or on its own. The limit on participants is the engine's and the server's, which
+    the admin may lower. Recording and transcription are V2 and have no endpoint.
+
+    **Access** is OpenFGA: `channel` (`org`, `owner`, `roster`, `guest`, `reader`, `member`, `poster`),
+    `message` (`viewer` = `member` of its channel), `conversation` (`participant`) and `call`. "Member" below
+    means any signed-in member of the organization; "reader" means `member` of the channel (a public channel
+    is readable by everyone), "roster" means someone who joined it, "channel owner" the `owner`. An admin
+    (claim `role`) manages settings and may delete or archive any channel; being admin gives no right to
+    read a private channel or a conversation. Mentions are written `<@userId>` in the text. URNs and known
+    app URLs in the text become `refs` and cards. Mentioning a person who is not in a private channel
+    answers with `suggestAdd` and notifies nobody until the author confirms (T-008).
+
+    **Live updates** come from `GET /api/stream` (Server-Sent Events): small notices, never content, that
+    tell the browser what to re-fetch; the hub's `/api/live` does the same for every other app.
+
+    **Objects.** Every channel, message, conversation and call has a URN (`chat:channel`, `chat:message`,
+    `chat:conversation`, `chat:call`) and answers `GET /api/refs/describe`; a conversation card shows only
+    who takes part. `GET /api/threads` is the discussion about an object of any app (`threads.yaml`), and
+    comments on a task are messages of such a thread. `GET /api/todo` lists the mentions that wait for an
+    answer for more than 24 hours (CHAT-057).
+
+    **Events** (outbox): `app.tunako.chat.message.created` (channels only), `.channel.created`,
+    `.channel.archived` (archived or deleted; the Drive folder of a deleted channel is kept 90 days),
+    `.call.ended`, `.conversation.notified` (no content, for the unread counters and push), `.lifecycle.reported`
+    (arrival: the default channels of the team were joined; departure: the leaver left the private channels),
+    and `.deleted` for a message, a channel purged for good. Chat consumes `app.tunako.people.employee.joined`
+    (default channels, welcome message, the "Tunako" channel), `.team.changed` and `.left`,
+    `app.tunako.id.user.created` (the account of an invited guest exists) and `.disabled` (sessions closed, the
+    name shows "Ancien salarié", guests removed), `app.tunako.tasks.task.created | assigned | due.changed |
+    reminded | completed` and `.handover.completed` (cards under the source message, announcements in the
+    channel linked to a project, direct notifications with a button), and `app.tunako.mail.event.updated |
+    cancelled` (the call room of an event follows it).
 servers:
   - url: http://localhost:5101
 security:
@@ -23,88 +81,2136 @@ paths:
             description: Alive.,
             content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
           }
-  /api/refs/describe:
-    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
-  /api/channels:
+  /api/config:
     get:
-      operationId: listChannels
-      summary: Channels the user is a member of
+      operationId: getChatConfig
+      summary: What the web needs to know about Chat in this organization (any member)
+      description: |
+        The part of the admin settings every member may read, plus what depends on the caller. The apps that
+        run come from `/config.json`, not from here.
       responses:
         "200":
-          description: Channels.
+          description: The configuration.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ChatConfig" } } }
+        "401": { description: Missing or invalid token. }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/todo:
+    $ref: "todo.yaml#/paths/~1api~1todo"
+  /api/threads:
+    $ref: "threads.yaml#/paths/~1api~1threads"
+  /api/stream:
+    get:
+      operationId: stream
+      summary: Live notices for the signed-in user (Server-Sent Events)
+      description: |
+        One long-lived `text/event-stream`. Each message is a `StreamEvent`: what happened and where, never a
+        message body, a ciphertext or a name, so the browser re-fetches with the normal calls (which check
+        rights). Covers the channels the user reads, their conversations and calls, presence changes of the
+        people they talk to. Having a stream open is what makes a person `online` (and `away` when it was idle for 10
+        minutes). The browser sends `Last-Event-ID` after a cut and gets what
+        it missed, or `stream.reset` when too much happened and it must reload.
+      responses:
+        "200":
+          description: The stream.
+          content:
+            text/event-stream:
+              schema: { $ref: "#/components/schemas/StreamEvent" }
+        "401": { description: Missing or invalid token. }
+  /api/channels:
+    get:
+      operationId: listMyChannels
+      summary: The channels the user joined, plus their "Tunako" notification channel
+      description: |
+        What the sidebar shows: the channels where the caller is on the roster (or a guest), with unread and
+        mention counters, and the caller's `system` channel. A public channel the caller did not join is not
+        here (see the directory). Archived channels are included only with `archived=true`.
+      parameters:
+        - { name: archived, in: query, schema: { type: boolean, default: false } }
+      responses:
+        "200":
+          description: Channels, by name, the system channel first.
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/Channel" } }
-  /api/channels/{id}/messages:
-    parameters:
-      - { name: id, in: path, required: true, schema: { type: string }, description: Channel id (`general`). }
+    post:
+      operationId: createChannel
+      summary: Create a channel (who may is an admin setting)
+      description: |
+        The caller becomes the channel owner and joins. `channelCreation` in the admin settings says who may
+        create: everyone, team leads and admins, or admins only (403 otherwise). A public channel gets the
+        `org` tuple, a private one does not. Unless `createDriveFolder` is false and when Drive is enabled,
+        Chat makes a Drive folder for the files of the channel (readers `channel#reader`, editors
+        `channel#roster`) and returns its URN. `linkedProjectUrn` links a Tasks project: new tasks and due
+        date changes of the project are announced here (T-054). Tasks calls this endpoint itself, with the
+        project creator's token, when a project is made with a channel (TSK-08). Emits
+        `app.tunako.chat.channel.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChannelCreate" }
+      responses:
+        "201":
+          description: The channel.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Channel" } } }
+        "400":
+          {
+            description: "Invalid name (1 to 80 characters, no space, lower case) or too many members at once (500).",
+          }
+        "403": { description: "Channel creation is not open to the caller." }
+        "409": { description: "A channel with this name exists." }
+  /api/channel-directory:
     get:
-      operationId: listMessages
-      summary: Messages of a channel, oldest first
-      description: 403 when the user is not a member of the channel.
+      operationId: searchChannelDirectory
+      summary: Find a channel to join, or create one (any member)
+      description: |
+        Every public channel, and the private ones the caller is on (a private channel the caller is not on is
+        never listed, nor counted). Archived channels are left out.
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: Part of the name or the description. }
+        - { name: visibility, in: query, schema: { enum: [public, private] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
       responses:
         "200":
-          description: Messages.
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ChannelPage" } } }
+  /api/channels/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getChannel
+      summary: One channel (reader)
+      responses:
+        "200":
+          description: The channel.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Channel" } } }
+        "403":
+          { description: "Not allowed to read it (a private channel). Same answer whether or not it exists." }
+    patch:
+      operationId: updateChannel
+      summary: Rename, describe, archive or link a channel (channel owner, admin)
+      description: |
+        `archived: true` makes it read only for everyone (posting is refused, reading and search go on) and
+        publishes `app.tunako.chat.channel.archived` with `deleted` false; `false` takes it back.
+        `linkedProjectUrn: null` unlinks. Changing `visibility` is not possible: make another channel.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChannelPatch" }
+      responses:
+        "200":
+          description: The channel.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Channel" } } }
+        "400": { description: "Invalid value, or the channel is a system channel." }
+        "403": { description: "Not the owner or an admin." }
+        "409": { description: "Name already used." }
+    delete:
+      operationId: deleteChannel
+      summary: Delete a channel (channel owner, admin)
+      description: |
+        Messages disappear from the interface at once and the Drive folder of the channel is archived for 90
+        days before it is removed (T-046): Chat publishes `app.tunako.chat.channel.archived` with `deleted`
+        true, and after 90 days `app.tunako.chat.channel.deleted`. Written to the journal. A system channel
+        cannot be deleted.
+      responses:
+        "204": { description: "Deleted." }
+        "400": { description: "A system channel." }
+        "403": { description: "Not the owner or an admin." }
+  /api/channels/{id}/join:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: joinChannel
+      summary: Join a public channel (any member, idempotent)
+      description: Writes the `roster` tuple. A private channel can only be joined by being added (403). A guest cannot join.
+      responses:
+        "200":
+          description: The channel, now joined.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Channel" } } }
+        "403": { description: "Private channel, archived channel, or the caller is a guest." }
+  /api/channels/{id}/leave:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: leaveChannel
+      summary: Leave a channel (roster, idempotent)
+      description: |
+        Deletes the `roster` tuple. The last owner cannot leave while others remain (400): hand over first.
+        A private channel disappears from the caller's lists; a public one stays readable and in the directory.
+      responses:
+        "204": { description: "Left." }
+        "400": { description: "The caller is the only owner of a channel that has other members." }
+  /api/channels/{id}/members:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listChannelMembers
+      summary: The roster, the owners and the guests (reader)
+      responses:
+        "200":
+          description: Members, owners first. A leaver shows as `former` and no longer counts.
           content:
             application/json:
-              schema: { type: array, items: { $ref: "#/components/schemas/Message" } }
-        "403": { description: Not a member of the channel. }
-        "404": { description: Unknown channel. }
+              schema: { type: array, items: { $ref: "#/components/schemas/ChannelMember" } }
+        "403": { description: "Not allowed to read the channel." }
     post:
-      operationId: postMessage
-      summary: Post a message
+      operationId: addChannelMembers
+      summary: Add people or whole ID groups to a channel (channel owner, admin; roster for a public one)
+      description: |
+        Any member of a public channel's roster may add colleagues to it; a private channel needs its owner.
+        `teamIds` adds the current members of an ID group once (the channel does not follow the group). This is
+        also what answers a `suggestAdd` after a mention (CHAT-009): nothing is notified before it is called.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [text]
+              additionalProperties: false
               properties:
-                text:
+                userIds: { type: array, items: { type: string }, maxItems: 500 }
+                teamIds: { type: array, items: { type: string }, maxItems: 20 }
+      responses:
+        "200":
+          description: The roster after the change.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/ChannelMember" } }
+        "403": { description: "Not allowed." }
+        "404": { description: "Unknown user or group." }
+  /api/channels/{id}/members/{userId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: userId, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: setChannelMemberRole
+      summary: Make a member an owner of the channel, or not (channel owner, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [role]
+              properties: { role: { enum: [owner, member] } }
+      responses:
+        "200":
+          description: The member.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ChannelMember" } } }
+        "400": { description: "It would leave the channel with no owner." }
+        "403": { description: "Not allowed." }
+    delete:
+      operationId: removeChannelMember
+      summary: Remove somebody from a channel (channel owner, admin)
+      description: Deletes the `roster` (and `owner`) tuple. The person's messages stay.
+      responses:
+        "204": { description: "Removed." }
+        "403": { description: "Not allowed." }
+  /api/channels/{id}/guests:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listChannelGuests
+      summary: The external guests of a channel (channel owner, admin)
+      responses:
+        "200":
+          description: Guests, with their state.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/ChannelGuest" } }
+        "403": { description: "Not allowed." }
+    post:
+      operationId: inviteChannelGuest
+      summary: Invite an external person to one channel (channel owner, admin)
+      description: |
+        Only for a channel the admin allowed guests in (`guests.channelIds`), and for at most
+        `guests.maxDurationDays`. Nobody creates a guest in ID: the account comes from People. Chat asks People
+        for a record of type `guest` sponsored by the caller (the sponsor answers for the guest) and keeps the
+        invitation `pending` until ID announces the account (`app.tunako.id.user.created`, kind guest); then
+        it writes the `guest` tuple and mails the invitation. The account is disabled by ID at `expiresAt`
+        (`app.tunako.id.user.disabled`, reason expired): Chat deletes the tuple, the guest leaves the channel
+        and the admins are told in their To do list. There is no counter and no quota of guests unless the admin
+        set `guests.maxActive`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, name, days]
+              properties:
+                email: { type: string, format: email }
+                name: { type: string }
+                days:
                   {
-                    type: string,
-                    minLength: 1,
-                    description: "A mention is written <@userId>; Chat publishes the ids as `mentions` on the event.",
+                    type: integer,
+                    minimum: 1,
+                    maximum: 365,
+                    description: "How long the account lives, at most the admin's maximum.",
                   }
       responses:
         "201":
-          description: The created message.
+          description: The invitation.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ChannelGuest" } } }
+        "400": { description: "`days` is above the maximum." }
+        "403": { description: "Not the owner, or guests are not allowed in this channel." }
+        "409":
+          {
+            description: "The address is already a member or a guest here, or the admin's active-guest limit is reached.",
+          }
+  /api/channels/{id}/guests/{guestId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: guestId, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: revokeChannelGuest
+      summary: Remove a guest before the end of their access (channel owner, admin)
+      description: Deletes the `guest` tuple at once and asks People to end the record. Their messages stay under their name.
+      responses:
+        "204": { description: "Revoked." }
+        "403": { description: "Not allowed." }
+  /api/channels/{id}/messages:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listChannelMessages
+      summary: Messages of a channel, oldest first within the page (reader)
+      description: |
+        Top-level messages only; replies are read with `/api/messages/{id}/replies` and show as a counter.
+        `before` and `after` are message ids and page backwards and forwards from there; `around` returns the
+        page that contains a message (a search result, a pin, a link). With none of them, the latest page.
+      parameters:
+        - { name: before, in: query, schema: { type: string } }
+        - { name: after, in: query, schema: { type: string } }
+        - { name: around, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/MessagePage" } } }
+        "403": { description: "Not allowed to read the channel." }
+    post:
+      operationId: postChannelMessage
+      summary: Post a message, or a reply in a thread (poster)
+      description: |
+        `poster` is the roster, the owner or a guest; 403 for a reader who did not join, for an archived
+        channel and for the `system` channel. A reply sets `threadOf` to the id of the top-level message.
+        Attachments are Drive files the caller already uploaded to the channel folder (`driveFolderUrn`);
+        Chat checks that the caller may view each file and stores only its URN (T-002). `clientId` makes the
+        call idempotent: a retry with the same value returns the first message. Chat reads the text for
+        `<@userId>` mentions, `@canal` (`everyone`), URNs and known URLs (`refs`), publishes
+        `app.tunako.chat.message.created`, and answers `suggestAdd` with the mentioned people who are not
+        on a private channel. A guest's text may not carry internal URNs (they are stripped from `refs`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MessageCreate" }
+      responses:
+        "201":
+          description: The message.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PostedMessage" } } }
+        "400":
+          {
+            description: "Empty text and no attachment, text over 10000 characters, or `threadOf` is itself a reply.",
+          }
+        "403": { description: "Not allowed to post." }
+        "404": { description: "Unknown thread root, or an attached file the caller may not view." }
+  /api/channels/{id}/read-marker:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setChannelReadMarker
+      summary: Move the read marker of the caller (roster)
+      description: |
+        Everything up to and including `messageId` is read. Pointing at an older message marks the later ones
+        unread ("marquer comme non lu", CHAT-011); `null` marks the whole channel unread. Mentions at or below
+        the marker stop counting.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [messageId]
+              properties: { messageId: { type: [string, "null"] } }
+      responses:
+        "200":
+          description: The new counters.
+          content: { application/json: { schema: { $ref: "#/components/schemas/UnreadCounters" } } }
+  /api/channels/{id}/pins:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listPins
+      summary: The pinned messages of a channel, latest pin first (reader)
+      responses:
+        "200":
+          description: Pinned messages.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Message" } } } }
+        "403": { description: "Not allowed to read the channel." }
+  /api/channels/{id}/pins/{messageId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: messageId, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: pinMessage
+      summary: Pin a message (roster of a public channel, owner of a private one; idempotent)
+      responses:
+        "204": { description: "Pinned." }
+        "403": { description: "Not allowed." }
+        "404": { description: "The message is not in this channel." }
+    delete:
+      operationId: unpinMessage
+      summary: Unpin a message (same right)
+      responses:
+        "204": { description: "Unpinned." }
+        "403": { description: "Not allowed." }
+  /api/channels/{id}/files:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listChannelFiles
+      summary: 'The "Fichiers" tab: files shared in the channel (reader)'
+      description: |
+        The Drive files attached to the channel's messages, newest first, with the message they came from.
+        Only the URN and the message are Chat's; name, size, preview and the right to open come from Drive's
+        card (`/api/refs/describe` on Drive), so a file the caller may not view shows as restricted and a
+        quarantined or deleted one as such (C-094, C-112).
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ChannelFilePage" } } }
+        "403": { description: "Not allowed to read the channel." }
+  /api/channels/{id}/notification-level:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setChannelNotificationLevel
+      summary: How much the caller wants to hear from one channel (roster)
+      description: Same value as `channels[id]` in `/api/me/notification-settings`, for the bell on the channel header.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [level]
+              properties: { level: { $ref: "#/components/schemas/NotificationLevel" } }
+      responses:
+        "204": { description: "Saved." }
+        "403": { description: "Not on the roster." }
+  /api/messages/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getMessage
+      summary: One channel message (reader of its channel)
+      responses:
+        "200":
+          description: The message.
           content: { application/json: { schema: { $ref: "#/components/schemas/Message" } } }
-        "403": { description: Not a member of the channel. }
+        "403": { description: "Not allowed to read the channel. Same answer whether or not it exists." }
+    patch:
+      operationId: editMessage
+      summary: Edit the text of one's own message
+      description: |
+        Only the author, and only the text. The message shows "modifié" (`editedAt`); the previous text is
+        not kept. Mentions and references are read again and a person newly mentioned is notified.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties: { text: { type: string, minLength: 1, maxLength: 10000 } }
+      responses:
+        "200":
+          description: The message.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PostedMessage" } } }
+        "403": { description: "Not the author." }
+    delete:
+      operationId: deleteMessage
+      summary: Delete a message (its author, a channel owner, an admin)
+      description: |
+        The text is erased; a thread keeps its replies under a "message supprimé" line. Written to the
+        journal with the actor, never the text. Emits `app.tunako.chat.message.deleted` (the open convention),
+        which removes it from the hub's search.
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not allowed." }
+  /api/messages/{id}/replies:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listReplies
+      summary: The thread of a message, oldest first (reader of its channel)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
+        - { name: after, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The root message and its replies.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ThreadView" } } }
+        "403": { description: "Not allowed to read the channel." }
+  /api/messages/{id}/reactions/{emoji}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - {
+          name: emoji,
+          in: path,
+          required: true,
+          schema: { type: string, maxLength: 64 },
+          description: "The emoji itself, URL-encoded (a shortcode `:tada:` is also accepted). Custom company emoji are V2.",
+        }
+    put:
+      operationId: addReaction
+      summary: React to a message (roster; idempotent)
+      responses:
+        "200":
+          description: The reactions of the message after the change.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Reaction" } } },
+            }
+        "403": { description: "Not on the roster, or the channel is archived." }
+    delete:
+      operationId: removeReaction
+      summary: Take one's reaction back
+      responses:
+        "200":
+          description: The reactions of the message after the change.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Reaction" } } },
+            }
+  /api/my/threads:
+    get:
+      operationId: listMyThreads
+      summary: '"Mes fils": the threads the caller started or answered in'
+      description: Latest activity first, with the number of replies the caller has not read.
+      parameters:
+        - {
+            name: unread,
+            in: query,
+            schema: { type: boolean },
+            description: Only the threads with something new.,
+          }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/MyThreadPage" } } }
+  /api/my/mentions:
+    get:
+      operationId: listMyMentions
+      summary: Messages that mention the caller (channels, threads)
+      description: |
+        By default only the ones still waiting (`handled` false), oldest wait first. A mention without an
+        answer after 24 hours is also an item of `GET /api/todo` (CHAT-057, T-050). A mention of `@canal` counts
+        for members whose level for the channel is `all` or `mentions`.
+      parameters:
+        - { name: handled, in: query, schema: { type: boolean, default: false } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/MentionPage" } } }
+  /api/my/mentions/{messageId}/handled:
+    parameters:
+      - { name: messageId, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: markMentionHandled
+      summary: '"Marquer comme traité" (idempotent)'
+      description: Replying in the thread also marks it handled. The mention leaves the To do list.
+      responses:
+        "204": { description: "Handled." }
+        "404": { description: "The caller is not mentioned in this message." }
+  /api/search/messages:
+    get:
+      operationId: searchMessages
+      summary: Search the messages of the channels the caller may read
+      description: |
+        Words, author, channel, date, "has a file". Results are limited to channels the caller can read
+        (OpenFGA `member`) and each hit is checked. **Conversations are never searched here**: they are
+        end to end encrypted, so they are not in this answer and not in Home's search; they are searched on the
+        device, in the history it holds (CHAT-078). The hub also indexes channel messages for the unified
+        search from `message.created`; this call is the one with filters. Home's federated search calls it too
+        (O-083).
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: authorId, in: query, schema: { type: string } }
+        - { name: channelId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: hasFile, in: query, schema: { type: boolean } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Hits, best first, grouped by the caller with `channelId`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SearchPage" } } }
+  /api/me/status:
+    get:
+      operationId: getMyStatus
+      summary: The caller's presence and status message
+      responses:
+        "200":
+          description: The status.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Status" } } }
+    put:
+      operationId: setMyStatus
+      summary: Set presence and status message
+      description: |
+        `online`, `away` (also set by itself after 10 minutes without activity, and undone by activity) or
+        `dnd` (no push, no sound; calls still ring unless the caller chose otherwise). `text` is free, shown in
+        the conversation list and the profile; `clearAt` empties it at that time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StatusUpdate" }
+      responses:
+        "200":
+          description: The status.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Status" } } }
+  /api/presence:
+    get:
+      operationId: getPresence
+      summary: Presence of some people
+      description: Up to 100 ids. The status text is public to the organization; a person on leave shows `away` (the "en congés" automatic status is V2).
+      parameters:
+        - {
+            name: userIds,
+            in: query,
+            required: true,
+            schema: { type: array, items: { type: string }, maxItems: 100 },
+            style: form,
+            explode: false,
+          }
+      responses:
+        "200":
+          description: One entry per known user.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Presence" } } },
+            }
+  /api/me/notification-settings:
+    get:
+      operationId: getNotificationSettings
+      summary: The caller's notification choices
+      responses:
+        "200":
+          description: The settings.
+          content: { application/json: { schema: { $ref: "#/components/schemas/NotificationSettings" } } }
+    put:
+      operationId: setNotificationSettings
+      summary: Replace the caller's notification choices
+      description: |
+        The level per channel (`all`, `mentions`, `none`) and quiet hours (no push and no sound; messages stay
+        in the lists). Direct messages and groups are always notified, and their notification never carries
+        content: the text is "Nouveau message chiffré". The same preferences are read by Home for the bell and
+        the push; "ne pas déranger" synchronised with Home is V2.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotificationSettings" }
+      responses:
+        "200":
+          description: The settings.
+          content: { application/json: { schema: { $ref: "#/components/schemas/NotificationSettings" } } }
+        "400": { description: "Unknown channel, or an invalid time." }
+  /api/notifications:
+    post:
+      operationId: postNotification
+      summary: Post a card with buttons in somebody's "Tunako" channel (service account)
+      description: |
+        For the apps that notify through Chat and have no event Chat reads: Expenses (a report to approve, with
+        "Approuver" and "Refuser", O-133; a receipt to retake, O-157), and later the CRM, Invoicerr and Devices
+        alerts. Tasks does not use it: Chat consumes its events (`tasks.task.assigned`, `.reminded`,
+        `.handover.completed`) and builds the same kind of message itself. The caller is an ID service account with
+        the app role `chat:notifier`. The message is of kind `notification` in the recipient's `system` channel,
+        unread, and notifies according to their settings for that channel. `cards` are URNs shown as cards
+        (checked for the recipient when displayed, like any card); `actions` are buttons the browser calls on
+        the named app with the recipient's own token, so the rules of that app apply, not Chat's. `dedupeKey`
+        makes a retry post once, per calling app. When Chat is not enabled the caller falls back to Home's bell
+        or a mail (the apps check `enabled` in `/config.json`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotificationCreate" }
+      responses:
+        "201":
+          description: The message.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Message" } } }
+        "200":
+          {
+            description: "`dedupeKey` was already used: the first message.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Message" } } },
+          }
+        "400": { description: "No text and no card." }
+        "403": { description: "Not a service account with `chat:notifier`." }
+        "404": { description: "Unknown or disabled recipient." }
+  /api/calls:
+    post:
+      operationId: startCall
+      summary: Start a call, or return the one already running there (any member)
+      description: |
+        Exactly one of `channelId`, `conversationId`, `eventUrn` or `title` (a room of its own). The caller
+        must read the channel, take part in the conversation, or see the Mail event (OpenFGA `event:<id>#viewer`),
+        and becomes the host. A second start for a channel or a conversation with a call running returns that
+        call (200), so a call is one room. For a conversation, the other participants are rung through
+        `GET /api/stream` (`call.ringing`) and push. `eventUrn` is how Mail adds the room to an invitation
+        (T-016): the web calls this and then `POST /api/events/{id}/call` on Mail, or Mail does it with the
+        caller's token. The call has no end time, it ends when the last participant leaves, the host ends it,
+        or a guest link reaches its 24 hour limit. 409 `server-busy` when LiveKit says it has no capacity left for another room. Recording is V2.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CallCreate" }
+      responses:
+        "200":
+          {
+            description: "A call was already running there.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Call" } } },
+          }
+        "201":
+          {
+            description: "The call, started.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Call" } } },
+          }
+        "400": { description: "None or several of the four targets." }
+        "403":
+          {
+            description: "The caller may not read the channel, take part in the conversation or see the event.",
+          }
+  /api/calls/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getCall
+      summary: One call, with who is in it now (viewer of the call)
+      responses:
+        "200":
+          description: The call.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Call" } } }
+        "403": { description: "Not allowed. Same answer whether or not it exists." }
+  /api/calls/{id}/join:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: joinCall
+      summary: Get a LiveKit token for a call (viewer of the call)
+      description: |
+        Returns the LiveKit WebSocket URL and a short-lived signed token for the call's room, with the
+        caller's user id as identity and the rights to publish audio, video and screen. The server counts
+        participants: 409 `call-full` when the limit is reached. Joining twice with the same user replaces the
+        first connection. The token lives for the call, at most 24 hours.
+      responses:
+        "200":
+          description: Where to connect, and how.
+          content: { application/json: { schema: { $ref: "#/components/schemas/CallJoin" } } }
+        "403": { description: "Not allowed." }
+        "409": { description: "The call is over (`call-ended`) or full (`call-full`)." }
+  /api/calls/{id}/end:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: endCall
+      summary: End a call for everybody (host, channel owner, admin)
+      description: |
+        Removes everyone from the LiveKit room and publishes `app.tunako.chat.call.ended`. Chat then posts the
+        summary (duration, participants) in the channel, or in the conversation as a message of the
+        "Tunako" kind that carries no text of the conversation (T-015). Leaving is not ending: when the last
+        participant leaves, LiveKit's webhook ends the call too.
+      responses:
+        "200":
+          description: The ended call, with `endedAt` and `durationSeconds`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Call" } } }
+        "403": { description: "Not the host, a channel owner or an admin." }
+  /api/calls/{id}/guest-link:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: createCallGuestLink
+      summary: Make (or replace) the room link for people outside the organization (host)
+      description: |
+        The link is `<chat url>/call/<token>`, opaque and unguessable. Whoever has it can join this call
+        only, through `/api/public/calls/{token}`, with no account, until the call ends and at the latest 24 hours
+        after the link was made. Making a new link revokes the previous one. Guests in the call are named by what
+        they type, and listed as guests. The host can remove a guest from the call in LiveKit's room
+        controls; there is no waiting room in the MVP (V2).
+      responses:
+        "201":
+          description: The link.
+          content: { application/json: { schema: { $ref: "#/components/schemas/GuestLink" } } }
+        "403": { description: "Not the host." }
+        "409": { description: "The call is over." }
+    delete:
+      operationId: revokeCallGuestLink
+      summary: Revoke the room link (host)
+      description: Guests already in the call are disconnected.
+      responses:
+        "204": { description: "Revoked." }
+        "403": { description: "Not the host." }
+  /api/public/calls/{token}:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getPublicCall
+      summary: What the guest sees before entering (no sign-in)
+      description: |
+        Title, organizer, when it started and the names of the people already in. Nothing else of the
+        organization. 410 once the call is over or the 24 hours are gone; 404 for an unknown or revoked token
+        (the same answer, so a token cannot be probed). Rate limited by address.
+      security: []
+      responses:
+        "200":
+          description: The invitation.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PublicCall" } } }
+        "404": { description: "Unknown or revoked link." }
+        "410": { description: "The call is over or the link expired." }
+        "429": { description: "Too many attempts." }
+  /api/public/calls/{token}/join:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: joinCallAsGuest
+      summary: Join as a guest (no sign-in)
+      description: |
+        Same answer as `join`, for an identity `guest:<random>` with the name the guest gave. The LiveKit token
+        expires with the call and at the latest at the link's expiry, so the access ends by itself (CHAT-034). A
+        guest cannot publish to anything but the room, and sees no chat, no card and no link of the
+        organization (the room's own "chat d'appel" is LiveKit data and ends with the room).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties: { name: { type: string, minLength: 1, maxLength: 80 } }
+      responses:
+        "200":
+          description: Where to connect, and how.
+          content: { application/json: { schema: { $ref: "#/components/schemas/CallJoin" } } }
+        "404": { description: "Unknown or revoked link." }
+        "409": { description: "The call is full." }
+        "410": { description: "The call is over or the link expired." }
+        "429": { description: "Too many attempts." }
+  /api/livekit/webhook:
+    post:
+      operationId: livekitWebhook
+      summary: LiveKit tells Chat who joined and left (LiveKit only)
+      description: |
+        Called by the LiveKit server, signed with the shared API secret (`Authorization` header, a JWT whose
+        hash covers the body). Chat keeps participants and durations from it, ends the call when the room is
+        empty and publishes `app.tunako.chat.call.ended`. Not for browsers.
+      security: [{ livekit: [] }]
+      requestBody:
+        required: true
+        content:
+          application/webhook+json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: "Taken in." }
+        "401": { description: "Bad signature." }
+  /api/e2ee/status:
+    get:
+      operationId: getE2eeStatus
+      summary: Is the caller set up for encrypted conversations
+      description: |
+        `enrolled` is true when the caller has an active device and a recovery key. The first screen of an
+        encrypted conversation, and the admin's import report (`/api/admin/e2ee/enrolment`), read this.
+      responses:
+        "200":
+          description: The state.
+          content: { application/json: { schema: { $ref: "#/components/schemas/E2eeStatus" } } }
+  /api/e2ee/devices:
+    get:
+      operationId: listMyDevices
+      summary: The caller's devices (CHAT-076)
+      responses:
+        "200":
+          description: Devices, current first; revoked ones last, for the record.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Device" } } } }
+    post:
+      operationId: enrolDevice
+      summary: Enrol this device
+      description: |
+        The client made a signature key pair and an MLS credential (a basic credential naming
+        `<userId>/<deviceId>` is what clients check); it sends the public parts. Chat binds them to the
+        authenticated user, which is what other devices trust: a client that wants more compares the safety
+        number out of band. A user may have several devices; at most 10 active (409 beyond). Returns the device
+        id, which is part of the credential.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceCreate" }
+      responses:
+        "201":
+          description: The device.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Device" } } }
+        "400": { description: "Wrong ciphersuite or malformed key." }
+        "409": { description: "Too many active devices." }
+  /api/e2ee/devices/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: revokeDevice
+      summary: Revoke one of the caller's devices
+      description: |
+        Its key packages are deleted, its welcomes dropped and the server stops delivering conversation
+        items to it. The other devices of the conversations it was in remove it with a commit (a client duty:
+        the server cannot do it, it cannot read the group). An admin cannot revoke a person's device.
+      responses:
+        "204": { description: "Revoked." }
+        "404": { description: "Not the caller's device." }
+  /api/e2ee/devices/{id}/key-packages:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: countKeyPackages
+      summary: How many unused key packages a device has left
+      description: A client uploads more when the count drops below 10.
+      responses:
+        "200":
+          description: The count.
+          content: { application/json: { schema: { $ref: "#/components/schemas/KeyPackageCount" } } }
+        "404": { description: "Not the caller's device." }
+    post:
+      operationId: uploadKeyPackages
+      summary: Upload key packages for a device
+      description: |
+        Up to 100 at once, each an MLS KeyPackage (opaque to the server; it checks the ciphersuite and
+        the lifetime in the header, nothing else). One may be flagged `lastResort`: it is served when
+        no other is left and is never consumed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [keyPackages]
+              properties:
+                keyPackages:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { $ref: "#/components/schemas/KeyPackageUpload" }
+      responses:
+        "200":
+          description: The count after the upload.
+          content: { application/json: { schema: { $ref: "#/components/schemas/KeyPackageCount" } } }
+        "404": { description: "Not the caller's device." }
+  /api/e2ee/key-packages/claim:
+    post:
+      operationId: claimKeyPackages
+      summary: Take one key package for each device of some people, to add them to a group
+      description: |
+        For each user, one unused package per active device (the `lastResort` one if none), consumed at once so
+        two creators never get the same one. Users with no device are listed in `missing`: they have not set up
+        encryption, so they cannot be added (the client says so). The caller must be allowed to talk to them: any
+        member of the organization is.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [userIds]
+              properties: { userIds: { type: array, items: { type: string }, minItems: 1, maxItems: 8 } }
+      responses:
+        "200":
+          description: The packages.
+          content: { application/json: { schema: { $ref: "#/components/schemas/KeyPackageClaim" } } }
+  /api/e2ee/users/{userId}/devices:
+    parameters:
+      - { name: userId, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listUserDevices
+      summary: The active devices of somebody (credential and fingerprint only)
+      description: What a client needs to compute and show the safety number of a correspondent, and to check a credential it meets in a group.
+      responses:
+        "200":
+          description: Devices.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/PublicDevice" } } },
+            }
+  /api/e2ee/recovery:
+    get:
+      operationId: getRecovery
+      summary: The caller's encrypted recovery bundle (CHAT-077)
+      description: |
+        An opaque blob the client built and encrypted with the recovery key, which the person was shown once and
+        which the server never had. A new device reads it, the person types the key, and the client restores
+        its history keys. When none was stored, `configured` is false.
+      responses:
+        "200":
+          description: The bundle.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Recovery" } } }
+    put:
+      operationId: setRecovery
+      summary: Store a new recovery bundle, replacing the old one
+      description: |
+        "Afficher une nouvelle clé" is this call: the old key stops working because its bundle is gone. The
+        admin cannot read or reset it. If the person loses the key and every device, the encrypted history is
+        lost; only the person's own devices can start over.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [blob]
+              properties: { blob: { $ref: "#/components/schemas/Opaque" } }
+      responses:
+        "200":
+          description: Stored.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Recovery" } } }
+        "413": { description: "Over 1 MB." }
+  /api/e2ee/welcomes:
+    get:
+      operationId: listWelcomes
+      summary: Welcome messages waiting for a device
+      description: |
+        A welcome is how a new member's device learns a group. Chat keeps it, encrypted for that device, until
+        the device deletes it. Poll when the stream says `welcome.available`.
+      parameters:
+        - { name: deviceId, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Welcomes, oldest first.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Welcome" } } } }
+        "404": { description: "Not the caller's device." }
+  /api/e2ee/welcomes/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: deleteWelcome
+      summary: Delete a welcome once it was used
+      responses:
+        "204": { description: "Deleted." }
+        "404": { description: "Not the caller's welcome." }
+  /api/conversations:
+    get:
+      operationId: listConversations
+      summary: The caller's direct messages and groups
+      description: |
+        With the sequence numbers a client needs to sync (`lastSeq`) and the unread count (application items
+        after `readSeq`; reactions and edits are application items too, so the count may over-count: the
+        server cannot tell). No name, no preview: the client builds both from what it decrypted.
+      responses:
+        "200":
+          description: Conversations, latest activity first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/Conversation" } } },
+            }
+    post:
+      operationId: createConversation
+      summary: Start a direct message or a group (2 to 8 people including the caller)
+      description: |
+        `participantIds` are the others (1 to 7). For exactly one other person the existing direct message is
+        returned (200) instead of a second one. The creator first claimed key packages
+        (`/api/e2ee/key-packages/claim`), made the MLS group locally with `groupId` as its id, and sends the
+        first commit and the welcomes with `POST .../items`; until that commit is accepted the conversation is
+        `pending` and only the creator sees it. Writes the `participant` tuples. 409 when somebody has no
+        device (the same list as `missing`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConversationCreate" }
+      responses:
+        "200":
+          {
+            description: "The existing direct message.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Conversation" } } },
+          }
+        "201":
+          {
+            description: "The conversation.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Conversation" } } },
+          }
+        "400": { description: "More than 7 others, the caller listed, or a duplicate." }
+        "409":
+          {
+            description: "Somebody has not set up encryption.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/MissingDevices" } } },
+          }
+  /api/conversations/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getConversation
+      summary: One conversation (participant)
+      responses:
+        "200":
+          description: The conversation.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Conversation" } } }
+        "403": { description: "Not a participant. Same answer whether or not it exists." }
+  /api/conversations/{id}/items:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listConversationItems
+      summary: Items of a conversation after a sequence number, in order (participant)
+      description: |
+        Handshakes and application messages interleaved, as ciphertext, in `seq` order: a client replays
+        them to rebuild its state. A device only receives items from the epoch at which it joined. Deleted
+        items come back as tombstones (`deleted` true, no payload) so numbering has no hole.
+      parameters:
+        - { name: afterSeq, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        "200":
+          description: Items.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ItemPage" } } }
+        "403": { description: "Not a participant." }
+    post:
+      operationId: postConversationItem
+      summary: Send an MLS message to the group (participant)
+      description: |
+        `kind` `application` is a message (text, reaction, edit, delete marker, card: all inside the
+        ciphertext). `commit` and `proposal` change the group. A `commit` must be for the next epoch
+        (current + 1): 409 `epoch-conflict` otherwise, and the client fetches the latest items, rebases and
+        retries. When a commit adds or removes people, the client lists them in `addUserIds` and
+        `removeUserIds` (the server cannot read it, so it trusts the declaration of a member and checks it
+        against the 8-person limit), and puts the encrypted welcome of each new device in `welcomes`. Chat
+        then updates the `participant` tuples and keeps the welcomes. `clientId` makes the call idempotent.
+        Publishes `app.tunako.chat.conversation.notified` for an `application` item (no content), for the
+        counters and the push.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ItemPost" }
+      responses:
+        "201":
+          description: Accepted, with the sequence number.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Item" } } }
+        "400": { description: "Payload over 256 KB, or more than 8 participants." }
+        "403": { description: "Not a participant, or the sending device is revoked or not the caller's." }
+        "409": { description: "`epoch-conflict`: fetch and retry." }
+  /api/conversations/{id}/items/{seq}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: seq, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    delete:
+      operationId: deleteConversationItem
+      summary: Delete one's own message for everybody (its sender)
+      description: |
+        Erases the ciphertext and leaves a tombstone; devices that already decrypted it keep it until their
+        client applies the delete marker the sender also sends as an application message. The journal records
+        the event (who, which conversation, when), never a content (CHAT-006).
+      responses:
+        "204": { description: "Erased." }
+        "403": { description: "Not the sender." }
+        "404": { description: "Unknown item." }
+  /api/conversations/{id}/read:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setConversationRead
+      summary: Mark a conversation read up to a sequence number (participant)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [seq]
+              properties: { seq: { type: integer, minimum: 0 } }
+      responses:
+        "200":
+          description: The conversation, with its new unread count.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Conversation" } } }
+        "403": { description: "Not a participant." }
+  /api/admin/settings:
+    get:
+      operationId: getChatAdminSettings
+      summary: The Chat settings (admin)
+      responses:
+        "200":
+          description: The settings, with the read-only call capacity estimated from the server.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setChatAdminSettings
+      summary: Change the Chat settings (admin)
+      description: |
+        Who may create channels, the guest rules (maximum lifetime, channels guests may be added to, an optional
+        cap of active guests that is off by default: guests are counted in no licence), the lowest cap on call
+        participants (empty means the whole capacity the engine and the server allow). A lower guest duration
+        does not shorten accounts that exist. Written to the journal. `e2ee` and `calls.capacityEstimate` are
+        read only: the end to end limits are the same for everyone and do not change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminSettings" }
+      responses:
+        "200":
+          description: The saved settings.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "400": { description: "Invalid duration, or a cap above the capacity." }
+        "403": { description: "Not an admin." }
+  /api/admin/default-channels:
+    get:
+      operationId: getDefaultChannels
+      summary: The channels each team joins on arrival (admin)
+      responses:
+        "200":
+          description: One entry per ID group that has a list.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/DefaultChannels" } } },
+            }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setDefaultChannels
+      summary: Replace the default channels of a team (admin)
+      description: |
+        A person is added to these channels when `app.tunako.people.employee.joined` or `.team.changed` puts them
+        in the team, and removed from them when they leave it (R-003, R-039). Their messages stay. The people already
+        in the team are not touched: `applyToCurrentMembers` adds them once, on request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DefaultChannels" }
+      responses:
+        "200":
+          description: The entry as saved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/DefaultChannels" } } }
+        "400": { description: "Unknown channel, or a private channel (a default channel is public)." }
+        "403": { description: "Not an admin." }
+  /api/admin/channels:
+    get:
+      operationId: listAllChannels
+      summary: Every channel, with its numbers and no content (admin)
+      description: |
+        Names, visibility, owner, member count, last activity, archived or not, linked project. Gives the admin
+        no right to read a private channel: to look inside, they would have to be added by its owner, and that is
+        in the journal.
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ChannelPage" } } }
+        "403": { description: "Not an admin." }
+  /api/admin/guests:
+    get:
+      operationId: listAllGuests
+      summary: Every external guest and where they are allowed (admin)
+      parameters:
+        - { name: status, in: query, schema: { enum: [pending, active, expired, revoked] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/GuestPage" } } }
+        "403": { description: "Not an admin." }
+  /api/admin/audit:
+    get:
+      operationId: listChatAudit
+      summary: The Chat journal (admin)
+      description: |
+        Channel created, deleted, archived; a message deleted (who, where, never the text); a guest invited,
+        expired, revoked; default channels changed; settings changed; an import run; a device enrolled or revoked.
+        For a conversation only the event is written: that a message was deleted, never what it said. Kept as long
+        as Home's audit retention. Home's unified journal is built from the events and gets the same facts.
+      parameters:
+        - { name: type, in: query, schema: { type: string } }
+        - { name: actorId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Entries, latest first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AuditPage" } } }
+        "403": { description: "Not an admin." }
+  /api/admin/e2ee/enrolment:
+    get:
+      operationId: getE2eeEnrolment
+      summary: Who has set up encrypted conversations (admin)
+      description: |
+        Counts, and the names of people with no device. What the Teams import report needs ("38 enrôlés, 3 pas
+        encore"). It says nothing about conversations.
+      responses:
+        "200":
+          description: The numbers.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Enrolment" } } }
+        "403": { description: "Not an admin." }
+  /api/admin/imports:
+    get:
+      operationId: listImports
+      summary: Imports, latest first (admin)
+      responses:
+        "200":
+          description: Imports.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/ImportJob" } } },
+            }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: createImport
+      summary: Upload a Microsoft Teams export and analyse it (admin)
+      description: |
+        The archive from the Teams admin center (channels, threads, private chats, original authors). Chat reads
+        it and answers with a report and no side effect: `analysed`. Slack is V2. Channels, threads and messages are
+        imported as plaintext into channels with their original author and date. **Private chats are the one
+        place where the server handles private messages in clear**: on `run`, Chat holds them in memory only the time
+        it takes to encrypt them for the devices of the participants (a participant with no enrolled device is
+        skipped, listed in `report.skippedParticipants`) and never writes them in clear. The admin screen says so
+        before the run, and the run is journaled with the numbers, not the content. Files are moved to Drive.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [source, file]
+              properties:
+                source: { enum: [teams] }
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: The import, analysed or failed.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ImportJob" } } }
+        "400": { description: "Not a Teams export." }
+        "403": { description: "Not an admin." }
+        "413": { description: "Archive too large for one upload." }
+  /api/admin/imports/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getImport
+      summary: One import, with progress and report (admin)
+      responses:
+        "200":
+          description: The import.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ImportJob" } } }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown import." }
+    delete:
+      operationId: cancelImport
+      summary: Cancel an import that did not run, or stop a running one (admin)
+      description: A running import stops at the next batch; what was imported stays. The uploaded archive is deleted.
+      responses:
+        "204": { description: "Cancelled." }
+        "403": { description: "Not an admin." }
+  /api/admin/imports/{id}/run:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: runImport
+      summary: Start an analysed import (admin)
+      description: |
+        Needs `confirmClearTextHandling: true` when the report has private chats: the admin acknowledges the
+        paragraph above. Runs in the background; poll the import. Running twice does not duplicate: every
+        imported message keeps its source id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: { confirmClearTextHandling: { type: boolean, default: false } }
+      responses:
+        "202":
+          description: Started.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ImportJob" } } }
+        "400": { description: "The report has private chats and the acknowledgement is missing." }
+        "403": { description: "Not an admin." }
+        "409": { description: "Not in the `analysed` state." }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    livekit:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: A JWT signed by the LiveKit server with the API secret it shares with Chat; its `sha256` claim covers the body.
   schemas:
     Health:
       type: object
       properties: { status: { const: ok }, app: { type: string } }
+    Urn:
+      type: string
+      pattern: "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    Opaque:
+      type: string
+      contentEncoding: base64
+      maxLength: 1048576
+      description: Bytes the server never reads (MLS messages, key packages, a recovery bundle), base64.
+    NotificationLevel: { enum: [all, mentions, none] }
+    ChatConfig:
+      type: object
+      required: [callsEnabled, channelCreation, canCreateChannel, guestsEnabled, messageMaxLength, mls]
+      properties:
+        callsEnabled:
+          { type: boolean, description: "False when the call engine is not installed or not reachable." }
+        callMaxParticipants:
+          { type: [integer, "null"], description: "The cap the admin set, null for the whole capacity." }
+        channelCreation: { enum: [everyone, leads, admins] }
+        canCreateChannel: { type: boolean, description: "Whether the caller may, under that rule." }
+        guestsEnabled: { type: boolean }
+        guestMaxDays: { type: integer }
+        messageMaxLength: { type: integer, examples: [10000] }
+        mls:
+          type: object
+          required: [ciphersuite, maxParticipants, keyPackageLowWater]
+          properties:
+            ciphersuite:
+              {
+                type: integer,
+                examples: [1],
+                description: "MLS ciphersuite number: 1 is MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519, the only one accepted.",
+              }
+            maxParticipants: { type: integer, const: 8 }
+            keyPackageLowWater:
+              { type: integer, examples: [10], description: "Upload more key packages below this count." }
     Channel:
       type: object
-      required: [id, urn, name]
+      required: [id, urn, name, kind, archived, createdAt]
       properties:
         id: { type: string, examples: [general] }
-        urn: { type: string, examples: ["urn:tunako:acme:chat:channel:general"] }
+        urn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string, description: 'For a `system` channel, "Tunako".' }
+        description: { type: [string, "null"] }
+        kind: { enum: [public, private, system] }
+        archived: { type: boolean }
+        createdBy: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+        memberCount: { type: integer, minimum: 0 }
+        joined: { type: boolean, description: "The caller is on the roster." }
+        role:
+          { enum: [owner, member, guest, null], description: "The caller's role, null when they only read." }
+        unreadCount: { type: integer, minimum: 0 }
+        mentionCount: { type: integer, minimum: 0 }
+        lastMessageAt: { type: [string, "null"], format: date-time }
+        notificationLevel: { $ref: "#/components/schemas/NotificationLevel" }
+        driveFolderUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "The Drive folder of the channel's files. Null without Drive.",
+          }
+        linkedProjectUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        activeCallUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "A call is running in this channel.",
+          }
+        pinCount: { type: integer, minimum: 0 }
+    ChannelCreate:
+      type: object
+      additionalProperties: false
+      required: [name, visibility]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        description: { type: string, maxLength: 250 }
+        visibility: { enum: [public, private] }
+        memberIds: { type: array, items: { type: string }, maxItems: 500 }
+        teamIds: { type: array, items: { type: string }, maxItems: 20 }
+        linkedProjectUrn: { $ref: "#/components/schemas/Urn" }
+        createDriveFolder: { type: boolean, default: true }
+    ChannelPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        description: { type: [string, "null"], maxLength: 250 }
+        archived: { type: boolean }
+        linkedProjectUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+    ChannelPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Channel" } }
+        nextCursor: { type: [string, "null"] }
+    ChannelMember:
+      type: object
+      required: [userId, role]
+      properties:
+        userId: { type: string }
+        role: { enum: [owner, member, guest] }
+        joinedAt: { type: string, format: date-time }
+        former: { type: boolean, description: 'The account was disabled: shown as "Ancien salarié".' }
+        guestExpiresAt: { type: [string, "null"], format: date-time }
+    ChannelGuest:
+      type: object
+      required: [id, email, name, status, expiresAt, channelId]
+      properties:
+        id: { type: string }
+        channelId: { type: string }
+        email: { type: string }
         name: { type: string }
+        status: { enum: [pending, active, expired, revoked] }
+        invitedBy: { type: string }
+        userId: { type: [string, "null"], description: "The ID account, once it exists." }
+        employeeUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "The People record of type guest.",
+          }
+        expiresAt: { type: string, format: date-time }
+    GuestPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/ChannelGuest" } }
+        nextCursor: { type: [string, "null"] }
+    Attachment:
+      type: object
+      required: [fileUrn]
+      properties:
+        fileUrn: { $ref: "#/components/schemas/Urn" }
+    Reaction:
+      type: object
+      required: [emoji, count, mine]
+      properties:
+        emoji: { type: string }
+        count: { type: integer, minimum: 1 }
+        mine: { type: boolean }
+        userIds:
+          {
+            type: array,
+            items: { type: string },
+            maxItems: 10,
+            description: "The first people who reacted, for the tooltip.",
+          }
+    MessageAction:
+      type: object
+      required: [id, label, app, method, path]
+      description: |
+        A button on a notification card, in the shape of a To do action (`todo.yaml`) plus `app`, the app whose
+        URL receives the call. The browser makes it with the user's token, so the rules are the app's own.
+      properties:
+        id: { type: string, examples: [done] }
+        label: { type: string }
+        app: { type: string, examples: [tasks] }
+        method: { enum: [POST, PUT, PATCH, DELETE] }
+        path: { type: string }
+        body: { type: object, additionalProperties: true }
+        style: { enum: [primary, neutral, danger], default: neutral }
     Message:
       type: object
       required: [id, urn, channelId, channelUrn, authorId, text, kind, refs, createdAt]
       properties:
         id: { type: string }
-        urn: { type: string, examples: ["urn:tunako:acme:chat:message:2f1c..."] }
+        urn: { $ref: "#/components/schemas/Urn" }
         channelId: { type: string }
-        channelUrn: { type: string }
-        authorId: { type: string, description: "User id, or `system` for system messages." }
-        authorName: { type: string }
-        text: { type: string }
-        threadOf: { type: [string, "null"], description: URN of the message this one replies to. }
-        kind: { enum: [user, system] }
+        channelUrn: { $ref: "#/components/schemas/Urn" }
+        authorId: { type: string, description: "User id, or `system` for a message Chat or an app posted." }
+        former:
+          {
+            type: boolean,
+            description: 'The author''s account was disabled: show "Ancien salarié", keep the name (CHAT-061).',
+          }
+        text: { type: string, description: "Markdown. Empty for a deleted message." }
+        kind:
+          enum: [user, system, task, call-summary, notification]
+          description: |
+            `task` is the card of a task made from the message it is under (`taskUrn`); `call-summary` the
+            line that closes a call (`call`); `notification` a card with buttons in a "Tunako" channel
+            (`cards`, `actions`); `system` anything else Chat says ("Alice joined").
+        threadOf: { type: [string, "null"], description: "Id of the top-level message this one replies to." }
+        replyCount: { type: integer, minimum: 0 }
+        lastReplyAt: { type: [string, "null"], format: date-time }
+        editedAt: { type: [string, "null"], format: date-time }
+        deleted: { type: boolean }
+        reactions: { type: array, items: { $ref: "#/components/schemas/Reaction" } }
+        pinned: { type: boolean }
+        attachments: { type: array, items: { $ref: "#/components/schemas/Attachment" } }
+        mentions: { type: array, items: { type: string }, description: "User ids written <@id>." }
+        everyone: { type: boolean }
         taskUrn:
-          { type: [string, "null"], description: Set on the system message posted when a task completes. }
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "Set on a `task` message and on the line posted when the task is completed.",
+          }
+        cards:
+          {
+            type: array,
+            items: { $ref: "#/components/schemas/Urn" },
+            description: "Objects to show as cards, on a `notification`.",
+          }
+        actions: { type: array, items: { $ref: "#/components/schemas/MessageAction" } }
+        call:
+          type: object
+          description: On a `call-summary`.
+          properties:
+            callUrn: { $ref: "#/components/schemas/Urn" }
+            durationSeconds: { type: integer }
+            participantIds: { type: array, items: { type: string } }
+            recordingFileUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
         refs:
           {
             type: array,
-            items: { type: string },
-            description: URNs found in the text (cards are rendered from them).,
+            items: { $ref: "#/components/schemas/Urn" },
+            description: "URNs found in the text: the web renders a card for each, through the owning app's describe.",
           }
         createdAt: { type: string, format: date-time }
+    NotificationCreate:
+      type: object
+      additionalProperties: false
+      required: [userId, dedupeKey]
+      properties:
+        userId: { type: string }
+        text: { type: string, maxLength: 2000 }
+        cards: { type: array, items: { $ref: "#/components/schemas/Urn" }, maxItems: 5 }
+        actions: { type: array, items: { $ref: "#/components/schemas/MessageAction" }, maxItems: 4 }
+        dedupeKey: { type: string, maxLength: 128 }
+    MessageCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        text: { type: string, maxLength: 10000, description: "A mention is written <@userId>. Markdown." }
+        threadOf: { type: string }
+        attachments: { type: array, items: { $ref: "#/components/schemas/Attachment" }, maxItems: 20 }
+        clientId: { type: string, maxLength: 64 }
+    PostedMessage:
+      allOf:
+        - { $ref: "#/components/schemas/Message" }
+        - type: object
+          properties:
+            suggestAdd:
+              type: array
+              items: { type: string }
+              description: Mentioned people who are not in this private channel. Nothing was sent to them.
+    MessagePage:
+      type: object
+      required: [items, hasOlder, hasNewer]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Message" } }
+        hasOlder: { type: boolean }
+        hasNewer: { type: boolean }
+        lastReadMessageId:
+          {
+            type: [string, "null"],
+            description: 'Where the caller stopped reading: the web draws the "nouveaux messages" bar after it.',
+          }
+    ThreadView:
+      type: object
+      required: [root, replies]
+      properties:
+        root: { $ref: "#/components/schemas/Message" }
+        replies: { type: array, items: { $ref: "#/components/schemas/Message" } }
+    UnreadCounters:
+      type: object
+      required: [channelId, unreadCount, mentionCount]
+      properties:
+        channelId: { type: string }
+        unreadCount: { type: integer, minimum: 0 }
+        mentionCount: { type: integer, minimum: 0 }
+    ChannelFilePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [fileUrn, messageId, postedBy, postedAt]
+            properties:
+              fileUrn: { $ref: "#/components/schemas/Urn" }
+              messageId: { type: string }
+              postedBy: { type: string }
+              postedAt: { type: string, format: date-time }
+        nextCursor: { type: [string, "null"] }
+    MyThreadPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [root, channelId, replyCount, unreadReplies]
+            properties:
+              root: { $ref: "#/components/schemas/Message" }
+              channelId: { type: string }
+              replyCount: { type: integer }
+              unreadReplies: { type: integer }
+              lastReply: { oneOf: [{ $ref: "#/components/schemas/Message" }, { type: "null" }] }
+        nextCursor: { type: [string, "null"] }
+    MentionPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [message, channelId, handled, waitingSince]
+            properties:
+              message: { $ref: "#/components/schemas/Message" }
+              channelId: { type: string }
+              handled: { type: boolean }
+              waitingSince: { type: string, format: date-time }
+        nextCursor: { type: [string, "null"] }
+    SearchPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [message, channelId, channelName]
+            properties:
+              message: { $ref: "#/components/schemas/Message" }
+              channelId: { type: string }
+              channelName: { type: string }
+              highlight:
+                {
+                  type: string,
+                  description: "The text with the matches between `<mark>` tags, escaped otherwise.",
+                }
+        nextCursor: { type: [string, "null"] }
+    Status:
+      type: object
+      required: [presence]
+      properties:
+        presence: { enum: [online, away, dnd, offline] }
+        text: { type: [string, "null"], maxLength: 100 }
+        clearAt: { type: [string, "null"], format: date-time }
+    StatusUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        presence: { enum: [online, away, dnd] }
+        text: { type: [string, "null"], maxLength: 100 }
+        clearAt: { type: [string, "null"], format: date-time }
+    Presence:
+      type: object
+      required: [userId, presence]
+      properties:
+        userId: { type: string }
+        presence: { enum: [online, away, dnd, offline] }
+        text: { type: [string, "null"] }
+        lastSeenAt: { type: [string, "null"], format: date-time }
+    NotificationSettings:
+      type: object
+      required: [defaultLevel, channels, quietHours]
+      properties:
+        defaultLevel: { $ref: "#/components/schemas/NotificationLevel" }
+        channels:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/NotificationLevel" }
+          description: By channel id; a missing channel takes `defaultLevel`.
+        quietHours:
+          type: object
+          required: [enabled]
+          properties:
+            enabled: { type: boolean }
+            from: { type: string, pattern: "^\\d{2}:\\d{2}$", examples: ["20:00"] }
+            to: { type: string, pattern: "^\\d{2}:\\d{2}$", examples: ["08:00"] }
+            days: { type: array, items: { enum: [mon, tue, wed, thu, fri, sat, sun] } }
+            timezone: { type: string, examples: [Europe/Paris] }
+    CallCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        channelId: { type: string }
+        conversationId: { type: string }
+        eventUrn: { $ref: "#/components/schemas/Urn" }
+        title: { type: string, maxLength: 120 }
+    CallParticipant:
+      type: object
+      required: [name, guest, joinedAt]
+      properties:
+        userId: { type: [string, "null"] }
+        name: { type: string }
+        guest: { type: boolean }
+        joinedAt: { type: string, format: date-time }
+        leftAt: { type: [string, "null"], format: date-time }
+    Call:
+      type: object
+      required: [id, urn, title, startedBy, startedAt, participants]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        title: { type: string }
+        channelId: { type: [string, "null"] }
+        conversationId: { type: [string, "null"] }
+        eventUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        startedBy: { type: string }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: [string, "null"], format: date-time }
+        durationSeconds: { type: [integer, "null"] }
+        participants: { type: array, items: { $ref: "#/components/schemas/CallParticipant" } }
+        maxParticipants:
+          { type: [integer, "null"], description: "The cap in force, null for the engine's capacity." }
+        guestLink: { type: boolean, description: "A guest link exists and is still valid." }
+    CallJoin:
+      type: object
+      required: [url, token, room, identity, expiresAt]
+      properties:
+        url: { type: string, format: uri, description: "LiveKit WebSocket URL, `wss://`." }
+        token: { type: string, description: "LiveKit access token." }
+        room: { type: string }
+        identity: { type: string, description: "The user id, or `guest:<random>`." }
+        expiresAt: { type: string, format: date-time }
+        call: { $ref: "#/components/schemas/Call" }
+    GuestLink:
+      type: object
+      required: [url, expiresAt]
+      properties:
+        url: { type: string, format: uri }
+        expiresAt: { type: string, format: date-time }
+    PublicCall:
+      type: object
+      required: [title, organizerName, startedAt, expiresAt, present]
+      properties:
+        title: { type: string }
+        organizerName: { type: string }
+        startedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        present:
+          { type: array, items: { type: string }, description: "Names of the people already in the call." }
+    E2eeStatus:
+      type: object
+      required: [enrolled, hasRecovery, activeDevices]
+      properties:
+        enrolled: { type: boolean }
+        hasRecovery: { type: boolean }
+        activeDevices: { type: integer, minimum: 0 }
+    DeviceCreate:
+      type: object
+      additionalProperties: false
+      required: [name, platform, signaturePublicKey, credential, ciphersuite]
+      properties:
+        name: { type: string, examples: ["Portable bureau, Firefox"] }
+        platform: { enum: [web, desktop, ios, android] }
+        signaturePublicKey: { $ref: "#/components/schemas/Opaque" }
+        credential: { $ref: "#/components/schemas/Opaque" }
+        ciphersuite: { type: integer, const: 1 }
+    PublicDevice:
+      type: object
+      required: [id, userId, signaturePublicKey, credential, fingerprint, createdAt]
+      properties:
+        id: { type: string }
+        userId: { type: string }
+        signaturePublicKey: { $ref: "#/components/schemas/Opaque" }
+        credential: { $ref: "#/components/schemas/Opaque" }
+        fingerprint:
+          {
+            type: string,
+            examples: ["A4F2 91C0 7BD8"],
+            description: "The short form shown in the devices list.",
+          }
+        createdAt: { type: string, format: date-time }
+    Device:
+      allOf:
+        - { $ref: "#/components/schemas/PublicDevice" }
+        - type: object
+          required: [name, platform, current]
+          properties:
+            name: { type: string }
+            platform: { enum: [web, desktop, ios, android] }
+            current: { type: boolean, description: "The device making the call." }
+            lastSeenAt: { type: [string, "null"], format: date-time }
+            revokedAt: { type: [string, "null"], format: date-time }
+    KeyPackageUpload:
+      type: object
+      additionalProperties: false
+      required: [keyPackage]
+      properties:
+        keyPackage: { $ref: "#/components/schemas/Opaque" }
+        lastResort: { type: boolean, default: false }
+    KeyPackageCount:
+      type: object
+      required: [deviceId, available]
+      properties:
+        deviceId: { type: string }
+        available: { type: integer, minimum: 0 }
+        hasLastResort: { type: boolean }
+    KeyPackageClaim:
+      type: object
+      required: [packages, missing]
+      properties:
+        packages:
+          type: array
+          items:
+            type: object
+            required: [userId, deviceId, keyPackage]
+            properties:
+              userId: { type: string }
+              deviceId: { type: string }
+              keyPackage: { $ref: "#/components/schemas/Opaque" }
+        missing: { type: array, items: { type: string }, description: "Users with no active device." }
+    MissingDevices:
+      type: object
+      required: [missing]
+      properties:
+        missing: { type: array, items: { type: string } }
+    Recovery:
+      type: object
+      required: [configured]
+      properties:
+        configured: { type: boolean }
+        updatedAt: { type: [string, "null"], format: date-time }
+        blob: { oneOf: [{ $ref: "#/components/schemas/Opaque" }, { type: "null" }] }
+    Welcome:
+      type: object
+      required: [id, conversationId, deviceId, payload, createdAt]
+      properties:
+        id: { type: string }
+        conversationId: { type: string }
+        deviceId: { type: string }
+        payload: { $ref: "#/components/schemas/Opaque" }
+        createdAt: { type: string, format: date-time }
+    ConversationCreate:
+      type: object
+      additionalProperties: false
+      required: [participantIds, groupId, deviceId]
+      properties:
+        participantIds: { type: array, items: { type: string }, minItems: 1, maxItems: 7 }
+        groupId: { $ref: "#/components/schemas/Opaque" }
+        deviceId: { type: string, description: "The caller's device that made the group." }
+    Conversation:
+      type: object
+      required: [id, urn, kind, participantIds, epoch, lastSeq, readSeq, unreadCount, createdAt]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        kind: { enum: [dm, group] }
+        pending: { type: boolean, description: "The first commit has not arrived: only the creator sees it." }
+        participantIds: { type: array, items: { type: string }, minItems: 2, maxItems: 8 }
+        groupId: { $ref: "#/components/schemas/Opaque" }
+        epoch: { type: integer, minimum: 0 }
+        lastSeq: { type: integer, minimum: 0 }
+        readSeq: { type: integer, minimum: 0 }
+        unreadCount: { type: integer, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+    ItemPost:
+      type: object
+      additionalProperties: false
+      required: [kind, epoch, deviceId, payload]
+      properties:
+        kind: { enum: [application, commit, proposal] }
+        epoch:
+          {
+            type: integer,
+            minimum: 0,
+            description: "The epoch the sender built it for (the next one for a commit).",
+          }
+        deviceId: { type: string, description: "The sending device." }
+        payload: { $ref: "#/components/schemas/Opaque" }
+        clientId: { type: string, maxLength: 64 }
+        addUserIds: { type: array, items: { type: string }, description: "On a commit: people it adds." }
+        removeUserIds:
+          { type: array, items: { type: string }, description: "On a commit: people it removes." }
+        welcomes:
+          type: array
+          description: On a commit that adds devices, one per new device.
+          items:
+            type: object
+            additionalProperties: false
+            required: [deviceId, payload]
+            properties:
+              deviceId: { type: string }
+              payload: { $ref: "#/components/schemas/Opaque" }
+    Item:
+      type: object
+      required: [seq, kind, epoch, senderId, senderDeviceId, createdAt]
+      properties:
+        seq: { type: integer, minimum: 1 }
+        kind: { enum: [application, commit, proposal] }
+        epoch: { type: integer, minimum: 0 }
+        senderId: { type: string }
+        senderDeviceId: { type: string }
+        payload: { $ref: "#/components/schemas/Opaque" }
+        deleted: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    ItemPage:
+      type: object
+      required: [items, lastSeq]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Item" } }
+        lastSeq: { type: integer }
+    StreamEvent:
+      type: object
+      required: [type]
+      description: |
+        `message.created | message.updated | message.deleted` and `channel.updated` (with `channelId`, plus
+        `messageId`); `conversation.item` (`conversationId`, `seq`); `welcome.available` (`deviceId`);
+        `presence` (`userId`);
+        `call.ringing | call.started | call.ended` (`callId`, and the channel or conversation); `stream.reset`.
+      properties:
+        type: { type: string }
+        channelId: { type: string }
+        conversationId: { type: string }
+        messageId: { type: string }
+        seq: { type: integer }
+        callId: { type: string }
+        deviceId: { type: string }
+        userId: { type: string }
+    AdminSettings:
+      type: object
+      required: [channelCreation, guests, calls]
+      properties:
+        channelCreation:
+          {
+            enum: [everyone, leads, admins],
+            description: "everyone; team leads (People) and admins; admins only.",
+          }
+        guests:
+          type: object
+          required: [maxDurationDays, channelIds]
+          properties:
+            maxDurationDays: { type: integer, minimum: 1, maximum: 365, default: 30 }
+            channelIds:
+              {
+                type: array,
+                items: { type: string },
+                description: "Channels guests may be added to. Empty: none.",
+              }
+            maxActive:
+              {
+                type: [integer, "null"],
+                description: "Optional cap of active guests, null (the default) for none.",
+              }
+        calls:
+          type: object
+          properties:
+            maxParticipants:
+              {
+                type: [integer, "null"],
+                description: "Null: the whole capacity. A lower value protects the server.",
+              }
+            capacityEstimate:
+              {
+                type: integer,
+                readOnly: true,
+                description: "Estimated participants of one video call on this server, recomputed whenever the call engine starts.",
+              }
+            capacityBasis: { type: string, readOnly: true, examples: ["8 cores, 32 GB"] }
+        e2ee:
+          type: object
+          readOnly: true
+          description: What the admin can and cannot do about conversations, shown before encryption is turned on. It never changes.
+          properties:
+            adminCanRead: { const: false }
+            adminCanExport: { const: false }
+            adminCanRecoverKeys: { const: false }
+            legalHoldFreezesCiphertext: { const: true }
+    DefaultChannels:
+      type: object
+      required: [teamId, channelIds]
+      properties:
+        teamId: { type: string, description: "An ID group (the id of a People team)." }
+        channelIds: { type: array, items: { type: string } }
+        applyToCurrentMembers: { type: boolean, default: false, writeOnly: true }
+    AuditPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, at, type, actorId]
+            properties:
+              id: { type: string }
+              at: { type: string, format: date-time }
+              type:
+                {
+                  type: string,
+                  examples:
+                    [
+                      channel.created,
+                      message.deleted,
+                      conversation.item.deleted,
+                      guest.invited,
+                      guest.expired,
+                      defaults.changed,
+                      import.run,
+                      device.enrolled,
+                    ],
+                }
+              actorId: { type: string }
+              subject: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+              detail:
+                {
+                  type: object,
+                  additionalProperties: true,
+                  description: "Never a message text or a ciphertext.",
+                }
+        nextCursor: { type: [string, "null"] }
+    Enrolment:
+      type: object
+      required: [total, enrolled, notEnrolled]
+      properties:
+        total: { type: integer }
+        enrolled: { type: integer }
+        notEnrolled: { type: array, items: { type: string }, description: "User ids with no active device." }
+    ImportJob:
+      type: object
+      required: [id, source, status, createdAt]
+      properties:
+        id: { type: string }
+        source: { enum: [teams] }
+        status: { enum: [analysing, analysed, running, done, failed, cancelled] }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string }
+        progress: { type: number, minimum: 0, maximum: 1 }
+        report:
+          type: object
+          properties:
+            channels: { type: integer }
+            threads: { type: integer }
+            messages: { type: integer }
+            files: { type: integer }
+            privateChats: { type: integer }
+            privateParticipants: { type: integer }
+            skippedParticipants:
+              {
+                type: array,
+                items: { type: string },
+                description: "People with no enrolled device: their private chats are not imported.",
+              }
+            errors: { type: array, items: { type: string } }

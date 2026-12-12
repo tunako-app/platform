@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/tasks-project-members-changed.schema.json",
+  "title": "TasksProjectMembersChangedData",
+  "description": "Data of app.tunako.tasks.project.members.changed: who may see or edit a project changed (a person or an ID group added, removed or given another role). Consumer: Home (audit journal \"changement de droits\"). The rights themselves are OpenFGA tuples written by Tasks; this event is the trace, not the source of truth.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectUrn", "grants", "previousGrants", "refs"],
+  "properties": {
+    "projectUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "grants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["subjectType", "subjectId", "role"],
+        "properties": {
+          "subjectType": {
+            "enum": ["user", "team", "organization"]
+          },
+          "subjectId": {
+            "type": "string",
+            "description": "A user id, an ID group id, or the organization slug."
+          },
+          "role": {
+            "enum": ["owner", "editor", "reader"]
+          }
+        }
+      }
+    },
+    "previousGrants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["subjectType", "subjectId", "role"],
+        "properties": {
+          "subjectType": {
+            "enum": ["user", "team", "organization"]
+          },
+          "subjectId": {
+            "type": "string",
+            "description": "A user id, an ID group id, or the organization slug."
+          },
+          "role": {
+            "enum": ["owner", "editor", "reader"]
+          }
+        }
+      }
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

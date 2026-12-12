@@ -490,3 +490,357 @@ describe('the completing revision: the rest of the MVP', () => {
     for (const r of bad) expect(r.ok).toBe(false);
   });
 });
+
+describe('phase 2: Chat, Mail, Notes and Tasks', () => {
+  const CHAN = 'urn:tunako:acme:chat:channel:direction';
+  const CONV = 'urn:tunako:acme:chat:conversation:d1';
+  const CALL = 'urn:tunako:acme:chat:call:c1';
+  const MAILBOX = 'urn:tunako:acme:mail:mailbox:mb1';
+  const CAL = 'urn:tunako:acme:mail:calendar:cal1';
+  const EVENT = 'urn:tunako:acme:mail:event:e1';
+  const SPACE = 'urn:tunako:acme:notes:space:s1';
+  const PAGE = 'urn:tunako:acme:notes:page:p1';
+  const PROJECT = 'urn:tunako:acme:tasks:project:pr1';
+  const valid = (type: string, subject: string, data: Record<string, unknown>) =>
+    validateEvent(envelope(type, subject, { ...data, refs: [] }));
+
+  it('accepts one event of each new type', () => {
+    const results = [
+      valid('app.tunako.chat.channel.created', CHAN, {
+        channelUrn: CHAN,
+        name: 'direction',
+        visibility: 'private',
+        createdBy: 'alice',
+        driveFolderUrn: FOLDER,
+        linkedProjectUrn: null,
+      }),
+      valid('app.tunako.chat.channel.archived', CHAN, {
+        channelUrn: CHAN,
+        name: 'direction',
+        deleted: true,
+        archivedBy: 'alice',
+        driveFolderUrn: FOLDER,
+        retainFilesDays: 90,
+      }),
+      valid('app.tunako.chat.call.ended', CALL, {
+        callUrn: CALL,
+        channelUrn: CHAN,
+        conversationUrn: null,
+        eventUrn: EVENT,
+        startedBy: 'alice',
+        startedAt: '2026-12-12T10:00:00.000Z',
+        endedAt: '2026-12-12T10:24:00.000Z',
+        durationSeconds: 1440,
+        participants: [
+          { userId: 'alice', name: 'Alice', guest: false },
+          { userId: null, name: 'Nicolas Verdier', guest: true },
+        ],
+        recordingFileUrn: null,
+      }),
+      valid('app.tunako.chat.conversation.notified', CONV, {
+        conversationUrn: CONV,
+        senderId: 'alice',
+        recipientIds: ['bob'],
+        seq: 42,
+      }),
+      valid('app.tunako.mail.mailbox.provisioned', MAILBOX, {
+        mailboxUrn: MAILBOX,
+        kind: 'personal',
+        userId: 'alice',
+        employeeUrn: EMP,
+        address: 'alice@acme.io',
+        aliases: ['a.martin@acme.io'],
+        quotaBytes: 26843545600,
+      }),
+      ...['created', 'updated', 'cancelled'].map((verb) =>
+        valid(`app.tunako.mail.event.${verb}`, EVENT, {
+          eventUrn: EVENT,
+          calendarUrn: CAL,
+          title: 'Point devis',
+          start: '2026-12-16T09:30:00.000Z',
+          end: '2026-12-16T10:15:00.000Z',
+          allDay: false,
+          timezone: 'Europe/Paris',
+          organizerId: 'alice',
+          attendeeUserIds: ['bob'],
+          externalAttendees: 1,
+          callUrn: CALL,
+          kind: 'event',
+          ...(verb === 'updated' ? { changed: ['time', 'attendees'] } : {}),
+        }),
+      ),
+      valid('app.tunako.mail.booking.created', EVENT, {
+        eventUrn: EVENT,
+        bookingPageId: 'bp1',
+        bookingPageName: 'Premier rendez-vous',
+        hostId: 'alice',
+        start: '2026-12-14T09:20:00.000Z',
+        end: '2026-12-14T09:50:00.000Z',
+        timezone: 'Europe/Paris',
+        guestName: 'Nadia Verdier',
+        guestEmail: 'nadia@verdier.example',
+        createCrmContact: true,
+      }),
+      valid('app.tunako.notes.page.created', PAGE, {
+        pageUrn: PAGE,
+        spaceUrn: SPACE,
+        parentUrn: null,
+        title: 'Conditions de remise',
+        kind: 'meeting',
+        authorId: 'alice',
+        eventUrn: EVENT,
+        textContent: '# Conditions',
+      }),
+      valid('app.tunako.notes.page.updated', PAGE, {
+        pageUrn: PAGE,
+        spaceUrn: SPACE,
+        title: 'Conditions de remise',
+        changed: ['content'],
+        editorIds: ['alice', 'bob'],
+        version: 4,
+        mentions: ['carol'],
+      }),
+      ...['trashed', 'restored'].map((verb) =>
+        valid(`app.tunako.notes.page.${verb}`, PAGE, {
+          pageUrn: PAGE,
+          spaceUrn: SPACE,
+          title: 'Brouillon',
+          actorId: 'alice',
+          descendants: 2,
+        }),
+      ),
+      valid('app.tunako.notes.comment.created', PAGE, {
+        pageUrn: PAGE,
+        commentId: 'c1',
+        parentCommentId: null,
+        authorId: 'alice',
+        text: 'peux-tu confirmer ?',
+        mentions: ['bob'],
+      }),
+      valid('app.tunako.notes.space.created', SPACE, {
+        spaceUrn: SPACE,
+        name: 'Commerce',
+        kind: 'team',
+        restricted: false,
+        ownerId: 'alice',
+        teamUrn: TEAM,
+      }),
+      valid('app.tunako.notes.space.permissions.changed', SPACE, {
+        spaceUrn: SPACE,
+        restricted: true,
+        grants: [{ subjectType: 'team', subjectId: 't1', role: 'editor' }],
+        previousGrants: [{ subjectType: 'organization', subjectId: 'acme', role: 'reader' }],
+      }),
+      valid('app.tunako.tasks.task.assigned', TASK, {
+        taskUrn: TASK,
+        title: 'Relancer Verdier',
+        assigneeId: 'bob',
+        previousAssigneeId: null,
+        assignedBy: 'alice',
+        reason: 'creation',
+        projectUrn: PROJECT,
+        dueOn: '2026-12-18',
+      }),
+      valid('app.tunako.tasks.task.due.changed', TASK, {
+        taskUrn: TASK,
+        title: 'Relancer Verdier',
+        assigneeId: 'bob',
+        projectUrn: null,
+        previousDueOn: '2026-12-11',
+        dueOn: '2026-12-14',
+        dueTime: '17:00',
+        changedBy: 'alice',
+      }),
+      valid('app.tunako.tasks.task.updated', TASK, {
+        taskUrn: TASK,
+        title: 'Relancer Verdier',
+        changed: ['status'],
+        status: 'in_progress',
+        statusLabel: 'En cours',
+        mentions: ['carol'],
+      }),
+      valid('app.tunako.tasks.task.reminded', TASK, {
+        taskUrn: TASK,
+        title: 'Relancer Verdier',
+        assigneeId: 'bob',
+        dueOn: '2026-12-18',
+        dueTime: '10:00',
+        minutesBefore: 1440,
+      }),
+      valid('app.tunako.tasks.handover.completed', USER, {
+        fromUserId: 'thomas',
+        toUserId: 'karim',
+        reason: 'departure',
+        count: 1,
+        tasks: [{ taskUrn: TASK, title: 'Commander les ferrures', projectUrn: PROJECT, dueOn: null }],
+      }),
+      valid('app.tunako.tasks.project.created', PROJECT, {
+        projectUrn: PROJECT,
+        name: 'Arrivée Inès Garnier',
+        kind: 'project',
+        ownerId: 'alice',
+        templateId: 'tpl1',
+        driveFolderUrn: null,
+        chatChannelUrn: null,
+        sourceUrn: EMP,
+        purpose: 'arrival',
+      }),
+      valid('app.tunako.tasks.project.members.changed', PROJECT, {
+        projectUrn: PROJECT,
+        grants: [{ subjectType: 'team', subjectId: 't1', role: 'reader' }],
+        previousGrants: [],
+      }),
+      ...['chat', 'mail', 'notes', 'tasks'].map((app) =>
+        valid(`app.tunako.${app}.lifecycle.reported`, EMP, {
+          employeeUrn: EMP,
+          phase: 'arrival',
+          status: 'done',
+          reason: null,
+          urns: app === 'mail' ? { mailbox: MAILBOX } : app === 'tasks' ? { arrivalProject: PROJECT } : {},
+        }),
+      ),
+    ];
+    for (const r of results) expect(r).toMatchObject({ ok: true });
+  });
+
+  it('keeps the end to end encrypted conversation content out of every event', () => {
+    const notified = { conversationUrn: CONV, senderId: 'alice', recipientIds: ['bob'], seq: 1 };
+    expect(valid('app.tunako.chat.conversation.notified', CONV, notified).ok).toBe(true);
+    // No field can carry a body, a preview or a mention.
+    for (const leak of [{ text: 'hi' }, { preview: 'hi' }, { mentions: ['bob'] }, { payload: 'AAAA' }]) {
+      expect(valid('app.tunako.chat.conversation.notified', CONV, { ...notified, ...leak }).ok).toBe(false);
+    }
+    expect(valid('app.tunako.chat.conversation.notified', CONV, { ...notified, recipientIds: [] }).ok).toBe(
+      false,
+    );
+    expect(valid('app.tunako.chat.conversation.notified', CONV, { ...notified, seq: 0 }).ok).toBe(false);
+    // A call event names who was there, never what was said.
+    const ended = {
+      callUrn: CALL,
+      startedBy: 'alice',
+      startedAt: '2026-12-12T10:00:00.000Z',
+      endedAt: '2026-12-12T10:01:00.000Z',
+      durationSeconds: 60,
+      participants: [],
+    };
+    expect(valid('app.tunako.chat.call.ended', CALL, ended).ok).toBe(true);
+    expect(valid('app.tunako.chat.call.ended', CALL, { ...ended, transcript: 'x' }).ok).toBe(false);
+  });
+
+  it('accepts the phase 2 fields of the revised events and still accepts the old ones', () => {
+    expect(
+      valid('app.tunako.chat.message.created', MSG, {
+        messageUrn: MSG,
+        channelUrn: CH,
+        authorId: 'alice',
+        text: 'hi <@bob>',
+        mentions: ['bob'],
+        attachments: [FILE],
+        everyone: false,
+      }).ok,
+    ).toBe(true);
+    expect(
+      valid('app.tunako.tasks.task.created', TASK, {
+        taskUrn: TASK,
+        title: 't',
+        createdBy: 'alice',
+        projectUrn: PROJECT,
+        parentUrn: null,
+        priority: 'urgent',
+        dueTime: '09:30',
+        watcherIds: ['bob'],
+        recurrenceOf: null,
+        mentions: ['bob'],
+      }).ok,
+    ).toBe(true);
+    expect(
+      valid('app.tunako.tasks.task.completed', TASK, {
+        taskUrn: TASK,
+        title: 't',
+        completedBy: 'alice',
+        assigneeId: 'alice',
+        projectUrn: null,
+        dueOn: '2026-12-18',
+        nextOccurrenceUrn: null,
+      }).ok,
+    ).toBe(true);
+  });
+
+  it('rejects bad values in the new events', () => {
+    const bad = [
+      valid('app.tunako.chat.channel.created', CHAN, {
+        channelUrn: CHAN,
+        name: 'x',
+        visibility: 'secret',
+        createdBy: 'a',
+      }),
+      valid('app.tunako.mail.event.updated', EVENT, {
+        eventUrn: EVENT,
+        calendarUrn: CAL,
+        title: 't',
+        start: 'x',
+        end: 'y',
+        allDay: false,
+        organizerId: 'a',
+        attendeeUserIds: [],
+        changed: ['colour'],
+      }),
+      valid('app.tunako.notes.page.created', PAGE, {
+        pageUrn: PAGE,
+        spaceUrn: SPACE,
+        title: 't',
+        kind: 'database',
+        authorId: 'a',
+      }),
+      valid('app.tunako.notes.space.permissions.changed', SPACE, {
+        spaceUrn: SPACE,
+        restricted: false,
+        grants: [{ subjectType: 'team', subjectId: 't1', role: 'owner' }],
+        previousGrants: [],
+      }),
+      valid('app.tunako.tasks.task.updated', TASK, {
+        taskUrn: TASK,
+        title: 't',
+        changed: ['status'],
+        status: 'open',
+      }),
+      valid('app.tunako.tasks.task.assigned', TASK, {
+        taskUrn: TASK,
+        title: 't',
+        assigneeId: 'b',
+        assignedBy: 'a',
+        reason: 'because',
+      }),
+      valid('app.tunako.tasks.task.due.changed', TASK, {
+        taskUrn: TASK,
+        title: 't',
+        assigneeId: null,
+        previousDueOn: null,
+        dueOn: '18 December',
+        changedBy: 'a',
+      }),
+      valid('app.tunako.tasks.handover.completed', USER, {
+        fromUserId: 'a',
+        toUserId: 'b',
+        reason: 'holiday',
+        count: 0,
+        tasks: [],
+      }),
+    ];
+    for (const r of bad) expect(r.ok).toBe(false);
+  });
+
+  it('keeps .deleted working for the new URN types', () => {
+    for (const subject of [
+      CONV,
+      CALL,
+      MAILBOX,
+      EVENT,
+      SPACE,
+      PAGE,
+      PROJECT,
+      'urn:tunako:acme:mail:mailthread:t1',
+    ])
+      expect(validateEvent(envelope(deletedTypeOf(subject), subject, {})).ok).toBe(true);
+  });
+});

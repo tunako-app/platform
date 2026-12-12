@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/chat-call-ended.schema.json",
+  "title": "ChatCallEndedData",
+  "description": "Data of app.tunako.chat.call.ended: a call ended (the last participant left, or the host ended it, or the 24 h guest limit ran out). Chat posts the summary message in the channel by itself (T-015), so the event is for the apps that attach something to a call: Drive (V2: the recording file is stored next to the channel files), Notes (V2: the transcript becomes a meeting page, C-069), the CRM (V2: call sheet, T-053). It names who was in the call and for how long, never anything that was said. The same event is published for a call started from a conversation (direct message or group); its media is encrypted in transit, not end to end, and the event carries no text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["callUrn", "startedBy", "startedAt", "endedAt", "durationSeconds", "participants", "refs"],
+  "properties": {
+    "callUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "channelUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The channel the call was started in. Null for a call from a conversation, an event or an ad hoc room."
+    },
+    "conversationUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The direct message or group the call was started in, else null."
+    },
+    "eventUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The Mail calendar event the room was created for (T-016), else null."
+    },
+    "startedBy": {
+      "type": "string",
+      "description": "User id of the person who started the call."
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "endedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "durationSeconds": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "participants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["userId", "name", "guest"],
+        "properties": {
+          "userId": {
+            "type": ["string", "null"],
+            "description": "Null for an external guest."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name shown in the call."
+          },
+          "guest": {
+            "type": "boolean"
+          }
+        }
+      },
+      "description": "Everyone who joined at least once."
+    },
+    "recordingFileUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The Drive file holding the recording. Always null until recording ships (V2, with the explicit approval of every participant)."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

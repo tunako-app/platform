@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/chat-channel-archived.schema.json",
+  "title": "ChatChannelArchivedData",
+  "description": "Data of app.tunako.chat.channel.archived: a channel became read only (`deleted` false) or was deleted (`deleted` true, T-046). Consumers: Drive (archives the channel folder `driveFolderUrn` read only and removes it for good after `retainFilesDays`; the cards of its files keep working until then), Tasks (a project whose `chatChannelUrn` is this channel shows the link as archived). When a deleted channel is finally purged, Chat publishes the open `app.tunako.chat.channel.deleted`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["channelUrn", "name", "deleted", "archivedBy", "refs"],
+  "properties": {
+    "channelUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "deleted": {
+      "type": "boolean",
+      "description": "False: archived and still readable. True: deleted, messages gone from the interface."
+    },
+    "archivedBy": {
+      "type": "string",
+      "description": "User id of whoever archived or deleted it, or `system`."
+    },
+    "driveFolderUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The channel folder in Drive, null when there was none."
+    },
+    "retainFilesDays": {
+      "type": "integer",
+      "description": "How long Drive keeps the folder before removing it for good. 90 for a deleted channel (T-046), 0 for a plain archive (the folder stays).",
+      "minimum": 0
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

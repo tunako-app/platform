@@ -2,15 +2,24 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tunako.dev/events/tasks-task-created.schema.json",
   "title": "TasksTaskCreatedData",
-  "description": "Data of app.tunako.tasks.task.created.",
+  "description": "Data of app.tunako.tasks.task.created. `sourceUrn` is the object the task was made from (a chat message, a mail thread, a note page, a CRM opportunity...), the `source` of the REST resource. Consumers: the hub (search, inbox item for the assignee unless they created it) and Chat (when the source is a message, the task card is posted under it, O-001; when the project is linked to a channel, the new task is announced there, T-054). Every field added in phase 2 is optional, so an event published before it existed stays valid.",
   "type": "object",
   "additionalProperties": false,
   "required": ["taskUrn", "title", "createdBy", "refs"],
   "properties": {
-    "taskUrn": { "type": "string", "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$" },
-    "title": { "type": "string" },
-    "createdBy": { "type": "string" },
-    "assigneeId": { "type": "string" },
+    "taskUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "createdBy": {
+      "type": "string"
+    },
+    "assigneeId": {
+      "type": "string"
+    },
     "sourceUrn": {
       "type": "string",
       "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
@@ -21,6 +30,44 @@
       "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
       "description": "Due date, YYYY-MM-DD (a calendar day, no time zone). Absent when the task has none."
     },
-    "refs": { "$ref": "refs.schema.json" }
+    "refs": {
+      "$ref": "refs.schema.json"
+    },
+    "projectUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The project or list the task is in. Null for a task with none."
+    },
+    "parentUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The parent task of a sub-task."
+    },
+    "priority": {
+      "enum": ["low", "normal", "high", "urgent"]
+    },
+    "dueTime": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{2}:\\d{2}$",
+      "description": "Time of day HH:mm in the organization time zone, null for a date without a time."
+    },
+    "watcherIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "recurrenceOf": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The task whose completion created this occurrence (TSK-17)."
+    },
+    "mentions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "User ids written <@id> in the description. The hub makes an item for each who may view the task (O-010)."
+    }
   }
 }

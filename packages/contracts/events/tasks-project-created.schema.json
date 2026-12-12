@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/tasks-project-created.schema.json",
+  "title": "TasksProjectCreatedData",
+  "description": "Data of app.tunako.tasks.project.created. Consumers: Home (audit journal \"création\", P-132), the hub (search index) and Notes (an arrival project, `purpose` arrival, becomes the \"Bienvenue\" checklist page of the company space, which displays and ticks the tasks of the project, NOT-042). A personal list is never published: it is private to its owner.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectUrn", "name", "kind", "ownerId", "refs"],
+  "properties": {
+    "projectUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "kind": {
+      "enum": ["project", "team"],
+      "description": "project = a board with sections; team = a shared list with no board (TSK-03)."
+    },
+    "ownerId": {
+      "type": "string"
+    },
+    "templateId": {
+      "type": ["string", "null"],
+      "description": "The template it was made from, else null."
+    },
+    "driveFolderUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The Drive folder made with the project (TSK-07)."
+    },
+    "chatChannelUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The Chat channel made with the project (TSK-08)."
+    },
+    "sourceUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The object the project was made for: the People employee record of an arrival or a departure checklist."
+    },
+    "purpose": {
+      "enum": ["arrival", "departure", null],
+      "description": "arrival or departure for the checklist projects People asks for (R-004, O-038). Null for any other project."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}
