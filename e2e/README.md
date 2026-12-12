@@ -45,6 +45,34 @@ link), so a second `npx playwright test` on the same stack fails. Use `npm test`
 
 Ports are the apps' defaults (5100, 5103, 5104, 5111, 5113) and must be free.
 
+## Demo data
+
+`npm run up && npm run demo` fills the run's organisation with a fake company, Delcourt Atelier
+(`delcourt-atelier.fr`), so the apps are not empty. It is for looking at the apps, not for the tests: do not run
+it before `npm test`, the journey expects a fresh organisation.
+
+```sh
+npm run demo                      # 12 people in 4 teams (--size petite)
+npm run demo -- --size moyenne    # 60 people, 8 teams, two levels of managers
+npm run demo -- --size 250        # any number of at least 12; grande = 250 (10 teams)
+```
+
+What it creates, only through the apps' HTTP APIs (events, rights and search are made by the normal code):
+
+- **People**: teams with leads; 12 named employees (Camille Roux, Thomas Girard, Sofia Lambert, Karim Haddad,
+  Marion Petit, ...) with managers, job titles and start dates; the rest generated from fixed name lists, with
+  no random source, so a size always gives the same people. Every arrival is validated, so ID makes the accounts
+  and Drive the personal spaces and team spaces from the events (the script waits for them, 2 minutes at most).
+- **Leave**: the generic leave types, and requests: about one person in four at large sizes, some still
+  pending in the manager's to-do, the others approved.
+- **Drive**: folders and small files (text, CSV, PDF, PNG) in the team spaces and personal spaces, in
+  proportion to the headcount, and shares between people, so "Partagés avec moi" and Home's search show something.
+
+It takes about 10 s at 12 people, 15 s at 60 and 40 s at 250. Each step is "find, else create": a second run on the same
+organisation says `already seeded` and changes nothing. The end of the output lists the accounts and prints three
+one-time passkey links (ID's `enrol <user> invite`) to sign in as an employee. Tokens come from ID's
+`token <user>` command, which only works with `ID_SEED_DEMO=1` (the script sets it for its own calls).
+
 ## What each test proves
 
 `tests/1-journey.spec.ts` is one story in order; each test checks what a person sees, plus one API call where the
