@@ -11,6 +11,7 @@
   "scripts": {
     "up": "node scripts/up.mjs",
     "down": "node scripts/down.mjs",
+    "demo": "node scripts/demo.mjs",
     "test": "node scripts/run.mjs",
     "lint": "biome ci .",
     "typecheck": "tsc -p ."
