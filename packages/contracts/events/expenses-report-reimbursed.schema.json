@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/expenses-report-reimbursed.schema.json",
+  "title": "ExpensesReportReimbursedData",
+  "description": "Data of app.tunako.expenses.report.reimbursed: the accountant noted that the transfer was made (Expenses makes no payment). The subject is the report. Consumers: Chat (a message to the employee: the amount and the date, EXP-45). Only the part owed to the employee (employee advances) counts in `amount`; a report paid by the company has nothing to reimburse and is never published with this event.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reportUrn", "title", "employeeId", "markedBy", "reimbursedOn", "amount", "currency", "refs"],
+  "properties": {
+    "reportUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "employeeId": {
+      "type": "string"
+    },
+    "markedBy": {
+      "type": "string",
+      "description": "The accountant."
+    },
+    "reimbursedOn": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "The day the transfer was made, YYYY-MM-DD."
+    },
+    "amount": {
+      "type": "number",
+      "minimum": 0
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$",
+      "description": "ISO 4217 code, `EUR`."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

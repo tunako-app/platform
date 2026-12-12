@@ -1,0 +1,1735 @@
+openapi: 3.1.0
+info:
+  title: Tunako Docs API
+  version: 2026.12.4
+  description: |
+    Word processing, spreadsheets and presentations in the Office formats (.docx, .xlsx, .pptx, .odt, .ods,
+    .odp), edited together in the browser. The editor is **Collabora Online, community edition**, embedded in an
+    iframe of the Docs page and reached through **WOPI**; Docs is the **WOPI host**. The WOPI interface is the
+    seam that lets the organization change the engine later (OnlyOffice, a home-made one): nothing outside the
+    admin's `engine` settings and the three `/wopi` paths knows the engine's name.
+
+    **Drive is the only store.** A document is a Drive file; Docs keeps **no file bytes** and no copy of the
+    versions. It has no URN type and no OpenFGA type of its own: the URN of a document is its
+    `drive:file`, and who may open, comment, edit or share it is Drive's `viewer`, `can_comment`, `can_edit`
+    and `owner` on `file:<id>`, checked by Docs against OpenFGA at every call. What Docs keeps is small
+    metadata: the open sessions and WOPI locks, the compatibility findings of each opening, the templates the
+    admin registered, which document came from which template and from which CRM opportunity, and its settings.
+    Sharing (people, groups, the internal and the external link with an expiry and a password), the version
+    history (list, name a version, restore) and the trash are **Drive's endpoints** and are not repeated here:
+    `POST /api/files/{id}/shares`, `GET/POST /api/files/{id}/links`, `GET /api/files/{id}/versions`,
+    `PATCH /api/files/{id}/versions/{version}`, `POST /api/files/{id}/versions/{version}/restore`,
+    `DELETE /api/files/{id}` of `drive.yaml`. Rights are Drive's four levels: `reader`, `commenter`, `editor`,
+    `owner`; an external link is read only.
+
+    **Opening a document.** `POST /api/documents/{fileId}/sessions` is the one call that starts editing. Docs
+    checks the caller's right on the file, the allowed formats and size, the co-editing cap and the signature
+    state, then mints a **WOPI access token**: random, bound to this user and this file and this access level,
+    valid one hour, renewed by `POST /api/sessions/{id}/refresh` before it ends, revoked at once when the
+    session is closed, the file is trashed, the account is disabled (`app.tunako.id.user.disabled`, DOC-057: what
+    was typed is saved, then the editor is cut) or the right is withdrawn. The answer carries what the page
+    needs to put the editor in its iframe (the editor URL, the field names Collabora takes by form POST), the
+    token and its lifetime, **whether the person can edit, only comment or only read, and why** (`access` and
+    `reason`), who else is in, and the list of **unsupported elements** found in the file. The browser never
+    talks to Drive for the bytes of an open document: Collabora calls Docs, Docs calls Drive.
+
+    **WOPI.** `GET /wopi/files/{fileId}` (CheckFileInfo), `GET /wopi/files/{fileId}/contents` (GetFile), `POST
+    /wopi/files/{fileId}/contents` (PutFile) and `POST /wopi/files/{fileId}` (Lock, Unlock, RefreshLock,
+    GetLock, UnlockAndRelock, PutRelativeFile, RenameFile) are called by the engine with the `access_token`
+    query parameter, no bearer. GetFile reads the version Drive holds, PutFile writes a **new Drive version
+    for the person** (Docs calls Drive with its ID service account and `X-Tunako-Act-As`, since a save can
+    come after the person's own token expired): Drive's `version.added` event, its history and its rights apply
+    as for an upload. Collabora saves every half minute while somebody types; Docs asks Drive to **coalesce**
+    saves of the same person made within five minutes (`coalesceSeconds` on the upload), so the history lists
+    meaningful versions, not hundreds. WOPI locks are Docs's: a lock is the engine's, with the 30 minutes
+    Collabora uses, and `409` with `X-WOPI-Lock` is answered as the protocol says. Co-editing needs no lock
+    handling here: the engine merges edits, the lock only says "this document is open in session X".
+
+    **Co-editing has no limit by default.** The admin may set a ceiling of simultaneous editors per document; the
+    people past it open the document read only (`reason` `editors-cap`). **Macros are never run**: the engine is
+    configured without them, the file is left as it is (the macros stay in it, inert) and the opening lists
+    what was ignored, `GET /api/unsupported-elements` is the published list (DOC-005, decision 3). A signed
+    document, and a document whose signature is in progress, open read only (DOC-022, DOC-034): Docs follows
+    Sign's events and says so in `signature`.
+
+    **Mobile is read only in this version** (decision 5): `device` `mobile` in a session gives `access` `read`,
+    and `GET /api/documents/{fileId}/rendition` returns a faithful PDF or page image of any version for the
+    reader screen. Comments are listed read only (`/comments`). Editing on a phone, replying to a comment and
+    offline mode are V2 (DOC-058, DOC-018) and have no endpoint.
+
+    **Creating.** Blank, from a **template**, or from a **template filled from a CRM opportunity**: the file is
+    created in Drive in a folder the person edits, owned by them. A template is a Drive file the admin
+    registered with a category; making a document copies it and replaces its `{{field}}` placeholders from the
+    merge source (`GET /api/merge-fields`). The CRM's quote template is the merge from `crm-opportunity`; without
+    CRM the fields stay empty and the person types them. Save as and conversion between formats, and export to
+    PDF or PDF/A, are `POST /api/documents/{fileId}/exports`, which writes a new Drive file. At arrival Docs
+    copies the templates marked `onboarding` into the new person's welcome folder when Drive reports it
+    (`app.tunako.drive.lifecycle.reported`), which is DOC-028.
+
+    **Signing and invoicing.** "Envoyer pour signature" freezes a PDF copy next to the document in Drive and
+    creates a draft request in Sign (`POST /api/documents/{fileId}/signature-requests`); the person finishes in
+    Sign. "Créer la facture dans Invoicerr" adds a draft invoice there through the admin's outbound connector
+    (`/api/admin/connectors/invoicerr`, base URL and a Vault secret reference), nothing is sent.
+
+    **Spreadsheets as a destination.** Forms (answers to a form) and Invoicerr (the sales journal) get a
+    spreadsheet in Docs: they create it with `POST /api/documents` (`initialRows`) and add rows with
+    `POST /api/documents/{fileId}/rows`, a service call that edits the file through the engine without a
+    person in it (O-058, C-017, P-021).
+
+    **Search and recents.** The title and the text of a document are indexed by Drive and found by Home's
+    search (Drive's `GET /api/search`); Docs lists recents, shared and favourites with the Office filter
+    (`GET /api/documents`). A Docs link is `<docs url>/r/<drive file urn>`; its card is Drive's card.
+    `GET /api/refs/describe` is served for uniformity and answers 404 `{ urn, missing: true }` to anything, like
+    Home: Docs has no URN type.
+
+    **Events** (outbox): `app.tunako.docs.document.created`, `app.tunako.docs.comment.created`,
+    `app.tunako.docs.lifecycle.reported`. Consumed: `app.tunako.sign.request.sent | completed | refused |
+    cancelled | expired` (the signature state and the freezing of the source), `app.tunako.drive.lifecycle.reported`
+    (the welcome folder exists: copy the onboarding templates), `app.tunako.drive.file.trashed` (close the
+    sessions of the file) and `app.tunako.id.user.disabled` (revoke tokens). V2 and not here: review requests
+    (DOC-020), the links panel (DOC-021), the document in Notes, merge fields beyond the CRM (DOC-026, DOC-027,
+    DOC-030), linked cells (DOC-031), the payment status column (DOC-032), addendum (DOC-035), retention at
+    deletion (DOC-038), personal data alert (DOC-039), the AI buttons (DOC-050 to DOC-053), Google files
+    conversion (DOC-055), confidentiality classes (DOC-056).
+servers:
+  - url: http://localhost:5108
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          {
+            description: Alive.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
+          }
+  /api/config:
+    get:
+      operationId: getDocsConfig
+      summary: What the web needs to know about Docs in this organization (any member)
+      description: 'The formats offered and the default of each kind, whether the caller may create documents (the admin''s `whoCanCreate`), the size limit, whether external sharing is offered, the co-editing ceiling, whether the engine answers (the home screen shows "édition indisponible" and keeps the read only rendition otherwise), whether Sign, the CRM and the Invoicerr connector are there to show their buttons, and the editor languages. Nothing about the engine''s address.'
+      responses:
+        "200":
+          description: The configuration.
+          content: { application/json: { schema: { $ref: "#/components/schemas/DocsConfig" } } }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/documents:
+    get:
+      operationId: listDocuments
+      summary: Office documents the caller may view, by view and kind
+      description: |
+        `recent` (what the caller opened or changed lately, from Drive's recents), `shared` (what others shared
+        with them: who, when, at which level), `favorites` (Drive's), `signed` (documents with a signed version
+        the caller may view). Only the Office formats Docs opens. Each line carries what the home screen shows:
+        where it is in Drive, who changed it last and when, the signature state ("Signé", "Signature en cours"),
+        who is in it now ("En édition"), and the open comments. `q` matches the title; the text of documents is
+        searched by Drive's search, which Home calls.
+      parameters:
+        - { name: scope, in: query, schema: { enum: [recent, shared, favorites, signed], default: recent } }
+        - { name: kind, in: query, schema: { enum: [text, spreadsheet, presentation] } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: "A page, most recent first (`shared`: newest share first)."
+          content: { application/json: { schema: { $ref: "#/components/schemas/DocumentPage" } } }
+    post:
+      operationId: createDocument
+      summary: Create a document, blank, from a template, or filled from a CRM opportunity
+      description: |
+        The file is made in Drive in `folderId` (default the caller's personal space) with the caller's own token,
+        so the caller must edit the folder and owns the file. Without `templateId` it is a blank file of `kind` in
+        the default format (`format` overrides, within the allowed ones). With `templateId` the template file is
+        copied and its placeholders replaced: from `mergeFrom` (a URN, for now a `crm:opportunity` that the caller
+        may view; Docs reads `GET /api/opportunities/{id}/merge-data` of the CRM with the caller's token) and
+        from `values` (the fields the person typed in the gallery's form). A field the source does not have stays
+        as typed text to complete, as the gallery says ("Les autres champs restent à compléter"); the template
+        itself is never changed. `initialRows` fills the first sheet of a new spreadsheet (a header row first) and is
+        how Forms and Invoicerr start a spreadsheet. Publishes `app.tunako.docs.document.created`. Who may create is
+        the admin setting `whoCreates`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DocumentCreate" }
+      responses:
+        "201":
+          description: The document.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Document" } } }
+        "400":
+          {
+            description: "A format that is not allowed, an unknown template or folder, or `mergeFrom` that is not a supported source.",
+          }
+        "403":
+          {
+            description: "The admin limits creation and the caller is not in the allowed group, or the caller may not edit the folder, or may not view the merge source.",
+          }
+        "404": { description: "Unknown template." }
+        "413": { description: "A template or a row set above the size limit." }
+        "423": { description: "Drive is unavailable: storage is mandatory (`drive-unavailable`)." }
+        "507": { description: "A Drive quota is reached." }
+  /api/documents/{fileId}:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+    get:
+      operationId: getDocument
+      summary: One document, with what Docs knows about it (viewer of the file)
+      description: "Drive's metadata (name, folder, owner, version, size) plus the caller's level, the signature state, who is in it now, the number of open comments and of unsupported elements. A file that is not an Office format Docs opens is 415: Drive shows it with its own preview."
+      responses:
+        "200":
+          description: The document.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Document" } } }
+        "403": { description: "The caller may not view the file. Same answer whether or not it exists." }
+        "415": { description: "Not a format Docs opens." }
+  /api/documents/{fileId}/sessions:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+    post:
+      operationId: openSession
+      summary: Open the file in the editor and get the WOPI token (viewer of the file)
+      description: |
+        `mode` `edit` (default) asks for the best the caller may do: `edit` for a `can_edit`, `comment` for a
+        `commenter`, `read` for a reader; the answer says what was granted and, when it is less than asked,
+        why: `no-right`, `signed`, `signature-pending`, `editors-cap`, `archived-folder`, `mobile`, `compare`,
+        `view-requested`. `mode` `view` forces reading, `compare` opens `compareWithVersion` against the current
+        version with the changes marked (DOC-017: the comparison counts show in `compare`). `device` `mobile`
+        always reads. One call per tab: the same person may have several sessions on the same file, each with
+        its own token, and the engine counts them as one editor. The session ends with
+        `DELETE /api/sessions/{id}`, or by itself when the token lapses unrefreshed. Opening is written to
+        the file's journal in Home's audit.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SessionRequest" }
+      responses:
+        "201":
+          description: The session.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Session" } } }
+        "403": { description: "The caller may not view the file." }
+        "404": { description: "Unknown file or version." }
+        "413": { description: "The file is over the size limit of the settings." }
+        "415": { description: "A format that is not allowed or that Docs does not open." }
+        "423": { description: "Drive is unavailable: nothing can be opened or saved (C-131)." }
+        "503":
+          {
+            description: "The editing engine does not answer (`engine-unavailable`); the read only rendition is still served.",
+          }
+  /api/sessions/{id}/refresh:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: refreshSession
+      summary: Renew the access token before it lapses (the person who opened the session)
+      description: "Called by the Docs page about five minutes before `expiresAt`, with the caller's token. The right is checked again: a right withdrawn since turns the answer into 403 and the session ends."
+      responses:
+        "200":
+          description: The new token and its lifetime.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SessionToken" } } }
+        "403": { description: "The right was withdrawn, or the session is not the caller's." }
+        "404": { description: "The session ended." }
+  /api/sessions/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    delete:
+      operationId: closeSession
+      summary: End a session and revoke its token (the person who opened it; idempotent)
+      description: "Called when the tab closes (`sendBeacon` with the same token is accepted). The editor is given time to send its last save; Docs releases the WOPI lock when the last session of the file ends."
+      responses:
+        "204": { description: "Ended." }
+        "403": { description: "Not the caller's session." }
+  /api/documents/{fileId}/editors:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+    get:
+      operationId: listEditors
+      summary: Who is in the document now (viewer of the file)
+      description: 'For the presence avatars and the banner "Claire modifie" in the Docs frame (DOC-022); the engine draws the live cursors itself. Includes the ceiling in force and how many seats are used.'
+      responses:
+        "200":
+          description: The people and the cap.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Editors" } } }
+        "403": { description: "The caller may not view the file." }
+  /api/documents/{fileId}/comments:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+    get:
+      operationId: listComments
+      summary: The comment threads of a document, read only (viewer of the file)
+      description: |
+        What the mobile screen shows (open and resolved, each thread with the text it is about, the replies,
+        the people mentioned), and what the editor shows in its panel is the editor's own. Docs reads the
+        comments stored in the file at the version asked (default the latest) through the engine; a thread
+        written a second ago may take a save to appear. Replying is the editor's (desktop) and V2 on mobile.
+      parameters:
+        - { name: state, in: query, schema: { enum: [open, resolved, all], default: all } }
+        - { name: version, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The threads, newest first, with the counts.
+          content: { application/json: { schema: { $ref: "#/components/schemas/CommentThreads" } } }
+        "403": { description: "The caller may not view the file." }
+  /api/documents/{fileId}/mentions:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+    post:
+      operationId: mentionPeople
+      summary: Notify the people mentioned in a comment, and offer to share (can_comment on the file)
+      description: |
+        The Docs page calls it when the editor signals a comment with an @mention (C-003, DOC-015). Docs
+        publishes `app.tunako.docs.comment.created`, which makes the hub's inbox item, for the mentioned people
+        who may view the file. A person who cannot is returned in `noAccess` and **is not told anything** until
+        the author chooses: the same call again with `shareRole` (`reader`, `commenter`, `editor`) shares the
+        file with them through Drive (`POST /api/files/{id}/shares`, with the caller's token, so the caller must
+        own the file; else 403 for that person in `results`) and then notifies them. Answering "Ne pas
+        partager" is simply not calling again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MentionRequest" }
+      responses:
+        "200":
+          description: One result per mentioned person.
+          content: { application/json: { schema: { $ref: "#/components/schemas/MentionResult" } } }
+        "400": { description: "No mention, or an unknown user." }
+        "403": { description: "The caller may not comment on the file." }
+  /api/documents/{fileId}/compatibility:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+    get:
+      operationId: getCompatibility
+      summary: What the engine could not reproduce in this file (viewer of the file)
+      description: |
+        The warning shown at opening (DOC-005): macros ignored and never run, embedded OLE objects shown as a
+        frozen picture, controls without interaction, fonts replaced, animations replaced. It is computed when
+        a version is first opened and kept, so the mobile reader can show it without opening a session. The file
+        itself is never changed by it.
+      parameters:
+        - { name: version, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The findings; an empty list when the file is clean.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Compatibility" } } }
+        "403": { description: "The caller may not view the file." }
+  /api/unsupported-elements:
+    get:
+      operationId: listUnsupportedElements
+      summary: The published list of what the engine does not reproduce (any member)
+      description: "The same list as in the documentation and in the admin screen: element, formats, what happens at opening. It follows the engine's version."
+      responses:
+        "200":
+          description: The catalogue.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [engineVersion, items, updatedOn]
+                properties:
+                  engineVersion: { type: string }
+                  updatedOn: { type: string, format: date }
+                  items: { type: array, items: { $ref: "#/components/schemas/UnsupportedKind" } }
+  /api/documents/{fileId}/exports:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+    post:
+      operationId: exportDocument
+      summary: Save as another format or export to PDF, as a new Drive file (viewer of the file, editor of the folder)
+      description: |
+        `format` one of the allowed ones (a conversion: docx to odt, xlsx to ods...) or `pdf`; `pdfa` makes a PDF/A
+        for archiving and `includeComments` keeps the comments in the PDF. The result is a new file (version 1)
+        owned by the caller in `folderId` (default the source's folder if the caller may edit it, else their
+        personal space), named `name` or the source's name with the new extension. `version` exports an older
+        version. Docs's own screens, Sign (to convert an Office file into the PDF it freezes) and the mobile
+        "PDF" button use it. Publishes Drive's `file.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExportRequest" }
+      responses:
+        "201":
+          description: The new file.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExportResult" } } }
+        "400": { description: "A format that is not allowed or cannot be made from this one." }
+        "403": { description: "The caller may not view the file or edit the folder." }
+        "503": { description: "The engine does not answer." }
+  /api/documents/{fileId}/rendition:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+    get:
+      operationId: getRendition
+      summary: A faithful PDF or picture of a version, for reading (viewer of the file)
+      description: |
+        For the mobile reader and for previews (Notes embedding, cards): `pdf` the whole document, `png` one
+        page (`page`, at `width` pixels). Produced by the engine from the version Drive holds, cached by file and
+        version (`ETag`), never contains the comments unless `comments` is true. No session and no WOPI token are
+        involved: the bearer is the caller's, and the rights are checked on the file.
+      parameters:
+        - { name: format, in: query, schema: { enum: [pdf, png], default: pdf } }
+        - {
+            name: page,
+            in: query,
+            schema: { type: integer, minimum: 1, default: 1 },
+            description: "For `png`.",
+          }
+        - {
+            name: width,
+            in: query,
+            schema: { type: integer, minimum: 100, maximum: 3000, default: 1200 },
+            description: "For `png`.",
+          }
+        - { name: version, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: comments, in: query, schema: { type: boolean, default: false } }
+      responses:
+        "200":
+          description: The rendition.
+          headers:
+            ETag: { schema: { type: string } }
+            X-Page-Count: { schema: { type: integer }, description: "Pages of the document." }
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+        "403": { description: "The caller may not view the file." }
+        "503": { description: "The engine does not answer." }
+  /api/documents/{fileId}/signature-preview:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+    get:
+      operationId: getSignaturePreview
+      summary: What "Envoyer pour signature" will do, and who it proposes (viewer of the file)
+      description: |
+        For the first screen of the flow (DOC-033): the name of the PDF copy that will be frozen, the folder it
+        goes to, its page count, and the **proposed signers**: the contacts of the CRM opportunity this document
+        was made from (their name, address and role), the caller as an internal signer, plus the people the
+        template names. They are only a proposal; the person edits them in Sign. Empty without Sign (`signAvailable`
+        false in the config) or without an origin.
+      responses:
+        "200":
+          description: The preview.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignaturePreview" } } }
+        "403": { description: "The caller may not view the file." }
+        "409":
+          { description: "A signature request on this document is already in progress; the body names it." }
+  /api/documents/{fileId}/signature-requests:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+    post:
+      operationId: sendForSignature
+      summary: Freeze a PDF copy and start a Sign draft (editor of the file)
+      description: |
+        Docs makes the PDF of the current version next to the document (`export`, `<name>, pour signature.pdf`),
+        then creates a draft in Sign (`POST /api/requests`) with the caller's token: `fileUrn` the PDF,
+        `sourceFileUrn` this document, `originUrn` the CRM opportunity when there is one, the chosen signers, one
+        signature field per signer at the end (`defaultSignaturePlacement`), and `idempotencyKey` `docs-<fileId>-
+        <version>`, so a double click gives one draft. Sign locks the PDF in Drive. Nothing is sent: the answer
+        has the draft and the Sign URL where the person completes the wizard. When the request is sent Docs
+        locks the document in the editor until Sign reports the end (`app.tunako.sign.request.*`).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                signers:
+                  type: array
+                  description: The proposal as the person edited it. Omitted, Sign gets the preview's.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [role]
+                    properties:
+                      userId: { type: string }
+                      name: { type: string }
+                      email: { type: string, format: email }
+                      sourceUrn: { $ref: "#/components/schemas/Urn" }
+                      role: { enum: [signer, reviewer, copy] }
+                      step: { type: integer, minimum: 1 }
+      responses:
+        "201":
+          description: The draft.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignatureDraft" } } }
+        "403": { description: "The caller may not edit the file or is not a sender in Sign." }
+        "409": { description: "A request on this document is in progress or the document is already signed." }
+        "422": { description: "Sign is not enabled." }
+  /api/documents/{fileId}/invoice-drafts:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+    post:
+      operationId: createInvoiceDraft
+      summary: Add a draft invoice to Invoicerr from a quote (viewer of the file)
+      description: |
+        What it asks Invoicerr: create a draft invoice for `customer` with `lines` and a link back to the Drive
+        file; Docs does not contract Invoicerr's API beyond that, the connector adapter does. Without `lines` Docs
+        reads the first table of the document whose columns are description, quantity, unit price and amount
+        excluding tax (a best effort that returns the lines it found in the answer), without `customer` it
+        takes the account of the CRM opportunity the document came from. Nothing is sent to the customer
+        (DOC-036). Needs the connector (`invoicerrConnected` in the config).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InvoiceDraftRequest" }
+      responses:
+        "201":
+          description: The draft in Invoicerr.
+          content: { application/json: { schema: { $ref: "#/components/schemas/InvoiceDraft" } } }
+        "403": { description: "The caller may not view the file." }
+        "422": { description: "No connector, no customer found, or no lines found: the body says which." }
+        "502": { description: "Invoicerr refused or did not answer; its status is in the body." }
+  /api/documents/{fileId}/rows:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+    post:
+      operationId: appendRows
+      summary: Append rows to the first (or a named) sheet of a spreadsheet (editor of the file, or a service)
+      description: |
+        For Forms (one row per answer) and Invoicerr (the sales journal): Docs opens the file in the engine
+        without a person, adds the rows after the last used row, and Drive gets a new version. Values are text,
+        numbers, booleans or ISO dates; a string starting with `=` is stored as text, never as a formula. The
+        caller is the person with `can_edit`, or an ID service account with the app role `docs:writer`, which
+        writes as the file's owner. At most 1000 rows per call; `idempotencyKey` makes a retry append once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RowsRequest" }
+      responses:
+        "200":
+          description: Appended.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [appended, firstRow, version]
+                properties:
+                  appended: { type: integer }
+                  firstRow: { type: integer, minimum: 1 }
+                  version: { type: integer, description: "The Drive version written." }
+        "400": { description: "Not a spreadsheet, an unknown sheet, or more than 1000 rows." }
+        "403": { description: "Not an editor, and not a service with `docs:writer`." }
+        "423": { description: "The file is locked by a signature, or its folder is archived." }
+        "503": { description: "The engine does not answer." }
+  /api/templates:
+    get:
+      operationId: listTemplates
+      summary: The gallery of templates (any member)
+      description: |
+        The organization's templates first, grouped by category, then Tunako's own (which the admin may hide). A
+        template is a Drive file the admin registered; the gallery shows its category, its kind, its format and
+        whether it can be filled from the CRM (`mergeSource`). `counts` per category for the tabs.
+      parameters:
+        - { name: category, in: query, schema: { type: string }, description: "A category id." }
+        - { name: kind, in: query, schema: { enum: [text, spreadsheet, presentation] } }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The templates and the categories with their counts.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TemplateGallery" } } }
+  /api/templates/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getTemplate
+      summary: One template (any member)
+      responses:
+        "200":
+          description: The template.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Template" } } }
+        "404": { description: "Unknown template." }
+  /api/templates/{id}/merge-preview:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: previewMerge
+      summary: What a merge would fill and what it would leave empty (any member who may view the source)
+      description: |
+        For the gallery card "Ce que sera rempli" (client, site address, offer lines: filled or to complete)
+        before the document is created. Nothing is created or changed. The caller must be able to view the source;
+        a source whose app is not enabled answers 422 and the gallery hides the choice.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mergeFrom]
+              properties: { mergeFrom: { $ref: "#/components/schemas/Urn" } }
+      responses:
+        "200":
+          description: One line per field the template uses.
+          content: { application/json: { schema: { $ref: "#/components/schemas/MergePreview" } } }
+        "403": { description: "The caller may not view the source." }
+        "404": { description: "Unknown template." }
+        "422": { description: "That kind of source is not supported, or its app is not enabled." }
+  /api/merge-fields:
+    get:
+      operationId: listMergeFields
+      summary: The fields a template may use, by source (any member)
+      description: "The names to put between double braces in a template file (`{{account.name}}`, `{{contact.fullName}}`, `{{opportunity.amountExclTax}}`, `{{lines}}` for the offer lines as a table), with a label and an example. This version has one source, `crm-opportunity`; the list for a source whose app is off is empty."
+      parameters:
+        - { name: source, in: query, schema: { enum: [crm-opportunity] } }
+      responses:
+        "200":
+          description: The fields.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/MergeField" }
+  /api/template-categories:
+    get:
+      operationId: listTemplateCategories
+      summary: The categories of the gallery (any member)
+      responses:
+        "200":
+          description: In the admin's order.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/TemplateCategory" } }
+  /wopi/files/{fileId}:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+      - { $ref: "#/components/parameters/AccessToken" }
+    get:
+      operationId: wopiCheckFileInfo
+      summary: WOPI CheckFileInfo (engine, with the access token)
+      description: |
+        Answers the properties the engine needs: `BaseFileName`, `Size`, `OwnerId`, `UserId`,
+        `UserFriendlyName`, `Version` (the Drive version as a string), `LastModifiedTime`, `UserCanWrite` (false
+        for `comment` and `read`), `UserCanNotWriteRelative` false (save as is allowed), `SupportsLocks` and
+        `SupportsUpdate` true, `SupportsRename`, `DisableExport` and `DisablePrint` from the settings, and the
+        flags that put the engine in its comment-only mode for `comment` access. The token carries the person:
+        the engine's cursors and tracked changes carry their name. The file's real rights are re-read from
+        OpenFGA, not only from the token.
+      security: [{ wopiToken: [] }]
+      responses:
+        "200":
+          description: The WOPI file info.
+          content: { application/json: { schema: { $ref: "#/components/schemas/WopiFileInfo" } } }
+        "401":
+          {
+            description: "The token is unknown, expired or revoked (the engine shows a session-expired message).",
+          }
+        "404": { description: "The file does not exist in Drive any more." }
+    post:
+      operationId: wopiFileOperation
+      summary: WOPI Lock, Unlock, RefreshLock, GetLock, UnlockAndRelock, PutRelativeFile, RenameFile
+      description: |
+        The operation is the `X-WOPI-Override` header; `X-WOPI-Lock` carries the lock id. `LOCK` sets the lock
+        (409 with the current one in `X-WOPI-Lock` when another holds it), `GET_LOCK` returns it, `REFRESH_LOCK`
+        and `UNLOCK_AND_RELOCK` extend or change it, `UNLOCK` releases it (and flushes the coalesced save),
+        `PUT_RELATIVE` is "save as": it writes a **new Drive file** next to the first in the same folder (the
+        person must edit the folder) and answers its URL and WOPI source, `RENAME_FILE` renames the Drive file.
+        A write while a signature locks the document is 409 with `X-WOPI-LockFailureReason` `signature`. The
+        lock table is Docs's; it holds no file content.
+      security: [{ wopiToken: [] }]
+      parameters:
+        - name: X-WOPI-Override
+          in: header
+          required: true
+          schema:
+            { enum: [LOCK, GET_LOCK, REFRESH_LOCK, UNLOCK, UNLOCK_AND_RELOCK, PUT_RELATIVE, RENAME_FILE] }
+        - { name: X-WOPI-Lock, in: header, required: false, schema: { type: string, maxLength: 1024 } }
+        - { name: X-WOPI-OldLock, in: header, required: false, schema: { type: string, maxLength: 1024 } }
+        - {
+            name: X-WOPI-RequestedName,
+            in: header,
+            required: false,
+            schema: { type: string },
+            description: "For RENAME_FILE and PUT_RELATIVE, UTF-7 as the protocol says.",
+          }
+      requestBody:
+        required: false
+        description: "The new file's bytes, for PUT_RELATIVE."
+        content:
+          application/octet-stream: { schema: { type: string, format: binary } }
+      responses:
+        "200":
+          description: Done. `X-WOPI-Lock` carries the lock for GET_LOCK; PUT_RELATIVE returns `{ Name, Url, HostViewUrl, HostEditUrl }`.
+          headers:
+            X-WOPI-Lock: { schema: { type: string } }
+        "401": { description: "Unknown, expired or revoked token." }
+        "404": { description: "Unknown file." }
+        "409":
+          {
+            description: "Lock mismatch, or a signature holds the document. `X-WOPI-Lock` has the current lock.",
+          }
+        "413": { description: "A PUT_RELATIVE over the size limit." }
+        "501": { description: "An operation Docs does not implement." }
+  /wopi/files/{fileId}/contents:
+    parameters:
+      - { $ref: "#/components/parameters/FileId" }
+      - { $ref: "#/components/parameters/AccessToken" }
+    get:
+      operationId: wopiGetFile
+      summary: WOPI GetFile (engine, with the access token)
+      description: "Streams the bytes of the version Drive holds (or `X-WOPI-ItemVersion`), read by Docs with its service account acting for the token's user. The bytes pass through; Docs keeps none."
+      security: [{ wopiToken: [] }]
+      responses:
+        "200":
+          description: The file.
+          headers:
+            X-WOPI-ItemVersion: { schema: { type: string } }
+          content: { application/octet-stream: { schema: { type: string, format: binary } } }
+        "401": { description: "Unknown, expired or revoked token." }
+        "404": { description: "Unknown file." }
+        "423":
+          {
+            description: "Drive is unavailable (`drive-unavailable`): the engine shows an error and blocks saving.",
+          }
+    post:
+      operationId: wopiPutFile
+      summary: WOPI PutFile (engine, with the access token)
+      description: |
+        Saves the document as a new Drive version in the name of the token's user (autosaves of the same person
+        within five minutes coalesce into one version, see the introduction), or refuses. Headers carry the lock
+        (`X-WOPI-Lock`, mismatch is 409 and the engine keeps the work and retries) and, from the engine,
+        `X-LOOL-WOPI-IsAutosave` and `X-LOOL-WOPI-IsExitSave`. The answer's `X-WOPI-ItemVersion` is the Drive
+        version written, and `LastModifiedTime` is returned in the body.
+      security: [{ wopiToken: [] }]
+      parameters:
+        - { name: X-WOPI-Lock, in: header, required: false, schema: { type: string } }
+        - { name: X-LOOL-WOPI-IsAutosave, in: header, required: false, schema: { type: string } }
+        - { name: X-LOOL-WOPI-IsExitSave, in: header, required: false, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: { schema: { type: string, format: binary } }
+      responses:
+        "200":
+          description: Saved.
+          headers:
+            X-WOPI-ItemVersion: { schema: { type: string } }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { LastModifiedTime: { type: string, format: date-time } }
+        "401": { description: "Unknown, expired or revoked token." }
+        "403":
+          {
+            description: "The token's user may not write (comment or read access, or the right was withdrawn).",
+          }
+        "409": { description: "Lock mismatch, or a signature holds the document." }
+        "413": { description: "Over the size limit of the settings." }
+        "423":
+          { description: "Drive is unavailable, the folder is archived or a `readOnly` Drive lock stands." }
+        "507": { description: "A Drive quota is reached." }
+  /api/admin/settings:
+    get:
+      operationId: getDocsAdminSettings
+      summary: The Docs settings (admin)
+      responses:
+        "200":
+          description: The settings.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setDocsAdminSettings
+      summary: Change the Docs settings (admin)
+      description: |
+        Allowed formats per kind and the default of each, who may create documents, the maximum file size, whether the
+        Share button offers external links (the rights stay Drive's), the optional ceiling of simultaneous editors
+        per document (null: none, the default), hiding Tunako's own templates and the save coalescing window. Macros
+        are not a setting: they are never run (`macros` is read only). Takes effect for the sessions opened
+        from then on. Journaled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminSettings" }
+      responses:
+        "200":
+          description: The settings as saved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "400":
+          {
+            description: "A default format that is not allowed, a ceiling below 1, or a size beyond Drive's limit.",
+          }
+        "403": { description: "Not an admin." }
+  /api/admin/engine:
+    get:
+      operationId: getEngine
+      summary: The editing engine and its health (admin)
+      description: |
+        Which engine, its version, the addresses (the one browsers load the editor from, the one Docs calls, and
+        the one the engine calls Docs on), the state, the WOPI connection, how many documents and people are open
+        now, the engine's memory, the time of the last check (every minute) and the warning about the community
+        version's connection limit. The engine's admin secret is never returned.
+      responses:
+        "200":
+          description: The engine.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Engine" } } }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setEngine
+      summary: Point Docs at an engine (admin)
+      description: |
+        `kind` is `collabora` today; the field exists so another engine behind WOPI can be chosen without
+        changing a file. Docs checks the discovery document of the engine at `internalUrl` before it saves
+        (422 when it does not answer or does not know the formats). Open sessions keep their tokens.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EngineInput" }
+      responses:
+        "200":
+          description: The engine as saved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Engine" } } }
+        "400": { description: "An address that is not https (except localhost)." }
+        "403": { description: "Not an admin." }
+        "422": { description: "The engine did not answer its discovery." }
+  /api/admin/engine/test:
+    post:
+      operationId: testEngine
+      summary: Test the connection to the engine now (admin)
+      description: "Asks the discovery, makes the engine fetch a one-byte test file from Docs's WOPI address with a throwaway token, and answers each step: it is how the admin finds out that the WOPI address is not reachable from the engine."
+      responses:
+        "200":
+          description: Each step and its result.
+          content: { application/json: { schema: { $ref: "#/components/schemas/EngineTest" } } }
+        "403": { description: "Not an admin." }
+  /api/admin/templates:
+    post:
+      operationId: createTemplate
+      summary: Register a Drive file as a template (admin)
+      description: '"Ajouter un modèle" and "Importer depuis Drive" are this call: `fileUrn` is a Drive file the admin may read, a copy of its latest version is not made, the file itself is the template and the admin should keep it in a folder only they edit. A template''s category is required, `mergeSource` says what it can be filled from, `onboarding` true makes Docs copy it into each new person''s welcome folder (DOC-028). Journaled, with the name of the file.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TemplateInput" }
+      responses:
+        "201":
+          description: The template.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Template" } } }
+        "400": { description: "A format that is not allowed, or an unknown category." }
+        "403": { description: "Not an admin, or the admin may not read the file." }
+  /api/admin/templates/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    patch:
+      operationId: updateTemplate
+      summary: Rename, re-file or point a template at another Drive file (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TemplatePatch" }
+      responses:
+        "200":
+          description: The template.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Template" } } }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown template." }
+    delete:
+      operationId: deleteTemplate
+      summary: Take a template out of the gallery (admin)
+      description: The Drive file is not touched. Documents made from it stay.
+      responses:
+        "204": { description: "Removed." }
+        "403": { description: "Not an admin." }
+  /api/admin/template-categories:
+    post:
+      operationId: createTemplateCategory
+      summary: Add a category (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 60 }
+                position: { type: integer, minimum: 0 }
+      responses:
+        "201":
+          description: The category.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TemplateCategory" } } }
+        "403": { description: "Not an admin." }
+        "409": { description: "A category of that name exists." }
+  /api/admin/template-categories/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    patch:
+      operationId: updateTemplateCategory
+      summary: Rename or reorder a category (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 60 }
+                position: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: The category.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TemplateCategory" } } }
+        "403": { description: "Not an admin." }
+    delete:
+      operationId: deleteTemplateCategory
+      summary: Delete an empty category (admin)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not an admin." }
+        "409": { description: "Templates are still in it." }
+  /api/admin/fonts:
+    get:
+      operationId: listFonts
+      summary: The company fonts the engine loads (admin)
+      description: "The charter fonts of the organization (DOC-010): Drive files the admin registered, loaded by the engine and embedded in the PDFs it makes. Docs keeps the list; the bytes stay in Drive and the engine receives a copy at load time."
+      responses:
+        "200":
+          description: The fonts.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Font" } } } }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: addFont
+      summary: Register a font file from Drive (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fileUrn]
+              properties: { fileUrn: { $ref: "#/components/schemas/Urn" } }
+      responses:
+        "201":
+          description: "The font, `pending` until the engine has loaded it."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Font" } } }
+        "400": { description: "Not a TrueType, OpenType or WOFF2 file." }
+        "403": { description: "Not an admin." }
+  /api/admin/fonts/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    delete:
+      operationId: removeFont
+      summary: Stop loading a font (admin)
+      description: "Documents that use it get a close font at the next opening. The Drive file stays."
+      responses:
+        "204": { description: "Removed." }
+        "403": { description: "Not an admin." }
+  /api/admin/compatibility-report:
+    get:
+      operationId: getCompatibilityReport
+      summary: What happened when migrated Office files were opened (admin)
+      description: |
+        The counts (opened without deviation, with deviations, not opened) and the list of files with what the
+        engine could not reproduce, whether their comments and history were kept, for the migration screen
+        (DOC-054, C-115). Built from the findings Docs keeps at each first opening of a version; `since` limits it
+        to a migration batch. `Accept: text/csv` downloads it.
+      parameters:
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: result, in: query, schema: { enum: [clean, deviations, not-opened] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/CompatibilityReport" } }
+            text/csv: { schema: { type: string } }
+        "403": { description: "Not an admin." }
+  /api/admin/export:
+    get:
+      operationId: exportDocsSettings
+      summary: The templates and the settings as JSON (admin)
+      description: "The registered templates (with their Drive file URNs), the categories, the fonts and the settings. The documents themselves are Drive's, in their own format."
+      responses:
+        "200":
+          description: The export.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [exportedAt, settings, categories, templates]
+                properties:
+                  exportedAt: { type: string, format: date-time }
+                  settings: { $ref: "#/components/schemas/AdminSettings" }
+                  categories: { type: array, items: { $ref: "#/components/schemas/TemplateCategory" } }
+                  templates: { type: array, items: { $ref: "#/components/schemas/Template" } }
+                  fonts: { type: array, items: { $ref: "#/components/schemas/Font" } }
+        "403": { description: "Not an admin." }
+  /api/admin/audit:
+    get:
+      operationId: listDocsAudit
+      summary: The Docs journal (admin)
+      description: |
+        Opening and export of a document, a signature request made from it, a template added, changed or
+        removed, a change of settings or of engine, a font added. Creation, comments and version changes are
+        also in Home's audit from the events and Drive's activity; this journal holds what has no event.
+      parameters:
+        - { name: type, in: query, schema: { type: string } }
+        - { name: actorId, in: query, schema: { type: string } }
+        - { name: fileUrn, in: query, schema: { $ref: "#/components/schemas/Urn" } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Entries, latest first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AuditPage" } } }
+        "403": { description: "Not an admin." }
+  /api/admin/connectors/invoicerr:
+    get:
+      operationId: getInvoicerrConnector
+      summary: The connection to Invoicerr, for "Créer la facture" (admin)
+      description: "Same shape as the CRM's and Expenses's: a base URL and a reference to a Vault secret that holds the API key (or a write-only key). The admin may point the three apps at the same secret. The key is never returned."
+      responses:
+        "200":
+          description: The connector.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Connector" } } }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setInvoicerrConnector
+      summary: Set the connection to Invoicerr (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Connector" }
+      responses:
+        "200":
+          description: The connector as saved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Connector" } } }
+        "400": { description: "A base URL that is not https." }
+        "403": { description: "Not an admin." }
+        "422": { description: "The secret does not exist in Vault." }
+  /api/admin/connectors/invoicerr/test:
+    post:
+      operationId: testInvoicerrConnector
+      summary: Check that Invoicerr answers with that key (admin)
+      responses:
+        "200":
+          description: Reachable and the key is accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties: { ok: { type: boolean }, status: { type: integer }, message: { type: string } }
+        "403": { description: "Not an admin." }
+        "422": { description: "No connector is set." }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    wopiToken:
+      type: apiKey
+      in: query
+      name: access_token
+      description: "The WOPI access token minted by `POST /api/documents/{fileId}/sessions`. Only the `/wopi` paths take it."
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    FileId:
+      name: fileId
+      in: path
+      required: true
+      description: The Drive file id, the last part of the `drive:file` URN.
+      schema: { type: string }
+    AccessToken:
+      name: access_token
+      in: query
+      required: true
+      schema: { type: string }
+  schemas:
+    Health:
+      type: object
+      properties: { status: { const: ok }, app: { type: string } }
+    Urn:
+      type: string
+      pattern: "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    Kind: { enum: [text, spreadsheet, presentation] }
+    Level: { enum: [reader, commenter, editor, owner], description: "Drive's levels." }
+    DocsConfig:
+      type: object
+      required: [canCreate, formats, defaultFormats, maxFileSizeBytes, externalSharing, engineAvailable, apps]
+      properties:
+        canCreate: { type: boolean }
+        formats:
+          type: object
+          required: [text, spreadsheet, presentation]
+          properties:
+            text: { type: array, items: { type: string } }
+            spreadsheet: { type: array, items: { type: string } }
+            presentation: { type: array, items: { type: string } }
+        defaultFormats:
+          type: object
+          properties:
+            { text: { type: string }, spreadsheet: { type: string }, presentation: { type: string } }
+        maxFileSizeBytes: { type: integer }
+        externalSharing:
+          { type: boolean, description: "The Share button offers an external link (and Drive allows it)." }
+        maxEditors: { type: [integer, "null"] }
+        engineAvailable: { type: boolean }
+        editorLanguage: { type: string, description: "The caller's language for the editor, from ID." }
+        apps:
+          type: object
+          properties:
+            sign: { type: boolean }
+            crm: { type: boolean }
+            invoicerr: { type: boolean, description: "The connector is set (not an app of the suite)." }
+            drive: { type: boolean }
+    Document:
+      type: object
+      required: [fileUrn, id, name, kind, format, mimeType, size, version, myRole, state]
+      properties:
+        fileUrn: { $ref: "#/components/schemas/Urn" }
+        id: { type: string, description: "Drive file id." }
+        name: { type: string }
+        kind: { $ref: "#/components/schemas/Kind" }
+        format: { type: string, examples: [docx] }
+        mimeType: { type: string }
+        size: { type: integer, minimum: 0 }
+        version: { type: integer, minimum: 1 }
+        folder:
+          type: object
+          required: [id, name]
+          properties:
+            id: { type: string }
+            name: { type: string }
+            path: { type: string, description: "`Clients / Verdier Menuiseries`." }
+        ownerId: { type: string }
+        lastModifiedBy: { type: [string, "null"], description: "User id." }
+        lastModifiedAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        myRole: { $ref: "#/components/schemas/Level" }
+        state:
+          enum: [idle, editing, signature-pending, signed]
+          description: "editing: somebody is in the editor now. signature-pending: a Sign request on it is in progress, the document is read only. signed: a request was completed, the signed version is locked and the document is read only."
+        editors: { type: array, items: { type: string }, description: "User ids in it now." }
+        openComments: { type: [integer, "null"], description: "Null when not yet read from the file." }
+        unsupported: { type: integer, minimum: 0, description: "Findings at the latest opened version." }
+        signature:
+          oneOf:
+            - { $ref: "#/components/schemas/SignatureState" }
+            - { type: "null" }
+        template: { type: [object, "null"], properties: { id: { type: string }, name: { type: string } } }
+        originUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "The CRM opportunity it was made from.",
+          }
+        share:
+          type: object
+          description: "Only in `scope` `shared`."
+          properties:
+            sharedBy: { type: string }
+            sharedAt: { type: string, format: date-time }
+        favorite: { type: boolean }
+    SignatureState:
+      type: object
+      required: [status, requestUrn]
+      properties:
+        status: { enum: [pending, signed] }
+        requestUrn: { $ref: "#/components/schemas/Urn" }
+        signedFileUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        signedAt: { type: [string, "null"], format: date-time }
+        signedBy: { type: array, items: { type: string }, description: Names. }
+    DocumentPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Document" } }
+        nextCursor: { type: [string, "null"] }
+    DocumentCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200, description: "Without the extension." }
+        kind: { $ref: "#/components/schemas/Kind" }
+        format: { type: string }
+        folderId: { type: string }
+        templateId: { type: string }
+        mergeFrom: { $ref: "#/components/schemas/Urn" }
+        values:
+          {
+            type: object,
+            additionalProperties: { type: string },
+            description: "Typed values for template fields no source gives.",
+          }
+        initialRows:
+          type: array
+          maxItems: 1000
+          items: { type: array, items: { type: [string, number, boolean, "null"] } }
+          description: "For a new spreadsheet: the first rows."
+    SessionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        mode: { enum: [edit, view, compare], default: edit }
+        device: { enum: [desktop, mobile], default: desktop }
+        compareWithVersion: { type: integer, minimum: 1 }
+        version: { type: integer, minimum: 1, description: "Open an older version read only." }
+        language: { type: string, description: "BCP 47, default the caller's from ID." }
+    SessionToken:
+      type: object
+      required: [accessToken, expiresAt, accessTokenTtl]
+      properties:
+        accessToken: { type: string }
+        expiresAt: { type: string, format: date-time }
+        accessTokenTtl:
+          {
+            type: integer,
+            description: "Milliseconds since the epoch, the WOPI `access_token_ttl` the form carries.",
+          }
+    Session:
+      type: object
+      required: [id, fileUrn, name, kind, access, editor, token, user]
+      properties:
+        id: { type: string }
+        fileUrn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string }
+        kind: { $ref: "#/components/schemas/Kind" }
+        version: { type: integer, minimum: 1, description: "The Drive version the session opened." }
+        access: { enum: [edit, comment, read] }
+        reason:
+          oneOf:
+            - {
+                enum:
+                  [
+                    no-right,
+                    signed,
+                    signature-pending,
+                    editors-cap,
+                    archived-folder,
+                    mobile,
+                    compare,
+                    view-requested,
+                  ],
+              }
+            - { type: "null" }
+          description: "Why `access` is less than asked, or null."
+        editor:
+          type: object
+          required: [url, method, fields]
+          description: "What the page puts in its iframe: a form `method` to `url` with these `fields` (the token and its lifetime, as WOPI requires) targeting the iframe."
+          properties:
+            engine: { type: string, examples: [collabora] }
+            url: { type: string, format: uri }
+            method: { const: POST }
+            fields: { type: object, additionalProperties: { type: string } }
+        token: { $ref: "#/components/schemas/SessionToken" }
+        user:
+          type: object
+          required: [id, name]
+          properties: { id: { type: string }, name: { type: string }, color: { type: string } }
+        editors: { type: array, items: { $ref: "#/components/schemas/Editor" } }
+        unsupported: { type: array, items: { $ref: "#/components/schemas/UnsupportedFinding" } }
+        signature:
+          oneOf:
+            - { $ref: "#/components/schemas/SignatureState" }
+            - { type: "null" }
+        compare:
+          type: [object, "null"]
+          properties:
+            baseVersion: { type: integer }
+            additions: { type: integer }
+            deletions: { type: integer }
+    Editor:
+      type: object
+      required: [userId, name, access, since]
+      properties:
+        userId: { type: string }
+        name: { type: string }
+        color: { type: string }
+        access: { enum: [edit, comment, read] }
+        since: { type: string, format: date-time }
+    Editors:
+      type: object
+      required: [items, editorsInUse]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Editor" } }
+        editorsInUse:
+          { type: integer, minimum: 0, description: "People with `edit` access (counted once each)." }
+        cap: { type: [integer, "null"], description: "The admin's ceiling, null for none." }
+    UnsupportedKind:
+      type: object
+      required: [kind, label, formats, handling]
+      properties:
+        kind: { enum: [macro, ole-object, activex, missing-font, animation, other] }
+        label: { type: string }
+        formats: { type: array, items: { type: string } }
+        handling: { type: string, description: "What happens at opening, in words." }
+    UnsupportedFinding:
+      type: object
+      required: [kind, count]
+      properties:
+        kind: { enum: [macro, ole-object, activex, missing-font, animation, other] }
+        count: { type: integer, minimum: 1 }
+        detail: { type: string, description: "`1 module VBA`, `Calibri Light remplacée`." }
+    Compatibility:
+      type: object
+      required: [version, checkedAt, findings]
+      properties:
+        version: { type: integer }
+        checkedAt: { type: string, format: date-time }
+        findings: { type: array, items: { $ref: "#/components/schemas/UnsupportedFinding" } }
+    CommentThreads:
+      type: object
+      required: [open, resolved, threads]
+      properties:
+        open: { type: integer }
+        resolved: { type: integer }
+        threads:
+          type: array
+          items:
+            type: object
+            required: [id, resolved, comments]
+            properties:
+              id: { type: string }
+              resolved: { type: boolean }
+              anchorText:
+                {
+                  type: [string, "null"],
+                  description: "The text the thread is about, at most 200 characters.",
+                }
+              location:
+                { type: [string, "null"], description: "`Page 3`, `Feuille Devis, B12`, `Diapositive 4`." }
+              comments:
+                type: array
+                items:
+                  type: object
+                  required: [id, authorId, text, createdAt]
+                  properties:
+                    id: { type: string }
+                    authorId:
+                      {
+                        type: [string, "null"],
+                        description: "Null when the author is not a user (an imported comment).",
+                      }
+                    authorName: { type: string }
+                    createdAt: { type: string, format: date-time }
+                    text: { type: string }
+                    mentions: { type: array, items: { type: string } }
+    MentionRequest:
+      type: object
+      additionalProperties: false
+      required: [commentId, userIds, text]
+      properties:
+        commentId: { type: string }
+        parentCommentId: { type: [string, "null"] }
+        userIds: { type: array, minItems: 1, maxItems: 20, items: { type: string } }
+        text: { type: string, maxLength: 4000 }
+        shareRole:
+          {
+            enum: [reader, commenter, editor],
+            description: "Share the file with the mentioned people who cannot see it, then notify them.",
+          }
+    MentionResult:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [userId, status]
+            properties:
+              userId: { type: string }
+              status: { enum: [notified, no-access, shared, share-refused] }
+    ExportRequest:
+      type: object
+      additionalProperties: false
+      required: [format]
+      properties:
+        format: { type: string, examples: [pdf, odt, xlsx] }
+        pdfa: { type: boolean, default: false }
+        includeComments: { type: boolean, default: false }
+        name: { type: string }
+        folderId: { type: string }
+        version: { type: integer, minimum: 1 }
+    ExportResult:
+      type: object
+      required: [fileUrn, name, folderUrn]
+      properties:
+        fileUrn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string }
+        folderUrn: { $ref: "#/components/schemas/Urn" }
+        pages: { type: [integer, "null"] }
+    ProposedSigner:
+      type: object
+      required: [name, role, internal]
+      properties:
+        userId: { type: [string, "null"] }
+        name: { type: string }
+        email: { type: [string, "null"], format: email }
+        sourceUrn:
+          { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }], description: "The CRM contact." }
+        title: { type: [string, "null"], description: "`Directrice des achats, Verdier Menuiseries`." }
+        role: { enum: [signer, reviewer, copy] }
+        internal: { type: boolean }
+        origin: { enum: [crm, you, template] }
+    SignaturePreview:
+      type: object
+      required: [pdfName, folder, proposedSigners]
+      properties:
+        pdfName: { type: string }
+        folder:
+          {
+            type: object,
+            required: [id, name],
+            properties: { id: { type: string }, name: { type: string }, path: { type: string } },
+          }
+        pages: { type: [integer, "null"] }
+        originUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        proposedSigners: { type: array, items: { $ref: "#/components/schemas/ProposedSigner" } }
+    SignatureDraft:
+      type: object
+      required: [requestUrn, requestId, pdfFileUrn, signUrl]
+      properties:
+        requestUrn: { $ref: "#/components/schemas/Urn" }
+        requestId: { type: string }
+        pdfFileUrn: { $ref: "#/components/schemas/Urn" }
+        signUrl:
+          {
+            type: string,
+            format: uri,
+            description: "Where the person completes the request (Sign's draft, step 2).",
+          }
+    InvoiceLine:
+      type: object
+      additionalProperties: false
+      required: [description, quantity, unitPrice]
+      properties:
+        description: { type: string }
+        quantity: { type: number }
+        unitPrice: { type: number, description: "Excluding tax." }
+        taxRatePercent: { type: [number, "null"] }
+    InvoiceDraftRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        customer:
+          type: object
+          additionalProperties: false
+          required: [name]
+          properties:
+            name: { type: string }
+            siren: { type: string }
+            vatNumber: { type: string }
+            address: { type: string }
+            email: { type: string, format: email }
+            accountUrn: { $ref: "#/components/schemas/Urn" }
+        lines: { type: array, items: { $ref: "#/components/schemas/InvoiceLine" } }
+    InvoiceDraft:
+      type: object
+      required: [reference, url, lines]
+      properties:
+        reference: { type: string, description: "Invoicerr's own reference of the draft." }
+        url: { type: string, format: uri, description: "Where to open the draft in Invoicerr." }
+        lines: { type: array, items: { $ref: "#/components/schemas/InvoiceLine" } }
+        customerName: { type: string }
+    RowsRequest:
+      type: object
+      additionalProperties: false
+      required: [rows]
+      properties:
+        sheet: { type: string, description: "Default the first sheet." }
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { type: array, items: { type: [string, number, boolean, "null"] } }
+        idempotencyKey: { type: string, maxLength: 128 }
+    TemplateCategory:
+      type: object
+      required: [id, name, position]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        position: { type: integer, minimum: 0 }
+        count: { type: integer, minimum: 0, description: "Templates in it, in the gallery." }
+    Template:
+      type: object
+      required: [id, name, kind, format, source, category, updatedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: [string, "null"] }
+        kind: { $ref: "#/components/schemas/Kind" }
+        format: { type: string }
+        source: { enum: [company, builtin] }
+        category: { $ref: "#/components/schemas/TemplateCategory" }
+        fileUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "The Drive file of a company template; null for a built-in one.",
+          }
+        mergeSource: { enum: [none, crm-opportunity] }
+        onboarding: { type: boolean }
+        updatedAt: { type: string, format: date-time }
+        previewPages: { type: [integer, "null"] }
+    TemplateGallery:
+      type: object
+      required: [categories, items]
+      properties:
+        categories: { type: array, items: { $ref: "#/components/schemas/TemplateCategory" } }
+        items: { type: array, items: { $ref: "#/components/schemas/Template" } }
+    TemplateInput:
+      type: object
+      additionalProperties: false
+      required: [fileUrn, name, categoryId]
+      properties:
+        fileUrn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: string, maxLength: 500 }
+        categoryId: { type: string }
+        mergeSource: { enum: [none, crm-opportunity], default: none }
+        onboarding: { type: boolean, default: false }
+    TemplatePatch:
+      type: object
+      additionalProperties: false
+      properties:
+        fileUrn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: [string, "null"] }
+        categoryId: { type: string }
+        mergeSource: { enum: [none, crm-opportunity] }
+        onboarding: { type: boolean }
+    MergeField:
+      type: object
+      required: [name, label, source]
+      properties:
+        name: { type: string, examples: [account.name] }
+        label: { type: string }
+        example: { type: string }
+        source: { enum: [crm-opportunity] }
+        kind: { enum: [text, number, date, table], default: text }
+    MergePreview:
+      type: object
+      required: [source, fields]
+      properties:
+        source:
+          {
+            type: object,
+            required: [urn, label],
+            properties: { urn: { $ref: "#/components/schemas/Urn" }, label: { type: string } },
+          }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [name, label, status]
+            properties:
+              name: { type: string }
+              label: { type: string }
+              status: { enum: [filled, missing] }
+              preview: { type: string, description: "The value, shortened, when filled." }
+    WopiFileInfo:
+      type: object
+      additionalProperties: true
+      description: The WOPI CheckFileInfo properties Docs sets (names exactly as the protocol writes them). Others the engine does not need are left out.
+      required: [BaseFileName, OwnerId, Size, UserId, Version, UserCanWrite, SupportsLocks, SupportsUpdate]
+      properties:
+        BaseFileName: { type: string }
+        OwnerId: { type: string }
+        Size: { type: integer }
+        UserId: { type: string }
+        UserFriendlyName: { type: string }
+        Version: { type: string }
+        LastModifiedTime: { type: string, format: date-time }
+        UserCanWrite: { type: boolean }
+        UserCanNotWriteRelative: { type: boolean }
+        SupportsLocks: { type: boolean }
+        SupportsUpdate: { type: boolean }
+        SupportsRename: { type: boolean }
+        UserCanRename: { type: boolean }
+        DisableExport: { type: boolean }
+        DisablePrint: { type: boolean }
+        IsAnonymousUser: { type: boolean }
+        ReadOnly: { type: boolean }
+    EngineInput:
+      type: object
+      additionalProperties: false
+      required: [kind, publicUrl, internalUrl, wopiHostUrl]
+      properties:
+        kind: { enum: [collabora] }
+        publicUrl:
+          { type: string, format: uri, description: "The address browsers load the editor frame from." }
+        internalUrl:
+          {
+            type: string,
+            format: uri,
+            description: "The address Docs calls the engine on (discovery, conversions).",
+          }
+        wopiHostUrl:
+          { type: string, format: uri, description: "The address the engine calls Docs's `/wopi` paths on." }
+        adminSecretRef:
+          {
+            type: [string, "null"],
+            description: "Vault secret holding the engine's admin console password, for the health numbers.",
+          }
+    Engine:
+      type: object
+      required: [kind, publicUrl, internalUrl, wopiHostUrl, status]
+      properties:
+        kind: { enum: [collabora] }
+        edition: { type: string, examples: [community] }
+        version: { type: [string, "null"] }
+        publicUrl: { type: string, format: uri }
+        internalUrl: { type: string, format: uri }
+        wopiHostUrl: { type: string, format: uri }
+        adminSecretRef: { type: [string, "null"] }
+        status: { enum: [ok, degraded, down, unknown] }
+        wopi:
+          { type: object, properties: { connected: { type: boolean }, tokenTtlSeconds: { type: integer } } }
+        openDocuments: { type: [integer, "null"] }
+        openUsers: { type: [integer, "null"] }
+        memoryUsedBytes: { type: [integer, "null"] }
+        memoryTotalBytes: { type: [integer, "null"] }
+        checkedAt: { type: [string, "null"], format: date-time }
+        connectionLimitWarning:
+          {
+            type: boolean,
+            description: "The community version may limit simultaneous connections; to check before an unlimited deployment.",
+          }
+    EngineTest:
+      type: object
+      required: [ok, steps]
+      properties:
+        ok: { type: boolean }
+        steps:
+          type: array
+          items:
+            type: object
+            required: [name, ok]
+            properties:
+              name: { enum: [discovery, wopi-callback, conversion] }
+              ok: { type: boolean }
+              latencyMs: { type: integer }
+              message: { type: string }
+    Font:
+      type: object
+      required: [id, name, fileUrn, status]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        family: { type: string }
+        fileUrn: { $ref: "#/components/schemas/Urn" }
+        status: { enum: [pending, loaded, failed] }
+    CompatibilityReport:
+      type: object
+      required: [totals, items, nextCursor]
+      properties:
+        totals:
+          type: object
+          required: [files, clean, deviations, notOpened]
+          properties:
+            files: { type: integer }
+            clean: { type: integer }
+            deviations: { type: integer }
+            notOpened: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            required: [fileUrn, name, result]
+            properties:
+              fileUrn: { $ref: "#/components/schemas/Urn" }
+              name: { type: string }
+              result: { enum: [clean, deviations, not-opened] }
+              findings: { type: array, items: { $ref: "#/components/schemas/UnsupportedFinding" } }
+              commentsKept: { type: [boolean, "null"] }
+              historyKept: { type: [boolean, "null"] }
+              note: { type: [string, "null"], description: "`Format binaire ancien, à convertir`." }
+        nextCursor: { type: [string, "null"] }
+    AdminSettings:
+      type: object
+      required: [allowedFormats, defaultFormats, whoCreates, maxFileSizeMb, externalSharing, macros]
+      properties:
+        allowedFormats:
+          type: object
+          required: [text, spreadsheet, presentation]
+          properties:
+            text: { type: array, minItems: 1, items: { enum: [docx, odt, rtf, txt] } }
+            spreadsheet: { type: array, minItems: 1, items: { enum: [xlsx, ods, csv] } }
+            presentation: { type: array, minItems: 1, items: { enum: [pptx, odp] } }
+        defaultFormats:
+          type: object
+          required: [text, spreadsheet, presentation]
+          properties:
+            text: { enum: [docx, odt] }
+            spreadsheet: { enum: [xlsx, ods] }
+            presentation: { enum: [pptx, odp] }
+        whoCreates: { enum: [everyone, managers, admins], default: everyone }
+        maxFileSizeMb: { type: integer, enum: [50, 100, 250, 500], default: 100 }
+        externalSharing: { type: boolean, default: true }
+        maxEditors:
+          {
+            type: [integer, "null"],
+            minimum: 1,
+            default: null,
+            description: "Simultaneous editors per document; null: no limit.",
+          }
+        hideBuiltinTemplates: { type: boolean, default: false }
+        saveCoalesceSeconds: { type: integer, minimum: 0, maximum: 3600, default: 300 }
+        macros: { const: ignored, readOnly: true, description: "Never run. Not a setting." }
+    Connector:
+      type: object
+      additionalProperties: false
+      required: [enabled, baseUrl]
+      properties:
+        enabled: { type: boolean }
+        baseUrl: { type: string, format: uri, description: "https only (http for localhost)." }
+        secretRef:
+          {
+            type: [string, "null"],
+            description: "URN of the Vault secret that holds Invoicerr's API key. Preferred.",
+          }
+        apiKey:
+          {
+            type: string,
+            writeOnly: true,
+            description: "A key typed here instead; stored encrypted, never returned.",
+          }
+        apiKeySet: { type: boolean, readOnly: true }
+    AuditPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, at, type, actorId]
+            properties:
+              id: { type: string }
+              at: { type: string, format: date-time }
+              type:
+                {
+                  type: string,
+                  examples:
+                    [
+                      document.opened,
+                      document.exported,
+                      signature.requested,
+                      template.added,
+                      settings.changed,
+                      engine.changed,
+                    ],
+                }
+              actorId: { type: string }
+              subject: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+              detail: { type: object, additionalProperties: true }
+        nextCursor: { type: [string, "null"] }

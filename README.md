@@ -50,19 +50,19 @@ Disabling an app disables every app that **requires** it. Enabling an app enable
 | --- | --- | --- | --- |
 | Chat | talk | - | `drive`, `tasks`, `ai`, `crm`, `mail`, `notes`, `people` |
 | Mail | talk | `drive` | `crm`, `people`, `chat`, `expenses`, `ai`, `tasks` |
-| CRM | talk | - | `chat`, `mail`, `tasks`, `ai`, `docs`, `sign` |
+| CRM | talk | - | `chat`, `mail`, `tasks`, `drive`, `sign`, `people`, `forms`, `ai` |
 | AI | talk | - | `drive`, `docs` |
-| Docs | create | `drive` | `chat`, `crm`, `sign`, `ai`, `people`, `mail` |
+| Docs | create | `drive` | `chat`, `crm`, `sign`, `ai`, `people`, `mail`, `tasks`, `forms`, `notes` |
 | Notes | create | - | `drive`, `chat`, `ai`, `tasks`, `people`, `mail` |
 | Drive | create | - | `chat`, `mail`, `ai`, `tasks`, `sign`, `devices`, `people` |
 | Tasks | organise | - | `chat`, `mail`, `crm`, `ai`, `drive`, `notes`, `forms`, `people` |
 | Forms | organise | - | `docs`, `chat`, `mail`, `crm`, `tasks`, `people` |
 | Home | organise | - | - |
-| Expenses | organise | `drive` | `chat`, `mail`, `tasks`, `people` |
+| Expenses | organise | `drive` | `chat`, `mail`, `tasks`, `people`, `ai` |
 | People | run | - | `chat`, `mail`, `crm`, `docs`, `drive`, `notes`, `tasks`, `expenses`, `vault`, `devices` |
 | Vault | run | - | `people` |
 | ID | run | - | - |
-| Sign | run | `drive` | `crm`, `mail`, `tasks` |
+| Sign | run | `drive` | `crm`, `mail`, `tasks`, `docs`, `people`, `chat` |
 | Devices | run | `vault`, `id` | `chat`, `people`, `tasks` |
 
 <!-- apps-table:end -->

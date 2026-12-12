@@ -1,0 +1,1591 @@
+openapi: 3.1.0
+info:
+  title: Tunako Sign API
+  version: 2026.12.4
+  description: |
+    Electronic signature of a document that sits in Drive. A **request** points at one **frozen Drive file
+    version** (a PDF), has **signers** (users of the organization or external people), each with a role
+    (`signer`, `reviewer` who reads and validates without signing, `copy` who only receives the result), placed
+    in **steps** (sequential: one person per step; parallel: everybody in step 1; stepped: several people in a
+    step, steps in order), and **fields** placed on the PDF pages (signature, initials, date, name, free text,
+    checkbox, attachment, each for one signer, required or not). The MVP signature level is `simple`; `advanced`
+    and `qualified` are in the enum, reported unavailable by `GET /api/config` until a trust provider is
+    connected, and a request asking for them is refused (422).
+
+    **What Sign owns and what it does not.** Sign keeps the request, its signers, fields, journal and the
+    proof; it keeps **no file bytes**. The document, the sealed PDF and the proof file are Drive files, in the
+    folder of the source, with its rights (SIG-037). The sender is the owner of what Sign writes: Sign acts for
+    them with the `drive:act-as` role of its ID service account (`drive.yaml`).
+
+    **Freezing.** Creating a draft freezes the document: Sign picks the Drive version (the latest, or
+    `version`), converts it to PDF when it is a .docx, .xlsx, .pptx or .odt by calling Docs's export (without
+    Docs only a PDF is accepted, 415), copies it into the sender's folder when the sender may only read it, and
+    puts a **Drive lock** on that version (`POST /api/files/{id}/locks`, `signature-pending`, `readOnly`):
+    nobody can add a version to the frozen PDF and it survives the retention. Saving the draft keeps the lock;
+    deleting the draft, cancelling, a refusal and an expiry release it. A new version of the source is a new
+    request (R-129): the frozen PDF is never changed. The fingerprint (SHA-256) Drive returns with the lock is
+    the one written in the proof.
+
+    **Who may send, who may sign for the company.** Two ID app roles decide: `sign:sender` (may create and send)
+    and `sign:signatory` (may sign for the company, in the sense of being a signer on behalf of the
+    organization). The admin gives each signatory an optional **ceiling** per amount (`/api/admin/rights`). A
+    request may carry the `amount` it is worth (a CRM quote); sending it with a company signer whose ceiling is
+    below it is refused (422 `ceiling-exceeded`) unless a signatory with no ceiling is also a signer, which is the
+    "contresignature" rule of the screen.
+
+    **Signing as a user of the organization.** The person opens the request in Sign (To do, mail link, card),
+    reads, ticks the consent and confirms with their passkey: the web calls ID `POST /api/me/step-up` with the
+    purpose `sign:request-<requestId>`, gets the elevated token (valid five minutes) and sends it with
+    `POST /api/requests/{id}/sign`. Sign checks the signature of the token, its `exp`, that `sub` is the signer
+    and that `step_up` is exactly that purpose (SIG-017, R-071). Without ID's step-up (no passkey) the signature
+    is refused (403 `step-up-required`): Sign has no code of its own for its own users.
+
+    **Signing as an external person** (no account, SIG-014). Each external signer has a **unique link**
+    (`/s/<token>`, a random 256-bit token, one per signer, invalidated by a replacement or an end of the
+    request) and proves it is them with a **one-time code** of six digits valid ten minutes, sent by **mail**
+    or, when the admin configured an SMS gateway (a generic outbound connector, `smsGateway` in the settings),
+    by **SMS** to the phone the sender gave; without a gateway only mail is offered. Five wrong codes lock the
+    link for 15 minutes. After the code the page gets a short session (`X-Sign-Session`, one hour) and shows the
+    document, the fields of that signer, the consent box and the signature (drawn, typed or imported image: all
+    three are a "tracé" in the simple level, SIG-016). The public endpoints are under `/api/public/sign/{token}`,
+    have no bearer, are rate limited by link and by address and answer the same 404 for an unknown, replaced
+    or expired link. The page is served in `fr`, `en`, `de`, `es` or `it` (the languages the admin offers, the
+    browser's first), and shows the data notice: name, address, IP and time of each step are kept for the
+    duration of the proof.
+
+    **Result.** When the last required signer has signed, Sign writes the signed PDF: one **PAdES** signature
+    (baseline B-B, B-T when a time stamp authority is set) made with the **organization's certificate**
+    (`sealing` in the settings, a Vault secret; without one Sign creates a self-signed organization
+    certificate and the PDF reader shows "identity not verified" until it is trusted, never "modified"), after
+    the signers' marks were drawn on it. It stores, next to the source in Drive and with the source's rights,
+    `<name> (signé).pdf` and the **proof** `<name> (preuve).pdf` with a JSON twin: identities, IP addresses,
+    time stamps, the document fingerprint, every step and the consent of each signer. Both versions get a
+    `signed-evidence` lock (readOnly), so Drive asks for a confirmation before trashing them and no retention
+    removes them before the proof retention ends. The PDF and the proof are mailed to every signer and copy
+    recipient (SIG-038). The journal is append only, timestamped, and archived with the proof.
+
+    **Mail, SMS, calendar, tasks.** Invitations, reminders and results go through Mail's
+    `POST /api/transactional` from the sender's own address, `source` the request. A deadline puts an all-day
+    event "fin de la demande de signature" in the sender's calendar (Mail `POST /api/events`, with the
+    sender's token at send time). A refusal creates a task for the sender in Tasks (`POST /api/tasks`,
+    `source` the request, `externalKey` `sign-refusal-<id>`). Reminders: the first one `firstAfterDays` after
+    sending, then every `everyDays`, at most `maxCount`, to the signers whose turn it is and who have not
+    signed, until the deadline; a manual reminder (`/remind`) carries a message and is journaled. At the
+    deadline the request is `expired`. Everything above degrades: without Mail a request can be sent and the
+    sender copies the links (`GET /api/requests/{id}` carries them, to the sender only); without Tasks no task;
+    without ID the internal signers are refused; without Chat nobody is messaged and the To do list still has it.
+
+    **Objects.** URN type `sign:signrequest`; its card shows the title, the state and the progress ("1 sur 2
+    ont signé"). OpenFGA type `signrequest` (`sender`, `signer`, `reviewer`, `copy`, `viewer`, `can_manage`,
+    admins see all); an external signer has no tuple, the link is the right. The CRM, People, Docs, Drive,
+    Invoicerr and Forms start a request with the same `POST /api/requests`, passing `originUrn`.
+
+    **Events** (outbox): `app.tunako.sign.request.sent | completed | refused | cancelled | expired`, and the
+    open `.deleted` for a draft deleted or a request erased. Consumed: `app.tunako.id.user.disabled` (the
+    pending signer is flagged `unavailable`, the sender replaces them, SIG-033 without the task),
+    `app.tunako.id.team.approles.changed` (the two roles above). Not in this version (V2): templates and mass
+    sending (SIG-009, SIG-010), prefilled fields (SIG-011), annexes (SIG-012), internal pre-validation
+    (SIG-013), delegation (SIG-022), verification page (SIG-041), brand and sending domain (SIG-056), per
+    document type level (SIG-059), API keys and webhooks (SIG-058).
+servers:
+  - url: http://localhost:5115
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          {
+            description: Alive.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
+          }
+  /api/config:
+    get:
+      operationId: getSignConfig
+      summary: What the web needs to know about Sign (any member)
+      description: |
+        The caller's rights (`canSend`, `signsForCompany`, their ceiling), the levels and which are available,
+        whether SMS is offered for external codes (the gateway is configured and enabled), whether Docs and Mail
+        are there (conversion of Office files, invitations), the languages of the public page, the default
+        reminders and validity the wizard starts from, and the message templates. The gateway's secrets never
+        appear.
+      responses:
+        "200":
+          description: The configuration.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignConfig" } } }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/todo:
+    $ref: "todo.yaml#/paths/~1api~1todo"
+  /api/search:
+    get:
+      operationId: searchRequests
+      summary: Search the signature requests the caller may view
+      description: |
+        Title, signer names and addresses, the origin's label and the status, with rights applied to every hit
+        (SIG-034). Home's federated search calls it (R-126). The text of the signed documents is Drive's: the
+        signed PDF is a Drive file and is found there.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: Hits, best first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/SearchHit" } } },
+            }
+  /api/requests:
+    get:
+      operationId: listRequests
+      summary: The signature requests the caller sent, has to sign, or may view
+      description: |
+        One call for every tab of the dashboard (`view`): `to-sign` (the caller is a signer or reviewer whose
+        turn it is, or will be), `pending` (sent by the caller, not finished), `completed`, `failed` (refused,
+        expired or cancelled), `drafts`. `counts` carries the five tab counters whatever the filter. An admin
+        asks `scope` `all` to see every request of the organization (journal and follow-up), others get 403 for it.
+        Filters combine: `q` over title, signer names and addresses; `originUrn` is how the CRM, People and Docs
+        show "the requests of this opportunity, employee or document"; `fileUrn` how Drive shows the signature
+        state of a file (the frozen PDF or its source).
+      parameters:
+        - {
+            name: view,
+            in: query,
+            schema: { enum: [to-sign, pending, completed, failed, drafts], default: pending },
+          }
+        - { name: scope, in: query, schema: { enum: [mine, all], default: mine } }
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/Status" } }
+        - { name: q, in: query, schema: { type: string } }
+        - {
+            name: signer,
+            in: query,
+            schema: { type: string },
+            description: "A signer's name, address or user id.",
+          }
+        - { name: originUrn, in: query, schema: { $ref: "#/components/schemas/Urn" } }
+        - { name: fileUrn, in: query, schema: { $ref: "#/components/schemas/Urn" } }
+        - {
+            name: since,
+            in: query,
+            schema: { type: string, format: date-time },
+            description: "Sent or created since.",
+          }
+        - { name: until, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: "A page, most recent first (`to-sign`: the nearest deadline first)."
+          content: { application/json: { schema: { $ref: "#/components/schemas/RequestPage" } } }
+        "403": { description: "`scope` all without the admin role." }
+    post:
+      operationId: createRequest
+      summary: Start a request, as a draft, and freeze its document (a sender)
+      description: |
+        Needs the app role `sign:sender` and the right to view the file. Sign freezes the document (see the
+        introduction) and answers the draft with `document` filled: the frozen PDF, its page count and
+        fingerprint, `converted` true when it made the PDF, `copied` true when it had to copy the file because
+        the sender may only read it. `signers` and `fields` may come with the call (the CRM passes the
+        opportunity's contacts and a signature field at the end of the last page, the mobile creation does the
+        same: one signature per signer at the end of the document, SIG-005 mobile) or be set by the next two
+        calls. `originUrn` names the object the request is about and is what the other apps filter by; it must
+        be one the caller may view. Without `title` the file name is used. This creates the lock in Drive and
+        the draft only; nothing is sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RequestCreate" }
+      responses:
+        "201":
+          description: The draft.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignRequest" } } }
+        "400":
+          {
+            description: "`fileUrn` is not a Drive file, a signer has no address, or a field is outside its page.",
+          }
+        "403": { description: "Not a sender, or the caller may not view the file or the origin." }
+        "404": { description: "Unknown file or version." }
+        "415":
+          { description: "The file is not a PDF and Docs is not enabled, or the type cannot be converted." }
+        "422": { description: "`level` is not available, or the file is too large for Sign (200 MB)." }
+        "423":
+          {
+            description: "The file is frozen by a signed request already and `readOnly`: pick the signed copy or a new version.",
+          }
+  /api/requests/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getRequest
+      summary: One request, with its signers, fields and progress (viewer)
+      description: |
+        The sender sees the signers' addresses, the state of each (not opened, opened, signed...), the next
+        reminder date and, for an external signer, the signing link (to copy by hand when Mail is off). The
+        others see names and states. A phone number is always masked. After completion `evidence` is filled.
+      responses:
+        "200":
+          description: The request.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignRequest" } } }
+        "403": { description: "Not allowed. Same answer whether or not it exists." }
+    patch:
+      operationId: updateRequest
+      summary: Change a draft (sender)
+      description: |
+        Title, the message (`subject`, `body`, from a template or typed: it is the text of this request only), the
+        deadline (`dueAt`, a date in the future, or null for none), the reminders, the level, the order, the
+        amount and `otpChannel` defaults. A request that is not a draft only takes `dueAt` (extended, never
+        shortened) and `reminders`: the journal says so.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RequestPatch" }
+      responses:
+        "200":
+          description: The request.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignRequest" } } }
+        "400": { description: "A deadline in the past, or a reminder rule out of range." }
+        "403": { description: "Not the sender." }
+        "409": { description: "The request is finished: nothing can change." }
+        "422": { description: "`level` is not available." }
+    delete:
+      operationId: deleteRequestDraft
+      summary: Delete a draft and release the Drive lock (sender)
+      description: Only a draft (R-130). A request that was sent is cancelled, not deleted. Publishes `.deleted`.
+      responses:
+        "204": { description: "Deleted, lock released." }
+        "403": { description: "Not the sender." }
+        "409": { description: "The request was sent: cancel it." }
+  /api/requests/{id}/signers:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    put:
+      operationId: setRequestSigners
+      summary: Replace the signers of a draft, in order (sender)
+      description: |
+        The whole list, as the second step of the wizard has it. `step` places a person: all in step 1 is
+        parallel, one per step is sequential, several per step is stepped; the request's `order` is derived and
+        returned. A signer comes from the directory (`userId`), from the CRM (`email` and `sourceUrn` of the
+        contact, which Sign keeps for the card) or is typed (`name`, `email`, optional `phone`). A user's
+        address is their mailbox. `otpChannel` `sms` needs `phone` and the SMS gateway; it only concerns
+        external signers. At least one `signer` is needed to send; copy recipients and reviewers do not sign.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              { type: array, minItems: 1, maxItems: 30, items: { $ref: "#/components/schemas/SignerInput" } }
+      responses:
+        "200":
+          description: The request.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignRequest" } } }
+        "400":
+          {
+            description: "A signer has no address, a duplicate person has two roles in one step, or `sms` without a phone.",
+          }
+        "403": { description: "Not the sender." }
+        "409": { description: "Not a draft. A signer of a sent request is replaced with `/replace`." }
+        "422": { description: "`sms` is chosen and no gateway is configured." }
+  /api/requests/{id}/fields:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    put:
+      operationId: setRequestFields
+      summary: Replace the fields placed on the pages of a draft (sender)
+      description: |
+        The whole list, saved by the field editor as the sender drags (it is a draft, nothing is sent).
+        Positions are fractions of the page (0 to 1, from the top left), so they do not depend on the page
+        size or the zoom. Every signer with the role `signer` must end up with at least one `signature` field
+        before the request can be sent (the editor says "chacun a au moins un champ Signature"). A field of a
+        `reviewer` or a `copy` recipient is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/FieldInput" } }
+      responses:
+        "200":
+          description: The fields as saved, with ids.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Field" } } } }
+        "400":
+          {
+            description: "A field outside its page, an unknown page or signer, or a field for a reviewer or a copy recipient.",
+          }
+        "403": { description: "Not the sender." }
+        "409": { description: "Not a draft." }
+  /api/requests/{id}/send:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: sendRequest
+      summary: Send a draft (sender)
+      description: |
+        Checks the signers and fields, the ceilings (422 `ceiling-exceeded`) and the level, creates a link for
+        each external signer, and queues the invitation of the people of the first step (the others when their
+        step is reached) through Mail. The first reminder is planned, the deadline defaults to the admin's
+        validity (14 days) when none was set, the deadline event goes into the sender's calendar. The status
+        becomes `sent`, then `in_progress` once somebody opens it or a step is done. Publishes
+        `app.tunako.sign.request.sent`. Idempotent: sending a request already sent answers 200 with it.
+      responses:
+        "200":
+          description: The request, sent.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignRequest" } } }
+        "403": { description: "Not the sender, or the sender lost the `sign:sender` role." }
+        "409": { description: "The request is finished (signed, refused, expired, cancelled)." }
+        "422":
+          description: "Not ready: a signer has no signature field, no signer, a past deadline, `ceiling-exceeded`, or a level that is unavailable. The body lists the problems."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, problems]
+                properties:
+                  code: { enum: [not-ready, ceiling-exceeded, level-unavailable] }
+                  problems: { type: array, items: { type: string } }
+  /api/requests/{id}/remind:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: remindSigners
+      summary: Remind the people who have not signed yet, with a message (sender)
+      description: |
+        A mail now, from the sender's address, with the same link, to the signers whose turn it is (or the
+        `signerIds` given) and who did not sign. Journaled with the message. At most one manual reminder per
+        signer every ten minutes.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                message: { type: string, maxLength: 2000 }
+                signerIds: { type: array, items: { type: string } }
+      responses:
+        "200":
+          description: Who was reminded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reminded]
+                properties: { reminded: { type: array, items: { type: string } } }
+        "403": { description: "Not the sender." }
+        "409": { description: "Not in progress." }
+        "429": { description: "Reminded less than ten minutes ago." }
+  /api/requests/{id}/cancel:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: cancelRequest
+      summary: Cancel a request that is in progress (sender; idempotent)
+      description: |
+        Every link stops working, the Drive lock is released (the source can be edited again), nothing is
+        signed or deleted, the pending signers are told by mail. Publishes `app.tunako.sign.request.cancelled`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              {
+                type: object,
+                additionalProperties: false,
+                properties: { reason: { type: string, maxLength: 1000 } },
+              }
+      responses:
+        "200":
+          description: The request, cancelled.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignRequest" } } }
+        "403": { description: "Not the sender." }
+        "409": { description: "Already signed, refused or expired." }
+  /api/requests/{id}/signers/{signerId}/replace:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: signerId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: replaceSigner
+      summary: Put somebody else in the place of a signer who has not signed (sender)
+      description: |
+        The old person's link is invalidated at once, a new one is sent to the new person (same role, step and
+        fields, the fields' values the old person had filled are dropped), the old signer is kept in the
+        journal as `replaced`. Used for a signer who left (`unavailable`) and for a wrong address (SIG-030).
+        Not possible for a signer who already signed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SignerInput" }
+      responses:
+        "200":
+          description: The request.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignRequest" } } }
+        "403": { description: "Not the sender." }
+        "409": { description: "The signer already signed, or the request is finished." }
+  /api/requests/{id}/journal:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getRequestJournal
+      summary: The journal of a request, oldest last (viewer)
+      description: "Creation, freezing, sending, each opening (with the address, for the sender), codes sent, signatures, reminders, replacements, refusals, cancellation, downloads of the proof. Timestamped and append only; it is archived inside the proof."
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Entries, latest first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/JournalPage" } } }
+        "403": { description: "Not allowed." }
+  /api/requests/{id}/evidence:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getRequestEvidence
+      summary: The signed document and the proof of a completed request (viewer)
+      description: |
+        The Drive files (`signedFileUrn`, `proofFileUrn`, the frozen original), the fingerprint, the proof
+        retention end, and the table of the proof (who, how they were identified, IP, time, consent). Reading it
+        as somebody who did not sign is logged. Opening the file itself is Drive's call and Drive's rights.
+      responses:
+        "200":
+          description: The evidence.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Evidence" } } }
+        "403": { description: "Not allowed." }
+        "409": { description: "The request is not completed." }
+  /api/requests/{id}/signing:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getMySigning
+      summary: What the caller has to do on this request, as a signer or a reviewer
+      description: |
+        For the internal page (SIG-018, SIG-017): the caller's own signer record, their fields with the values
+        already put in, the frozen document (Drive file, version, pages) to read, the consent sentence, whether it
+        is their turn (`waitingFor` lists the people before them when it is not) and the step-up `purpose` the
+        web must ask ID to confirm. The caller must be a signer or a reviewer of the request, by user id.
+      responses:
+        "200":
+          description: The signing context.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Signing" } } }
+        "403": { description: "The caller is not a signer or reviewer of this request." }
+        "409": { description: "The request is finished." }
+  /api/requests/{id}/sign:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: signAsUser
+      summary: Sign, as a user of the organization, after the passkey confirmation
+      description: |
+        `stepUpToken` is the elevated token of `POST /api/me/step-up/verify` of ID for the purpose
+        `sign:request-<id>`. The mark (drawn, typed or imported) is applied to the signature fields of the caller,
+        the date field is filled by Sign with the server time, other fields take `values`. A company signer
+        whose ceiling is below the request's amount is refused (422). When it was the last required signature
+        Sign seals the PDF and stores the signed file and the proof in Drive (`app.tunako.sign.request.completed`),
+        otherwise the next step's people are invited. Idempotent per signer: signing twice answers 200.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserSignature" }
+      responses:
+        "200":
+          description: The request, with the caller's state `signed` (and the request `signed` when it was the last).
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignRequest" } } }
+        "400": { description: "A required field is empty, no consent, or the mark is missing." }
+        "403":
+          {
+            description: "Not a signer, or the step-up token is missing, expired or for another purpose (`step-up-required`).",
+          }
+        "409": { description: "Not the caller's turn, or the request is finished." }
+        "422": { description: "The caller's ceiling is below the amount (`ceiling-exceeded`)." }
+  /api/requests/{id}/refuse:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: refuseAsUser
+      summary: Refuse to sign, as a user of the organization, with a reason
+      description: |
+        The reason is mandatory. The request ends as `refused`, the lock is released, the sender is told (Chat,
+        mail) and gets a task in Tasks, the other signers are told by mail. No passkey is asked to refuse.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Refusal" }
+      responses:
+        "200":
+          description: The request, refused.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignRequest" } } }
+        "400": { description: "No reason." }
+        "403": { description: "Not a signer or reviewer." }
+        "409": { description: "Not the caller's turn, or the request is finished." }
+  /api/requests/{id}/review:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: reviewRequest
+      summary: A reviewer reads and gives an opinion, without signing
+      description: |
+        `approved` lets the process go on (a reviewer in a step must answer before the step is done);
+        `changes_requested` with a comment tells the sender and does not stop the others: the sender decides to
+        cancel. Journaled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision]
+              properties:
+                decision: { enum: [approved, changes_requested] }
+                comment: { type: string, maxLength: 2000 }
+      responses:
+        "200":
+          description: The request.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignRequest" } } }
+        "400": { description: "`changes_requested` without a comment." }
+        "403": { description: "Not a reviewer of the request." }
+        "409": { description: "Not the caller's turn, or the request is finished." }
+  /api/public/sign/{token}:
+    parameters:
+      - { $ref: "#/components/parameters/Token" }
+      - { $ref: "#/components/parameters/Lang" }
+    get:
+      operationId: getPublicRequest
+      summary: Open a signing link, before the code (no sign-in)
+      description: |
+        The little the page shows before the person proved who they are: the title, the sender's name and
+        organization, the deadline, the masked address (and masked phone) the code can go to, whether SMS is
+        offered, the languages and the one chosen. The document, the fields and the other signers are not here.
+        The first opening is written to the journal with the IP address. `state` tells a link that no longer
+        works (`completed`, `cancelled`, `expired`, `replaced`) in a way the page can explain; an unknown token is
+        404, the same as a replaced one for a stranger.
+      security: []
+      responses:
+        "200":
+          description: The public face of the request.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PublicRequest" } } }
+        "404": { description: "Unknown link." }
+        "429": { description: "Too many openings from this address." }
+  /api/public/sign/{token}/code:
+    parameters:
+      - { $ref: "#/components/parameters/Token" }
+    post:
+      operationId: sendPublicCode
+      summary: Send (or send again) the one-time code to the signer
+      description: |
+        By `email` or by `sms` (only when the gateway is on and the sender gave a phone; the sender's choice
+        `otpChannel` is the default). Six digits, valid ten minutes, a new code replaces the previous one. At
+        most five sends per hour per link. The answer never says more than the masked target.
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: { channel: { enum: [email, sms] } }
+      responses:
+        "202":
+          description: Sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [channel, target, expiresAt]
+                properties:
+                  channel: { enum: [email, sms] }
+                  target: { type: string, examples: ["h•••@verdier-menuiseries.fr"] }
+                  expiresAt: { type: string, format: date-time }
+        "404": { description: "Unknown link." }
+        "409": { description: "The link no longer works." }
+        "422": { description: "`sms` without a phone or without a gateway." }
+        "429": { description: "Too many codes asked: try again later." }
+  /api/public/sign/{token}/verify:
+    parameters:
+      - { $ref: "#/components/parameters/Token" }
+    post:
+      operationId: verifyPublicCode
+      summary: Prove it is them with the code and get a signing session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties: { code: { type: string, pattern: "^[0-9]{6}$" } }
+      responses:
+        "200":
+          description: "The session: send it as `X-Sign-Session` to the calls below. It lives one hour and dies with the link."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session, expiresAt]
+                properties:
+                  session: { type: string }
+                  expiresAt: { type: string, format: date-time }
+        "400": { description: "Wrong or expired code. The body says how many tries are left." }
+        "404": { description: "Unknown link." }
+        "423": { description: "Five wrong codes: the link is locked for 15 minutes." }
+  /api/public/sign/{token}/context:
+    parameters:
+      - { $ref: "#/components/parameters/Token" }
+      - { $ref: "#/components/parameters/Session" }
+      - { $ref: "#/components/parameters/Lang" }
+    get:
+      operationId: getPublicContext
+      summary: The document, the signer's fields and the consent text (after the code)
+      description: |
+        The signer's own fields with their values so far, the state of the other steps without names or
+        addresses beyond "Contresignature de Camille Roux après la vôtre", the page count and fingerprint of the
+        frozen PDF, the consent sentence and the data notice in the chosen language, the retention duration the
+        notice quotes, and the formats of the mark (`draw`, `type`, `upload`). Opening it is journaled.
+      security: []
+      responses:
+        "200":
+          description: The context.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PublicContext" } } }
+        "401": { description: "No or expired session: ask for a code." }
+        "404": { description: "Unknown link." }
+        "409": { description: "The link no longer works, or it is not this signer's turn yet." }
+  /api/public/sign/{token}/document:
+    parameters:
+      - { $ref: "#/components/parameters/Token" }
+      - { $ref: "#/components/parameters/Session" }
+    get:
+      operationId: downloadPublicDocument
+      summary: The frozen PDF, to read before signing (after the code)
+      description: Streamed by Sign from Drive with the sender's rights; supports range requests so a viewer can show page by page. The opening is journaled once.
+      security: []
+      responses:
+        "200":
+          description: The PDF.
+          content: { application/pdf: { schema: { type: string, format: binary } } }
+        "401": { description: "No or expired session." }
+        "404": { description: "Unknown link." }
+        "409": { description: "The link no longer works." }
+  /api/public/sign/{token}/sign:
+    parameters:
+      - { $ref: "#/components/parameters/Token" }
+      - { $ref: "#/components/parameters/Session" }
+    post:
+      operationId: signPublic
+      summary: Sign, as an external person
+      description: |
+        The consent (`accepted` true, when it was ticked, and whether the whole document was scrolled through)
+        is part of the body and of the proof, with the IP address and the time Sign sees. Required fields must
+        be filled. When it was the last signature the PDF is sealed and the people are mailed. Idempotent: a
+        second call after a success answers 200 with the same state.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PublicSignature" }
+      responses:
+        "200":
+          description: Done.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PublicResult" } } }
+        "400": { description: "A required field is empty, no consent, or the mark is missing or unreadable." }
+        "401": { description: "No or expired session." }
+        "404": { description: "Unknown link." }
+        "409": { description: "Not this signer's turn, or the link no longer works." }
+  /api/public/sign/{token}/refuse:
+    parameters:
+      - { $ref: "#/components/parameters/Token" }
+      - { $ref: "#/components/parameters/Session" }
+    post:
+      operationId: refusePublic
+      summary: Refuse to sign, with a reason (external person)
+      description: The reason is mandatory and goes to the sender as written. The request ends as `refused`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Refusal" }
+      responses:
+        "200":
+          description: Done.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PublicResult" } } }
+        "400": { description: "No reason." }
+        "401": { description: "No or expired session." }
+        "404": { description: "Unknown link." }
+        "409": { description: "Not this signer's turn, or the link no longer works." }
+  /api/public/sign/{token}/signed:
+    parameters:
+      - { $ref: "#/components/parameters/Token" }
+      - { $ref: "#/components/parameters/Session" }
+    get:
+      operationId: downloadPublicSigned
+      summary: The signed PDF, for the person who signed (after the code, once the request is completed)
+      description: Same bytes as the mailed copy, available for 30 days after completion, so a person who lost the mail is not stuck. The proof file is not served here.
+      security: []
+      responses:
+        "200":
+          description: The sealed PDF.
+          content: { application/pdf: { schema: { type: string, format: binary } } }
+        "401": { description: "No or expired session." }
+        "404": { description: "Unknown link, or the 30 days passed." }
+        "409": { description: "The request is not completed yet." }
+  /api/admin/settings:
+    get:
+      operationId: getSignAdminSettings
+      summary: The Sign settings (admin)
+      responses:
+        "200":
+          description: "The settings. Secrets are never returned: `apiKeySet` says one exists."
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setSignAdminSettings
+      summary: Change the Sign settings (admin)
+      description: |
+        Default reminders and validity (every request may change them), the level offered by default (only
+        an available one), the languages of the public page and the default one, the retention of the proof (years,
+        10 by default, never below Drive's retention of the document: 400 otherwise; raising it extends the locks
+        Sign holds, lowering it applies to new requests only), the message templates, the SMS gateway and the
+        sealing certificate. A new `apiKey` on the gateway replaces the secret and is never read back. Journaled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminSettings" }
+      responses:
+        "200":
+          description: The settings as saved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "400":
+          {
+            description: "A value out of range, a default language that is not offered, a retention below the document's, or a gateway URL that is not https.",
+          }
+        "403": { description: "Not an admin." }
+        "422":
+          {
+            description: "A level that is not available, or a sealing secret that Vault does not hold or that is not a PKCS#12 with a passphrase.",
+          }
+  /api/admin/rights:
+    get:
+      operationId: listSigningRights
+      summary: Who may send, who may sign for the company, up to which amount (admin)
+      description: "Built from the members of the ID groups that give `sign:sender` and `sign:signatory`; the screen edits only the ceilings, the roles are given in ID (SIG-055)."
+      responses:
+        "200":
+          description: One line per person who has at least one of the two roles.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/SigningRight" } } },
+            }
+        "403": { description: "Not an admin." }
+  /api/admin/rights/{userId}:
+    parameters:
+      - { name: userId, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setSigningCeiling
+      summary: Set the amount up to which somebody may sign for the company (admin)
+      description: Null means no ceiling. Applies to requests sent from now on; journaled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ceiling]
+              properties: { ceiling: { oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }] } }
+      responses:
+        "200":
+          description: The line.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SigningRight" } } }
+        "403": { description: "Not an admin." }
+        "404": { description: "That person has neither role." }
+  /api/admin/sms-gateway/test:
+    post:
+      operationId: testSmsGateway
+      summary: Send a test message through the configured gateway (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [to]
+              properties: { to: { type: string, description: "A phone number in international form." } }
+      responses:
+        "204": { description: "The gateway accepted it." }
+        "403": { description: "Not an admin." }
+        "422": { description: "No gateway is configured." }
+        "502": { description: "The gateway refused or did not answer; the body carries its status." }
+  /api/admin/audit:
+    get:
+      operationId: listSignAudit
+      summary: The journal of Sign across every request (admin)
+      description: |
+        Creation, sending, opening, signature, refusal, cancellation, download of a proof, and what has no
+        request: settings changed, rights changed, exports. Each entry of a request is the same as in its own
+        journal; this is the organization-wide read (SIG-057).
+      parameters:
+        - { name: type, in: query, schema: { type: string } }
+        - { name: actorId, in: query, schema: { type: string } }
+        - { name: requestId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Entries, latest first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/JournalPage" } } }
+        "403": { description: "Not an admin." }
+  /api/admin/exports:
+    get:
+      operationId: listSignExports
+      summary: The exports that were made (admin)
+      responses:
+        "200":
+          description: Latest first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/ExportJob" } } },
+            }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: createSignExport
+      summary: Export signed documents, proofs and the journal as a ZIP in Drive (admin)
+      description: |
+        Open formats: the sealed PDFs, each proof as PDF and JSON, the journal as JSON, for the completed
+        requests of the period. The ZIP is written to Drive in the admin's personal space; the job runs in the
+        background (SIG-057, section 7 of the spec).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                from: { type: string, format: date-time }
+                to: { type: string, format: date-time }
+                status:
+                  {
+                    type: array,
+                    items: { $ref: "#/components/schemas/Status" },
+                    description: "Default: signed.",
+                  }
+      responses:
+        "202":
+          description: Started.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExportJob" } } }
+        "403": { description: "Not an admin." }
+  /api/admin/exports/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getSignExport
+      summary: Where an export stands (admin)
+      responses:
+        "200":
+          description: The job; `fileUrn` is set when it is done.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExportJob" } } }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown export." }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    Token:
+      name: token
+      in: path
+      required: true
+      description: The unique link's random token, one per signer.
+      schema: { type: string, minLength: 32 }
+    Session:
+      name: X-Sign-Session
+      in: header
+      required: true
+      description: The session given by `verify`.
+      schema: { type: string }
+    Lang:
+      name: lang
+      in: query
+      required: false
+      description: One of the languages the admin offers. Default the browser's first offered, else the admin's default.
+      schema: { enum: [fr, en, de, es, it] }
+  schemas:
+    Health:
+      type: object
+      properties: { status: { const: ok }, app: { type: string } }
+    Urn:
+      type: string
+      pattern: "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    Money:
+      type: object
+      additionalProperties: false
+      required: [amount, currency]
+      properties:
+        amount: { type: number, minimum: 0 }
+        currency: { type: string, pattern: "^[A-Z]{3}$", examples: [EUR] }
+    Status:
+      enum: [draft, sent, in_progress, signed, refused, expired, cancelled]
+      description: "`sent`: invitations out, nobody opened. `in_progress`: somebody opened or signed, not finished. The tabs of the dashboard are views over these."
+    Level:
+      enum: [simple, advanced, qualified]
+      description: "Only `simple` is usable in this version; the others come with an external trust provider (SIG-020, SIG-021)."
+    Order:
+      enum: [sequential, parallel, stepped]
+      description: Derived from the steps of the signers.
+    SearchHit:
+      type: object
+      required: [urn, title, status]
+      properties:
+        urn: { $ref: "#/components/schemas/Urn" }
+        title: { type: string }
+        excerpt: { type: string, maxLength: 280 }
+        status: { $ref: "#/components/schemas/Status" }
+        signers: { type: array, items: { type: string }, description: Names. }
+        dueAt: { type: [string, "null"], format: date-time }
+    Reminders:
+      type: object
+      additionalProperties: false
+      required: [firstAfterDays, everyDays, maxCount]
+      properties:
+        firstAfterDays: { type: integer, minimum: 1, maximum: 30, default: 3 }
+        everyDays: { type: integer, minimum: 1, maximum: 30, default: 3 }
+        maxCount:
+          {
+            type: integer,
+            minimum: 0,
+            maximum: 20,
+            default: 5,
+            description: "0 turns automatic reminders off.",
+          }
+    MessageTemplate:
+      type: object
+      additionalProperties: false
+      required: [id, name, subject, body]
+      properties:
+        id: { type: string }
+        name: { type: string, examples: ["Demande de signature, devis"] }
+        subject: { type: string }
+        body:
+          {
+            type: string,
+            description: "Plain text with `{{signer}}`, `{{sender}}`, `{{title}}` and `{{deadline}}`.",
+          }
+    SignConfig:
+      type: object
+      required: [canSend, signsForCompany, levels, otpChannels, languages, defaults, messageTemplates, apps]
+      properties:
+        canSend: { type: boolean, description: "The caller has `sign:sender`." }
+        signsForCompany: { type: boolean, description: "The caller has `sign:signatory`." }
+        ceiling:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }],
+            description: "The caller's ceiling, null for none.",
+          }
+        levels:
+          type: array
+          items:
+            type: object
+            required: [level, available]
+            properties:
+              level: { $ref: "#/components/schemas/Level" }
+              available: { type: boolean }
+              default: { type: boolean }
+              note:
+                {
+                  type: string,
+                  description: "Why it is not available, in the user's language (`V2`, `Plus tard`).",
+                }
+        otpChannels:
+          {
+            type: array,
+            items: { enum: [email, sms] },
+            description: "`sms` only when the gateway is configured and enabled.",
+          }
+        languages:
+          type: object
+          required: [offered, default]
+          properties:
+            offered: { type: array, items: { enum: [fr, en, de, es, it] } }
+            default: { enum: [fr, en, de, es, it] }
+        defaults:
+          type: object
+          required: [reminders, validityDays]
+          properties:
+            reminders: { $ref: "#/components/schemas/Reminders" }
+            validityDays: { type: integer, minimum: 1 }
+        messageTemplates: { type: array, items: { $ref: "#/components/schemas/MessageTemplate" } }
+        apps:
+          type: object
+          description: What Sign found enabled, to hide what it cannot do.
+          properties:
+            docs: { type: boolean, description: "Office files can be converted." }
+            mail:
+              { type: boolean, description: "Invitations go out; without it the sender copies the links." }
+            tasks: { type: boolean }
+            crm: { type: boolean, description: "The signers wizard can offer CRM contacts." }
+            chat: { type: boolean }
+    Document:
+      type: object
+      required: [fileUrn, version, name, pages]
+      properties:
+        fileUrn: { $ref: "#/components/schemas/Urn" }
+        version: { type: integer, minimum: 1, description: "The Drive version that is locked." }
+        name: { type: string }
+        pages: { type: integer, minimum: 1 }
+        sizeBytes: { type: integer, minimum: 0 }
+        sha256: { type: string, description: "Hex fingerprint of the frozen PDF, from Drive." }
+        sourceFileUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "The file picked when it was not a PDF.",
+          }
+        sourceVersion: { type: [integer, "null"] }
+        converted: { type: boolean, description: "Sign had the PDF made from an Office file." }
+        copied:
+          {
+            type: boolean,
+            description: "Sign copied the file into the sender's folder because the sender could only read it.",
+          }
+        lockId: { type: [string, "null"], description: "The Drive lock, null once released." }
+        folderUrn:
+          { $ref: "#/components/schemas/Urn", description: "Where the signed PDF and the proof will be put." }
+    Origin:
+      type: object
+      required: [urn]
+      properties:
+        urn: { $ref: "#/components/schemas/Urn" }
+        label: { type: string, description: "Short text for the card, `Parc de fenêtres Villeurbanne`." }
+    SignerInput:
+      type: object
+      additionalProperties: false
+      required: [role, step]
+      properties:
+        userId:
+          { type: string, description: "An ID user. Then `name` and `email` are taken from the directory." }
+        name: { type: string, minLength: 1 }
+        email: { type: string, format: email }
+        phone: { type: string, description: "International form, for the code by SMS." }
+        sourceUrn:
+          { $ref: "#/components/schemas/Urn", description: "The CRM contact the person was taken from." }
+        role: { enum: [signer, reviewer, copy] }
+        step: { type: integer, minimum: 1, maximum: 20 }
+        otpChannel: { enum: [email, sms], default: email }
+    Signer:
+      type: object
+      required: [id, name, role, step, internal, state]
+      properties:
+        id: { type: string }
+        userId: { type: [string, "null"] }
+        name: { type: string }
+        email: { type: [string, "null"], format: email, description: "Only to the sender and admins." }
+        phoneMasked: { type: [string, "null"], examples: ["06 ** ** 56 78"] }
+        sourceUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        role: { enum: [signer, reviewer, copy] }
+        step: { type: integer, minimum: 1 }
+        internal: { type: boolean }
+        otpChannel: { enum: [email, sms] }
+        state:
+          enum: [waiting, notified, opened, signed, reviewed, refused, unavailable, replaced, informed]
+          description: "waiting: its step is not reached. notified: invited. opened: link opened or page open, not signed. signed or reviewed: done. refused. unavailable: an internal signer whose account was disabled. replaced: kept for the journal. informed: a copy recipient who got the result."
+        openedAt: { type: [string, "null"], format: date-time }
+        signedAt: { type: [string, "null"], format: date-time }
+        lastReminderAt: { type: [string, "null"], format: date-time }
+        nextReminderAt: { type: [string, "null"], format: date-time }
+        remindersSent: { type: integer, minimum: 0 }
+        link:
+          {
+            type: [string, "null"],
+            format: uri,
+            description: "The signing link, for the sender of a request that is in progress (to copy by hand without Mail).",
+          }
+        replacedBy: { type: [string, "null"] }
+    FieldInput:
+      type: object
+      additionalProperties: false
+      required: [kind, page, x, y, width, height, signerId]
+      properties:
+        id: { type: string, description: "An existing field, to keep its identity." }
+        kind: { enum: [signature, initials, date, name, text, checkbox, attachment] }
+        page: { type: integer, minimum: 1 }
+        x: { type: number, minimum: 0, maximum: 1, description: "Left edge, fraction of the page width." }
+        y: { type: number, minimum: 0, maximum: 1, description: "Top edge, fraction of the page height." }
+        width: { type: number, exclusiveMinimum: 0, maximum: 1 }
+        height: { type: number, exclusiveMinimum: 0, maximum: 1 }
+        signerId:
+          { type: string, description: "The signer it belongs to: the `id` from `setRequestSigners`." }
+        required: { type: boolean, default: true }
+        label: { type: [string, "null"], description: "The caption of a text field or a checkbox." }
+    Field:
+      allOf:
+        - { $ref: "#/components/schemas/FieldInput" }
+        - type: object
+          required: [id]
+          properties:
+            id: { type: string }
+            filled: { type: boolean, description: "Has a value (shown to the sender as progress)." }
+    RequestCreate:
+      type: object
+      additionalProperties: false
+      required: [fileUrn]
+      properties:
+        fileUrn: { $ref: "#/components/schemas/Urn" }
+        version: { type: integer, minimum: 1, description: "Default: the latest." }
+        title: { type: string, maxLength: 200 }
+        originUrn: { $ref: "#/components/schemas/Urn" }
+        originLabel: { type: string }
+        amount: { $ref: "#/components/schemas/Money" }
+        level: { $ref: "#/components/schemas/Level" }
+        dueAt: { type: string, format: date-time }
+        signers: { type: array, items: { $ref: "#/components/schemas/SignerInput" } }
+        fields: { type: array, items: { $ref: "#/components/schemas/FieldInput" } }
+        defaultSignaturePlacement:
+          type: boolean
+          description: "True: put one signature field per signer at the end of the last page (the mobile creation, a CRM quote). Ignored when `fields` is given."
+        message:
+          {
+            type: object,
+            additionalProperties: false,
+            properties: { templateId: { type: string }, subject: { type: string }, body: { type: string } },
+          }
+        reminders: { $ref: "#/components/schemas/Reminders" }
+        idempotencyKey:
+          {
+            type: string,
+            maxLength: 128,
+            description: "A retry with the same key returns the first draft (the CRM and People call this from an outbox).",
+          }
+    RequestPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        title: { type: string, maxLength: 200 }
+        message:
+          {
+            type: object,
+            additionalProperties: false,
+            properties: { subject: { type: string }, body: { type: string } },
+          }
+        dueAt: { type: [string, "null"], format: date-time }
+        reminders: { $ref: "#/components/schemas/Reminders" }
+        level: { $ref: "#/components/schemas/Level" }
+        amount: { oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }] }
+    Progress:
+      type: object
+      required: [signed, required]
+      properties:
+        signed: { type: integer, minimum: 0 }
+        required: { type: integer, minimum: 0 }
+        currentStep: { type: [integer, "null"] }
+    RequestSummary:
+      type: object
+      required: [id, urn, title, status, senderId, signers, progress, createdAt]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        title: { type: string }
+        subtitle:
+          {
+            type: [string, "null"],
+            description: "The origin's label, `D-2026-0148, 18 420,00 € TTC`, or where it was made from.",
+          }
+        status: { $ref: "#/components/schemas/Status" }
+        senderId: { type: string }
+        order: { $ref: "#/components/schemas/Order" }
+        origin: { oneOf: [{ $ref: "#/components/schemas/Origin" }, { type: "null" }] }
+        signers: { type: array, items: { $ref: "#/components/schemas/Signer" } }
+        progress: { $ref: "#/components/schemas/Progress" }
+        overdue:
+          {
+            type: boolean,
+            description: "Sent more than the first reminder ago with nobody having signed, or past the deadline.",
+          }
+        amount: { oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }] }
+        createdAt: { type: string, format: date-time }
+        sentAt: { type: [string, "null"], format: date-time }
+        dueAt: { type: [string, "null"], format: date-time }
+        closedAt: { type: [string, "null"], format: date-time }
+        myTurn: { type: boolean, description: "The caller is a signer or reviewer and it is their step." }
+    RequestPage:
+      type: object
+      required: [items, counts, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/RequestSummary" } }
+        counts:
+          type: object
+          required: [toSign, pending, completed, failed, drafts]
+          properties:
+            toSign: { type: integer }
+            pending: { type: integer }
+            completed: { type: integer }
+            failed: { type: integer }
+            drafts: { type: integer }
+        nextCursor: { type: [string, "null"] }
+    SignRequest:
+      allOf:
+        - { $ref: "#/components/schemas/RequestSummary" }
+        - type: object
+          required: [level, document, reminders]
+          properties:
+            level: { $ref: "#/components/schemas/Level" }
+            message: { type: object, properties: { subject: { type: string }, body: { type: string } } }
+            reminders: { $ref: "#/components/schemas/Reminders" }
+            document: { $ref: "#/components/schemas/Document" }
+            fields:
+              { type: array, items: { $ref: "#/components/schemas/Field" }, description: "Omitted in lists." }
+            evidence: { oneOf: [{ $ref: "#/components/schemas/Evidence" }, { type: "null" }] }
+            nextDueEventUrn:
+              {
+                oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+                description: "The deadline event in the sender's calendar.",
+              }
+    Evidence:
+      type: object
+      required: [signedFileUrn, proofFileUrn, sha256, signers, retainedUntil]
+      properties:
+        signedFileUrn: { $ref: "#/components/schemas/Urn" }
+        proofFileUrn: { $ref: "#/components/schemas/Urn" }
+        proofJsonFileUrn: { $ref: "#/components/schemas/Urn" }
+        originalFileUrn: { $ref: "#/components/schemas/Urn" }
+        sha256: { type: string, description: "Fingerprint of the frozen PDF." }
+        signedSha256: { type: string, description: "Fingerprint of the sealed PDF." }
+        sealedAt: { type: string, format: date-time }
+        seal:
+          {
+            type: object,
+            properties:
+              {
+                subject: { type: string },
+                mode: { enum: [custom, self-signed] },
+                timestamped: { type: boolean },
+              },
+          }
+        retainedUntil: { type: string, format: date }
+        copies:
+          type: array
+          description: 'Who was mailed the signed PDF and the proof, and when ("Copies envoyées"): the signers and the copy recipients.'
+          items:
+            type: object
+            required: [name, role, status]
+            properties:
+              name: { type: string }
+              role: { enum: [signer, reviewer, copy] }
+              status: { enum: [queued, sent, failed] }
+              sentAt: { type: [string, "null"], format: date-time }
+        signers:
+          type: array
+          items:
+            type: object
+            required: [name, identity, signedAt]
+            properties:
+              name: { type: string }
+              internal: { type: boolean }
+              identity:
+                {
+                  enum: [link-and-code-mail, link-and-code-sms, account-and-passkey],
+                  description: "How the person was identified.",
+                }
+              ip: { type: string }
+              signedAt: { type: string, format: date-time }
+              consentAt: { type: string, format: date-time }
+              readThrough: { type: boolean }
+    Mark:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode: { enum: [draw, type, upload] }
+        image:
+          {
+            type: string,
+            format: byte,
+            description: "PNG of the drawn or imported mark, base64, at most 500 KB.",
+          }
+        text: { type: string, maxLength: 100, description: "The typed name, for `type`." }
+        font: { type: string, description: "One of the signature fonts the page offers." }
+    FieldValue:
+      type: object
+      additionalProperties: false
+      required: [fieldId]
+      properties:
+        fieldId: { type: string }
+        text: { type: string, maxLength: 2000 }
+        checked: { type: boolean }
+        fileUrn:
+          {
+            $ref: "#/components/schemas/Urn",
+            description: "For an `attachment`: a Drive file the signer's side uploaded (internal signers only).",
+          }
+    Consent:
+      type: object
+      additionalProperties: false
+      required: [accepted]
+      properties:
+        accepted: { const: true }
+        acceptedAt:
+          {
+            type: string,
+            format: date-time,
+            description: "When the box was ticked on the signer's device; Sign also records its own time.",
+          }
+        readThrough: { type: boolean, description: "The whole document was scrolled through." }
+    UserSignature:
+      type: object
+      additionalProperties: false
+      required: [stepUpToken, mark, consent]
+      properties:
+        stepUpToken: { type: string }
+        mark: { $ref: "#/components/schemas/Mark" }
+        values: { type: array, items: { $ref: "#/components/schemas/FieldValue" } }
+        consent: { $ref: "#/components/schemas/Consent" }
+    PublicSignature:
+      type: object
+      additionalProperties: false
+      required: [mark, consent]
+      properties:
+        mark: { $ref: "#/components/schemas/Mark" }
+        values: { type: array, items: { $ref: "#/components/schemas/FieldValue" } }
+        consent: { $ref: "#/components/schemas/Consent" }
+    Refusal:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+    Signing:
+      type: object
+      required: [requestId, title, document, myFields, signer, myTurn, stepUpPurpose, consentText]
+      properties:
+        requestId: { type: string }
+        title: { type: string }
+        senderName: { type: string }
+        document: { $ref: "#/components/schemas/Document" }
+        signer: { $ref: "#/components/schemas/Signer" }
+        myFields: { type: array, items: { $ref: "#/components/schemas/Field" } }
+        values: { type: array, items: { $ref: "#/components/schemas/FieldValue" } }
+        myTurn: { type: boolean }
+        waitingFor:
+          { type: array, items: { type: string }, description: Names of the people before the caller. }
+        dueAt: { type: [string, "null"], format: date-time }
+        stepUpPurpose: { type: string, examples: ["sign:request-9c1e"] }
+        consentText: { type: string, description: "The sentence next to the box, in the caller's language." }
+    PublicRequest:
+      type: object
+      required: [state, title, senderName, organization, language, languages]
+      properties:
+        state: { enum: [valid, completed, cancelled, expired, refused, replaced] }
+        title: { type: string }
+        senderName: { type: string }
+        organization: { type: string }
+        dueAt: { type: [string, "null"], format: date-time }
+        pages: { type: integer }
+        level: { $ref: "#/components/schemas/Level" }
+        target:
+          {
+            type: object,
+            properties:
+              {
+                email: { type: string, examples: ["h•••@verdier-menuiseries.fr"] },
+                phone: { type: [string, "null"], examples: ["06 •• •• 56 78"] },
+              },
+          }
+        channels: { type: array, items: { enum: [email, sms] } }
+        defaultChannel: { enum: [email, sms] }
+        language: { enum: [fr, en, de, es, it] }
+        languages: { type: array, items: { enum: [fr, en, de, es, it] } }
+    PublicContext:
+      type: object
+      required: [title, myFields, consentText, dataNotice, marks, myTurn, document]
+      properties:
+        title: { type: string }
+        senderName: { type: string }
+        document: { $ref: "#/components/schemas/Document" }
+        signerName: { type: string }
+        role: { enum: [signer, reviewer, copy] }
+        myFields: { type: array, items: { $ref: "#/components/schemas/Field" } }
+        values: { type: array, items: { $ref: "#/components/schemas/FieldValue" } }
+        myTurn: { type: boolean }
+        waitingFor:
+          {
+            type: array,
+            items: { type: string },
+            description: "Names of the people who sign before, as the sender gave them.",
+          }
+        next:
+          {
+            type: [string, "null"],
+            description: "`Contresignature de Camille Roux après la vôtre`, in the page's language.",
+          }
+        dueAt: { type: [string, "null"], format: date-time }
+        consentText: { type: string }
+        dataNotice:
+          {
+            type: string,
+            description: "What is kept, why, and for how long (the proof retention in years), in the page's language.",
+          }
+        retentionYears: { type: integer }
+        marks: { type: array, items: { enum: [draw, type, upload] } }
+        fonts: { type: array, items: { type: string } }
+        language: { enum: [fr, en, de, es, it] }
+    PublicResult:
+      type: object
+      required: [state]
+      properties:
+        state: { enum: [signed, completed, refused] }
+        downloadUntil:
+          {
+            type: [string, "null"],
+            format: date-time,
+            description: "When `completed`: until when the signed copy can be downloaded here.",
+          }
+        next: { type: [string, "null"], description: Who signs after, in words. }
+    JournalPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, at, type, actor]
+            properties:
+              id: { type: string }
+              at: { type: string, format: date-time }
+              type:
+                type: string
+                examples:
+                  [
+                    request.created,
+                    document.frozen,
+                    request.sent,
+                    signer.opened,
+                    code.sent,
+                    signer.signed,
+                    signer.refused,
+                    reminder.sent,
+                    signer.replaced,
+                    request.cancelled,
+                    request.expired,
+                    request.completed,
+                    proof.downloaded,
+                    settings.changed,
+                  ]
+              actor:
+                type: object
+                required: [kind]
+                properties:
+                  kind: { enum: [user, external, drive, system] }
+                  userId: { type: [string, "null"] }
+                  name: { type: string }
+              requestId: { type: [string, "null"] }
+              ip: { type: [string, "null"], description: "Only to the sender and admins." }
+              detail: { type: object, additionalProperties: true }
+        nextCursor: { type: [string, "null"] }
+    SigningRight:
+      type: object
+      required: [userId, name, canSend, signsForCompany]
+      properties:
+        userId: { type: string }
+        name: { type: string }
+        title: { type: string, description: "Job title, from People when present." }
+        canSend: { type: boolean, readOnly: true }
+        signsForCompany: { type: boolean, readOnly: true }
+        ceiling:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }],
+            description: "Null: no ceiling.",
+          }
+    SmsGateway:
+      type: object
+      description: |
+        The generic outbound connector for codes by SMS. Sign sends `POST <baseUrl>` with the JSON body
+        `{ "to": "+33612345678", "from": "<from>", "text": "..." }` and `Authorization: Bearer <secret>`, and
+        takes any 2xx as "accepted". An adapter in front of the provider's own API is the organization's job.
+      additionalProperties: false
+      required: [enabled, baseUrl]
+      properties:
+        enabled: { type: boolean }
+        baseUrl: { type: string, format: uri, description: "https only." }
+        from: { type: string, maxLength: 11, description: "The sender name or number shown on the phone." }
+        secretRef:
+          { type: [string, "null"], description: "URN of the Vault secret that holds the token. Preferred." }
+        apiKey:
+          {
+            type: string,
+            writeOnly: true,
+            description: "A token typed here instead; stored encrypted, never returned.",
+          }
+        apiKeySet: { type: boolean, readOnly: true }
+    Sealing:
+      type: object
+      additionalProperties: false
+      properties:
+        certificateSecretUrn:
+          {
+            type: [string, "null"],
+            description: "The Vault secret that holds the organization's PKCS#12 and its passphrase. Null: a self-signed certificate Sign made.",
+          }
+        timestampAuthorityUrl:
+          {
+            type: [string, "null"],
+            format: uri,
+            description: "An RFC 3161 time stamp authority the admin chose; only the hash of the document is sent to it. Null (the default): no time stamp, the date of the signature is the server's and is written in the proof.",
+          }
+        status:
+          type: object
+          readOnly: true
+          properties:
+            mode: { enum: [custom, self-signed] }
+            subject: { type: string }
+            validUntil: { type: string, format: date }
+    AdminSettings:
+      type: object
+      required: [reminders, validityDays, defaultLevel, languages, proofRetentionYears, messageTemplates]
+      properties:
+        reminders: { $ref: "#/components/schemas/Reminders" }
+        validityDays: { type: integer, minimum: 1, maximum: 365, default: 14 }
+        defaultLevel: { $ref: "#/components/schemas/Level" }
+        languages:
+          type: object
+          required: [offered, default]
+          properties:
+            offered: { type: array, minItems: 1, items: { enum: [fr, en, de, es, it] } }
+            default: { enum: [fr, en, de, es, it] }
+        proofRetentionYears: { type: integer, minimum: 1, maximum: 50, default: 10 }
+        messageTemplates: { type: array, items: { $ref: "#/components/schemas/MessageTemplate" } }
+        smsGateway: { oneOf: [{ $ref: "#/components/schemas/SmsGateway" }, { type: "null" }] }
+        sealing: { $ref: "#/components/schemas/Sealing" }
+    ExportJob:
+      type: object
+      required: [id, status, createdAt]
+      properties:
+        id: { type: string }
+        status: { enum: [running, done, failed] }
+        requestCount: { type: integer }
+        fileUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "The ZIP in Drive, when done.",
+          }
+        error: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string }

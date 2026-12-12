@@ -61,7 +61,15 @@ export const APPS: Record<AppId, AppEntry> = {
     requires: ['drive'],
     uses: ['crm', 'people', 'chat', 'expenses', 'ai', 'tasks'],
   },
-  crm: { name: 'CRM', family: 'talk', requires: [], uses: ['chat', 'mail', 'tasks', 'ai', 'docs', 'sign'] },
+  // Quotes and invoices live in Invoicerr (not an app of the suite), so the CRM no longer uses Docs: the quote
+  // template Docs fills from an opportunity is Docs's use of the CRM. The account folder is Drive, a salesperson
+  // arrives and leaves through People, a lead comes from a Forms form.
+  crm: {
+    name: 'CRM',
+    family: 'talk',
+    requires: [],
+    uses: ['chat', 'mail', 'tasks', 'drive', 'sign', 'people', 'forms', 'ai'],
+  },
   ai: { name: 'AI', family: 'talk', requires: [], uses: ['drive', 'docs'] },
   // Create
   // Documents are Drive files, "Docs blocks creation because storage is mandatory".
@@ -69,7 +77,7 @@ export const APPS: Record<AppId, AppEntry> = {
     name: 'Docs',
     family: 'create',
     requires: ['drive'],
-    uses: ['chat', 'crm', 'sign', 'ai', 'people', 'mail'],
+    uses: ['chat', 'crm', 'sign', 'ai', 'people', 'mail', 'tasks', 'forms', 'notes'],
   },
   notes: {
     name: 'Notes',
@@ -103,7 +111,7 @@ export const APPS: Record<AppId, AppEntry> = {
     name: 'Expenses',
     family: 'organise',
     requires: ['drive'],
-    uses: ['chat', 'mail', 'tasks', 'people'],
+    uses: ['chat', 'mail', 'tasks', 'people', 'ai'],
   },
   // Run
   people: {
@@ -115,8 +123,14 @@ export const APPS: Record<AppId, AppEntry> = {
   // Access follows People's teams, but a vault works without them.
   vault: { name: 'Vault', family: 'run', requires: [], uses: ['people'] },
   id: { name: 'ID', family: 'run', requires: [], uses: [] },
-  // The document to sign is a frozen Drive file, and the signed original is archived next to it.
-  sign: { name: 'Sign', family: 'run', requires: ['drive'], uses: ['crm', 'mail', 'tasks'] },
+  // The document to sign is a frozen Drive file, and the signed original is archived next to it. Docs converts
+  // an Office file into the PDF that is frozen.
+  sign: {
+    name: 'Sign',
+    family: 'run',
+    requires: ['drive'],
+    uses: ['crm', 'mail', 'tasks', 'docs', 'people', 'chat'],
+  },
   // Devices enrol computers under ID accounts and store their recovery keys in Vault.
   devices: { name: 'Devices', family: 'run', requires: ['vault', 'id'], uses: ['chat', 'people', 'tasks'] },
 };

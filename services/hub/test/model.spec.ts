@@ -273,3 +273,153 @@ describe('the authorization model, phase 2', () => {
     expect(await can('bob', 'viewer', 'addressbook:ab')).toBe(false);
   });
 });
+
+// Phase 3: the CRM's team visibility and explicit sharing, a signature request, an expense report, and
+// Drive's new commenter level. Docs adds nothing: it checks Drive's file relations.
+describe('the authorization model, phase 3', () => {
+  let fga: OpenFgaClient;
+  const can = async (user: string, relation: string, object: string) =>
+    (await fga.check({ user: `user:${user}`, relation, object })).allowed === true;
+
+  beforeAll(async () => {
+    const admin = new OpenFgaClient({ apiUrl: URL });
+    const { id } = await admin.createStore({ name: `model-test-p3-${randomBytes(4).toString('hex')}` });
+    fga = new OpenFgaClient({ apiUrl: URL, storeId: id });
+    await fga.writeAuthorizationModel(MODEL);
+    const t = (user: string, relation: string, object: string) => ({ user, relation, object });
+    await fga.write({
+      writes: [
+        ...['alice', 'bob', 'carol', 'dave', 'erin', 'fred'].map((u) =>
+          t(`user:${u}`, 'member', 'organization:acme'),
+        ),
+        t('user:alice', 'member', 'team:sales'),
+        t('user:bob', 'member', 'team:sales'),
+        t('user:carol', 'member', 'team:ops'),
+        t('user:dave', 'member', 'team:other'),
+        t('user:erin', 'crm_admin', 'organization:acme'),
+        // CRM: the sales group edits, the ops group only reads, the other group has no CRM role at all
+        t('team:sales#member', 'reader', 'crmteam:sales'),
+        t('team:sales#member', 'editor', 'crmteam:sales'),
+        t('team:ops#member', 'reader', 'crmteam:ops'),
+        t('crmteam:sales', 'team', 'account:acme-co'),
+        t('organization:acme', 'org', 'account:acme-co'),
+        t('user:alice', 'owner', 'account:acme-co'),
+        t('account:acme-co', 'account', 'opportunity:o1'),
+        t('organization:acme', 'org', 'opportunity:o1'),
+        t('account:acme-co', 'account', 'contact:c1'),
+        t('organization:acme', 'org', 'contact:c1'),
+        // a contact and a lead with no account follow their team
+        t('crmteam:sales', 'team', 'contact:c2'),
+        t('crmteam:sales', 'team', 'lead:l1'),
+        t('organization:acme', 'org', 'lead:l1'),
+        // an account shared with one person and with a group, explicitly
+        t('crmteam:sales', 'team', 'account:shared-co'),
+        t('organization:acme', 'org', 'account:shared-co'),
+        t('user:dave', 'reader', 'account:shared-co'),
+        t('team:ops#member', 'editor', 'account:shared-co'),
+        // Sign
+        t('organization:acme', 'org', 'signrequest:s1'),
+        t('user:alice', 'sender', 'signrequest:s1'),
+        t('user:bob', 'signer', 'signrequest:s1'),
+        t('user:carol', 'reviewer', 'signrequest:s1'),
+        t('user:dave', 'copy', 'signrequest:s1'),
+        t('user:root', 'admin', 'organization:acme'),
+        // Expenses
+        t('user:fred', 'accountant', 'organization:acme'),
+        t('user:erin', 'finance', 'organization:acme'),
+        t('organization:acme', 'org', 'report:r1'),
+        t('user:alice', 'owner', 'report:r1'),
+        t('user:bob', 'approver', 'report:r1'),
+        t('report:r1', 'report', 'expense:x1'),
+        t('user:alice', 'owner', 'expense:x1'),
+        t('user:alice', 'owner', 'expense:x2'),
+        // Drive commenter
+        t('user:alice', 'owner', 'folder:docs'),
+        t('team:ops#member', 'commenter', 'folder:docs'),
+        t('folder:docs', 'parent', 'file:doc1'),
+        t('user:dave', 'commenter', 'file:doc2'),
+      ],
+    });
+  });
+
+  afterAll(async () => {
+    await fga.deleteStore();
+  });
+
+  it('shows an account to its team, edits it only for a team that edits, and hides it from others', async () => {
+    expect(await can('alice', 'can_edit', 'account:acme-co')).toBe(true);
+    expect(await can('bob', 'viewer', 'account:acme-co')).toBe(true);
+    expect(await can('bob', 'can_edit', 'account:acme-co')).toBe(true);
+    expect(await can('carol', 'viewer', 'account:acme-co')).toBe(false);
+    expect(await can('dave', 'viewer', 'account:acme-co')).toBe(false);
+    expect(await can('erin', 'can_edit', 'account:acme-co')).toBe(true);
+  });
+
+  it('applies a change of the team role at once, with no tuple per record', async () => {
+    // The ops group becomes the owner team's reader: one tuple on the crmteam.
+    await fga.write({ writes: [{ user: 'team:ops#member', relation: 'reader', object: 'crmteam:sales' }] });
+    expect(await can('carol', 'viewer', 'account:acme-co')).toBe(true);
+    expect(await can('carol', 'can_edit', 'account:acme-co')).toBe(false);
+    await fga.write({ deletes: [{ user: 'team:ops#member', relation: 'reader', object: 'crmteam:sales' }] });
+    expect(await can('carol', 'viewer', 'account:acme-co')).toBe(false);
+  });
+
+  it('makes contacts and opportunities follow their account, and a lead its team', async () => {
+    for (const obj of ['opportunity:o1', 'contact:c1']) {
+      expect(await can('bob', 'viewer', obj)).toBe(true);
+      expect(await can('carol', 'viewer', obj)).toBe(false);
+    }
+    expect(await can('bob', 'can_edit', 'contact:c2')).toBe(true);
+    expect(await can('carol', 'viewer', 'contact:c2')).toBe(false);
+    expect(await can('bob', 'viewer', 'lead:l1')).toBe(true);
+    expect(await can('dave', 'viewer', 'lead:l1')).toBe(false);
+  });
+
+  it('shares an account explicitly with a person (read) and a group (edit), contacts included', async () => {
+    expect(await can('dave', 'viewer', 'account:shared-co')).toBe(true);
+    expect(await can('dave', 'can_edit', 'account:shared-co')).toBe(false);
+    expect(await can('carol', 'can_edit', 'account:shared-co')).toBe(true);
+    await fga.write({
+      writes: [{ user: 'account:shared-co', relation: 'account', object: 'opportunity:o2' }],
+    });
+    expect(await can('dave', 'viewer', 'opportunity:o2')).toBe(true);
+    expect(await can('carol', 'can_edit', 'opportunity:o2')).toBe(true);
+  });
+
+  it('lets the sender manage a signature request and its people see it, an outsider not', async () => {
+    for (const who of ['alice', 'bob', 'carol', 'dave', 'root'])
+      expect(await can(who, 'viewer', 'signrequest:s1')).toBe(true);
+    expect(await can('erin', 'viewer', 'signrequest:s1')).toBe(false);
+    expect(await can('alice', 'can_manage', 'signrequest:s1')).toBe(true);
+    expect(await can('bob', 'can_manage', 'signrequest:s1')).toBe(false);
+    expect(await can('root', 'can_manage', 'signrequest:s1')).toBe(false);
+  });
+
+  it('shows an expense report to its owner, approver, accounting and finance, and only they act', async () => {
+    for (const who of ['alice', 'bob', 'fred', 'erin'])
+      expect(await can(who, 'viewer', 'report:r1')).toBe(true);
+    expect(await can('carol', 'viewer', 'report:r1')).toBe(false);
+    expect(await can('bob', 'can_approve', 'report:r1')).toBe(true);
+    expect(await can('alice', 'can_approve', 'report:r1')).toBe(false);
+    expect(await can('fred', 'can_reimburse', 'report:r1')).toBe(true);
+    expect(await can('erin', 'can_reimburse', 'report:r1')).toBe(false);
+  });
+
+  it('keeps an expense outside a report private to its owner', async () => {
+    expect(await can('alice', 'viewer', 'expense:x2')).toBe(true);
+    expect(await can('bob', 'viewer', 'expense:x2')).toBe(false);
+    expect(await can('fred', 'viewer', 'expense:x2')).toBe(false);
+    expect(await can('bob', 'viewer', 'expense:x1')).toBe(true);
+    expect(await can('fred', 'viewer', 'expense:x1')).toBe(true);
+  });
+
+  it('gives Drive a commenter level: read and comment, never edit, inherited down a folder', async () => {
+    expect(await can('carol', 'can_comment', 'file:doc1')).toBe(true);
+    expect(await can('carol', 'viewer', 'file:doc1')).toBe(true);
+    expect(await can('carol', 'can_edit', 'file:doc1')).toBe(false);
+    expect(await can('dave', 'can_comment', 'file:doc2')).toBe(true);
+    expect(await can('dave', 'can_edit', 'file:doc2')).toBe(false);
+    expect(await can('alice', 'can_comment', 'file:doc1')).toBe(true);
+    expect(await can('bob', 'can_comment', 'file:doc1')).toBe(false);
+  });
+});

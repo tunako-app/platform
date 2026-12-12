@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/expenses-receipt-requested.schema.json",
+  "title": "ExpensesReceiptRequestedData",
+  "description": "Data of app.tunako.expenses.receipt.requested: the employee has to take the photo again or send another receipt, either because the reader could not read it (`unreadable`) or because the accountant sent it back (`returned`). The subject is the expense. Consumers: Chat (a message in the employee's Tunako conversation with the link \"Reprendre la photo\", which opens the expense in Expenses, O-157, EXP-04).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["expenseUrn", "employeeId", "reason", "receiptFileUrn", "refs"],
+  "properties": {
+    "expenseUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "employeeId": {
+      "type": "string"
+    },
+    "reason": {
+      "enum": ["unreadable", "returned"]
+    },
+    "note": {
+      "type": ["string", "null"],
+      "description": "What the accountant wrote, for `returned`."
+    },
+    "receiptFileUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The Drive file that is not good enough."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

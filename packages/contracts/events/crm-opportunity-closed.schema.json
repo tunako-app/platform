@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/crm-opportunity-closed.schema.json",
+  "title": "CrmOpportunityClosedData",
+  "description": "Data of app.tunako.crm.opportunity.won and .lost (one schema, `outcome` says which): an opportunity reached its final stage and the reason was given (CRM-023). The subject is the opportunity. Consumers: Chat (a card \"Opportunit\u00e9 gagn\u00e9e\" or \"Opportunit\u00e9 perdue\", with the amount, the salesperson and, for a loss, the reason, in the channel the CRM administrator chose, T-020, T-121, CRM-047) and the hub (the edge to the account and to the signature request). Invoicerr is not a consumer: the CRM itself asks it for the deposit invoice when the stage says so. The amount is the opportunity's, in the currency it was entered in.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["opportunityUrn", "name", "outcome", "amount", "currency", "ownerId", "closedOn", "refs"],
+  "properties": {
+    "opportunityUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "accountUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The account, null for an opportunity with none."
+    },
+    "name": {
+      "type": "string",
+      "description": "The opportunity's name."
+    },
+    "accountName": {
+      "type": ["string", "null"],
+      "description": "The account's name, for the card."
+    },
+    "outcome": {
+      "enum": ["won", "lost"]
+    },
+    "amount": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Amount including tax."
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$",
+      "description": "ISO 4217 code, `EUR`."
+    },
+    "ownerId": {
+      "type": "string",
+      "description": "The salesperson in charge."
+    },
+    "pipeline": {
+      "type": "string",
+      "description": "Name of the pipeline."
+    },
+    "reason": {
+      "type": ["string", "null"],
+      "description": "Label of the win or loss reason chosen at the close. Null only when the administrator turned the mandatory reason off."
+    },
+    "closedOn": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "The day it was closed, YYYY-MM-DD."
+    },
+    "signRequestUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The signature request that won it, when the win came from a signed quote."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

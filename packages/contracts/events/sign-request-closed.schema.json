@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/sign-request-closed.schema.json",
+  "title": "SignRequestClosedData",
+  "description": "Data of app.tunako.sign.request.refused, .cancelled and .expired (one schema, `outcome` says which): a request ended without being signed by everybody. The Drive lock is released and nothing was signed or sealed. The subject is the request. Consumers: Docs (the source document is editable again, DOC-022), the CRM (a timeline entry on the opportunity, with the reason of a refusal, CRM-053), People (the contract step goes back to waiting) and Chat (the sender is told, R-117; the follow-up task a refusal asks for, R-113, is made by Sign itself with the Tasks API).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["requestUrn", "title", "senderId", "outcome", "closedAt", "refs"],
+  "properties": {
+    "requestUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "senderId": {
+      "type": "string"
+    },
+    "outcome": {
+      "enum": ["refused", "cancelled", "expired"]
+    },
+    "reason": {
+      "type": ["string", "null"],
+      "description": "The reason typed by the signer who refused, or by the sender who cancelled. Null for an expiry."
+    },
+    "refusedBy": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "userId": {
+          "type": ["string", "null"],
+          "description": "Null for an external signer."
+        }
+      },
+      "description": "Who refused. Null unless `outcome` is refused."
+    },
+    "fileUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The PDF that was frozen."
+    },
+    "sourceFileUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "originUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "closedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When it ended."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

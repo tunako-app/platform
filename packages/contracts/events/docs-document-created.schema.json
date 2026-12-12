@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/docs-document-created.schema.json",
+  "title": "DocsDocumentCreatedData",
+  "description": "Data of app.tunako.docs.document.created: a document was made from the Docs screens (blank, from a template, or from a CRM opportunity), the file is in Drive. The subject is the Drive file. Consumers: the hub (the edge from the document to the CRM opportunity it was made from, through `refs`, so the opportunity's links panel lists it, C-012; and the search document). The CRM does not consume it: the file is in the opportunity's Drive folder, which Drive's own event already puts on the timeline. A file uploaded in Drive is not this event: Drive publishes `drive.file.created` for it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fileUrn", "name", "kind", "createdBy", "folderUrn", "refs"],
+  "properties": {
+    "fileUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The Drive file."
+    },
+    "name": {
+      "type": "string"
+    },
+    "kind": {
+      "enum": ["text", "spreadsheet", "presentation"]
+    },
+    "format": {
+      "type": "string",
+      "description": "File extension without the dot.",
+      "examples": ["docx"]
+    },
+    "templateId": {
+      "type": ["string", "null"],
+      "description": "The template it was made from, null for a blank document."
+    },
+    "templateName": {
+      "type": ["string", "null"]
+    },
+    "folderUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The Drive folder it was created in."
+    },
+    "createdBy": {
+      "type": "string",
+      "description": "User id."
+    },
+    "mergedFromUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The object whose fields filled the template (a `crm:opportunity`). Null without a merge."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

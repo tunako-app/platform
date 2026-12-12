@@ -77,6 +77,25 @@ info:
     good (emptying the trash, or retention; deleting a folder deletes what is inside, one `.deleted`
     each). Drive consumes `app.tunako.id.user.created | disabled`, `app.tunako.id.team.created | updated`,
     `app.tunako.people.employee.left` and `.team.changed`.
+
+    **Phase 3 additions.** (1) **Commenter.** A share has a fourth level between reader and editor,
+    `commenter`: it reads and comments (Docs opens the file in its comment mode) and changes nothing. The
+    OpenFGA relation is `commenter`, `can_comment` is `can_edit` or `commenter`, and `viewer` includes it.
+    Sign's and Docs's screens show it; an external link stays read only. (2) **Version locks.** A service that
+    needs a version to stay as it is (Sign freezes the PDF a signature request is about, and keeps the signed
+    PDF and its proof) puts a lock on it: `POST /api/files/{id}/locks`. A locked version is never pruned by
+    the retention or by `versionsMax`, a file with a lock is not erased for good by emptying the trash, and a
+    lock with `readOnly` also refuses every new version of the file (423) until it is released. Trashing a
+    file that has a lock asks for a confirmation (`confirmLocked`, 409 otherwise), which is what keeps the
+    signed document from being deleted by mistake (C-118). The lock names its holder (`holderUrn`, a
+    `sign:signrequest`), and only the holder or an admin releases it. (3) **Acting for a user.** Docs
+    (WOPI saves, which come minutes or hours after the person's own token expired) and Sign (the sealed
+    PDF of an external signing, where nobody signed in) write to Drive for somebody else: their ID service
+    account carries the app role `drive:act-as` and sends `X-Tunako-Act-As: <userId>`. Drive then checks
+    OpenFGA for that user, not for the service account, writes the user as the author of the version and adds
+    `via` (the service account) to the file's activity. A token without the role that sends the header
+    gets 403. The header is accepted on the operations that list it and nowhere else, and never to share or
+    to delete.
 servers:
   - url: http://localhost:5103
 security:
@@ -118,6 +137,8 @@ paths:
           content:
             { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Item" } } } }
   /api/folders:
+    parameters:
+      - { $ref: "#/components/parameters/ActAs" }
     get:
       operationId: listFolders
       summary: The folders directly inside a folder the user may view (the spaces when `parentId` is absent)
@@ -298,6 +319,8 @@ paths:
         "400": { description: "`expiresAt` is past the maximum the settings allow." }
         "403": { description: "Only the owner may; or external links are forbidden by the settings." }
   /api/files:
+    parameters:
+      - { $ref: "#/components/parameters/ActAs" }
     get:
       operationId: listFiles
       summary: Files the user may view, optionally those directly inside one folder
@@ -340,6 +363,8 @@ paths:
         "415": { description: "The extension is forbidden by the settings." }
         "507": { description: "A quota is reached." }
   /api/files/upload:
+    parameters:
+      - { $ref: "#/components/parameters/ActAs" }
     post:
       operationId: uploadFile
       summary: Upload a file of up to 100 MB (multipart)
@@ -445,6 +470,7 @@ paths:
         "409": { description: "Bytes are still missing." }
   /api/files/{id}:
     parameters:
+      - { $ref: "#/components/parameters/ActAs" }
       - { name: id, in: path, required: true, schema: { type: string } }
     get:
       operationId: getFile
@@ -478,10 +504,32 @@ paths:
     delete:
       operationId: deleteFile
       summary: Move a file to the trash (owner)
-      description: Emits `app.tunako.drive.file.trashed`. Its links stop working until it is restored.
+      description: |
+        Emits `app.tunako.drive.file.trashed`. Its links stop working until it is restored. A file with a
+        version lock (a signed document and its proof, a PDF frozen for a signature) is not trashed until the
+        owner confirms with `confirmLocked`: the answer without it is 409 and lists the locks, which the
+        screen shows as "this document has a signature proof, delete anyway?" (C-118, SIG-040). Emptying the
+        trash never erases it while a lock stands.
+      parameters:
+        - {
+            name: confirmLocked,
+            in: query,
+            schema: { type: boolean, default: false },
+            description: "The owner accepts to trash a file that has version locks.",
+          }
       responses:
         "204": { description: "In the trash." }
         "403": { description: "Only the owner may delete." }
+        "409":
+          description: "The file has locks and `confirmLocked` was not sent. The body is `{ code: locked-versions, locks: FileLock[] }`."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, locks]
+                properties:
+                  code: { const: locked-versions }
+                  locks: { type: array, items: { $ref: "#/components/schemas/FileLock" } }
         "404": { description: "Unknown file." }
   /api/files/{id}/restore:
     parameters:
@@ -498,6 +546,7 @@ paths:
         "404": { description: "Unknown file, or removed for good." }
   /api/files/{id}/copy:
     parameters:
+      - { $ref: "#/components/parameters/ActAs" }
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
       operationId: copyFile
@@ -531,6 +580,7 @@ paths:
         "404": { description: "Unknown file." }
   /api/files/{id}/download:
     parameters:
+      - { $ref: "#/components/parameters/ActAs" }
       - { name: id, in: path, required: true, schema: { type: string } }
     get:
       operationId: downloadFile
@@ -543,6 +593,7 @@ paths:
         "404": { description: "Unknown file." }
   /api/files/{id}/versions:
     parameters:
+      - { $ref: "#/components/parameters/ActAs" }
       - { name: id, in: path, required: true, schema: { type: string } }
     get:
       operationId: listFileVersions
@@ -562,7 +613,18 @@ paths:
       summary: Upload a new version of up to 100 MB (editor)
       description: |
         Emits `app.tunako.drive.file.version.added`. Versions over the retention are removed. A bigger
-        version goes through `/api/uploads` with `fileId`.
+        version goes through `/api/uploads` with `fileId`. With `coalesceSeconds`, when the latest version was
+        written by the same person (or the same `X-Tunako-Act-As` user) less than that many seconds ago, has no
+        label and no lock, its bytes are replaced instead of adding a version: the editor of Docs saves every
+        half minute and asks for 300, so the history keeps meaningful versions. No `version.added` event is
+        published for a coalesced save and `version` in the answer is unchanged.
+      parameters:
+        - {
+            name: coalesceSeconds,
+            in: query,
+            schema: { type: integer, minimum: 0, maximum: 3600, default: 0 },
+            description: "0 (the default) always adds a version.",
+          }
       requestBody:
         required: true
         content:
@@ -578,6 +640,10 @@ paths:
         "403": { description: "Only an editor may upload a version." }
         "404": { description: "Unknown file." }
         "413": { description: "Over 100 MB (use a resumable upload), or over the size limit." }
+        "423":
+          {
+            description: "A `readOnly` lock stands on the file (a signature in progress or a signed document).",
+          }
         "507": { description: "A quota is reached." }
   /api/files/{id}/versions/{version}:
     parameters:
@@ -602,6 +668,7 @@ paths:
         "404": { description: "Unknown file or version." }
   /api/files/{id}/versions/{version}/download:
     parameters:
+      - { $ref: "#/components/parameters/ActAs" }
       - { name: id, in: path, required: true, schema: { type: string } }
       - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
     get:
@@ -625,8 +692,64 @@ paths:
         "200":
           description: The file, `version` incremented.
           content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
+        "423": { description: "A `readOnly` lock stands on the file." }
         "403": { description: "Only an editor." }
         "404": { description: "Unknown file or version." }
+  /api/files/{id}/locks:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { $ref: "#/components/parameters/ActAs" }
+    get:
+      operationId: listFileLocks
+      summary: The version locks on a file (viewer)
+      responses:
+        "200":
+          description: Locks, newest first.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/FileLock" } } },
+            }
+        "403": { description: "The user may not view the file." }
+        "404": { description: "Unknown file." }
+    post:
+      operationId: lockFileVersion
+      summary: Freeze a version (editor of the file; Sign calls it for the sender, with `X-Tunako-Act-As`)
+      description: |
+        Idempotent per `holderUrn` and `version`: asking again returns the first lock with 200. The
+        requirement is `can_edit`, not `viewer`, so that a reader cannot freeze somebody else's file: Sign
+        copies a file the sender may only read into the sender's own folder (`copyFile`) and locks the copy.
+        The `sha256` it answers is the fingerprint Sign writes in its proof. A version over `versionsMax` that
+        is locked stays and does not count toward the cap. Written to the file's activity.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FileLockRequest" }
+      responses:
+        "201":
+          description: The lock.
+          content: { application/json: { schema: { $ref: "#/components/schemas/FileLock" } } }
+        "200":
+          description: "This holder already locked this version."
+          content: { application/json: { schema: { $ref: "#/components/schemas/FileLock" } } }
+        "403": { description: "Not an editor of the file." }
+        "404": { description: "Unknown file or version." }
+        "409":
+          {
+            description: "The file is in the trash, or the folder is archived with the version already frozen by another holder as `signed-evidence`.",
+          }
+  /api/files/{id}/locks/{lockId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: lockId, in: path, required: true, schema: { type: string } }
+      - { $ref: "#/components/parameters/ActAs" }
+    delete:
+      operationId: unlockFileVersion
+      summary: Release a lock (its holder through the service account, or an admin; idempotent)
+      description: "Sign releases `signature-pending` on cancel, refusal and expiry, and `signed-evidence` when the proof retention ends. An admin may release any lock, which is logged."
+      responses:
+        "204": { description: "Released." }
+        "403": { description: "Neither the holder nor an admin." }
   /api/files/{id}/move:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1397,7 +1520,45 @@ paths:
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    ActAs:
+      name: X-Tunako-Act-As
+      in: header
+      required: false
+      description: "User id the call is made for. Only the ID service accounts of Docs and Sign (role `drive:act-as`) may send it; the rights checked are the user's."
+      schema: { type: string }
   schemas:
+    FileLock:
+      type: object
+      required: [id, fileId, version, holderUrn, reason, readOnly, createdAt]
+      properties:
+        id: { type: string }
+        fileId: { type: string }
+        version: { type: integer, minimum: 1, description: "The locked version." }
+        holderUrn:
+          {
+            type: string,
+            description: "Who holds it, a `sign:signrequest` URN.",
+            examples: ["urn:tunako:acme:sign:signrequest:9c1e"],
+          }
+        reason:
+          enum: [signature-pending, signed-evidence]
+          description: "signature-pending = frozen for a request in progress (released on cancel, refusal or expiry); signed-evidence = the signed PDF or its proof, kept until the proof retention ends."
+        readOnly:
+          { type: boolean, description: "True: the file takes no new version while this lock lives (423)." }
+        sha256:
+          { type: [string, "null"], description: "Hex SHA-256 of the locked version, as Drive computed it." }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string, description: "The user it was made for (the sender)." }
+    FileLockRequest:
+      type: object
+      additionalProperties: false
+      required: [version, holderUrn, reason]
+      properties:
+        version: { type: integer, minimum: 1 }
+        holderUrn: { type: string }
+        reason: { enum: [signature-pending, signed-evidence] }
+        readOnly: { type: boolean, default: true }
     Health:
       type: object
       properties: { status: { const: ok }, app: { type: string } }
@@ -1469,6 +1630,14 @@ components:
         kind: { enum: [file, folder] }
         file: { $ref: "#/components/schemas/File" }
         folder: { $ref: "#/components/schemas/Folder" }
+        share:
+          type: object
+          description: 'Only in `GET /api/shared-with-me`: how this item came to the caller (Docs''s "Partagés avec moi" shows who and when).'
+          required: [sharedBy, sharedAt, role]
+          properties:
+            sharedBy: { type: string, description: "User id of whoever shared it." }
+            sharedAt: { type: string, format: date-time }
+            role: { enum: [reader, commenter, editor, owner], description: "The caller's level." }
     FileVersion:
       type: object
       required: [version, size, createdAt, createdBy]
@@ -1510,13 +1679,13 @@ components:
           required: [userId]
           properties:
             userId: { type: string }
-            role: { enum: [reader, editor, owner], default: reader }
+            role: { enum: [reader, commenter, editor, owner], default: reader }
           additionalProperties: false
         - type: object
           required: [teamId]
           properties:
             teamId: { type: string }
-            role: { enum: [reader, editor], default: reader }
+            role: { enum: [reader, commenter, editor], default: reader }
           additionalProperties: false
     Share:
       type: object
@@ -1524,7 +1693,7 @@ components:
       properties:
         kind: { enum: [user, team] }
         id: { type: string }
-        role: { enum: [reader, editor, owner] }
+        role: { enum: [reader, commenter, editor, owner] }
         inheritedFromUrn:
           {
             type: [string, "null"],

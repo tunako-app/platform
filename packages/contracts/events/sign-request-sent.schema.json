@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/sign-request-sent.schema.json",
+  "title": "SignRequestSentData",
+  "description": "Data of app.tunako.sign.request.sent: a signature request left draft, the invitations go out and the Drive version is frozen. The subject is the request (`sign:signrequest`). Consumers: Docs (the source document shows \"signature en cours\" and takes no edit until the request is closed, DOC-022), the CRM (the quote's opportunity and account get a timeline entry \"Envoy\u00e9 pour signature\" with the card of the request, CRM-051) and People (the employment contract of the record shows \"en cours de signature\", R-009). Nothing here lets a consumer sign or open the document: the right comes from OpenFGA on the request.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["requestUrn", "title", "senderId", "fileUrn", "fileVersion", "signers", "level", "refs"],
+  "properties": {
+    "requestUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "senderId": {
+      "type": "string",
+      "description": "User id of the sender."
+    },
+    "fileUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The frozen PDF in Drive."
+    },
+    "fileVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The version that is locked in Drive."
+    },
+    "sourceFileUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The file the person picked when it was not the PDF (a .docx sent from Docs): Docs freezes that one in its editor. Null when the PDF was picked."
+    },
+    "originUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The object the request is about, when another app made it: a CRM opportunity, a People employee."
+    },
+    "dueAt": {
+      "type": ["string", "null"],
+      "format": "date-time",
+      "description": "When it expires. Null: no deadline."
+    },
+    "level": {
+      "enum": ["simple", "advanced", "qualified"],
+      "description": "Signature level. Only `simple` is usable in this version."
+    },
+    "signers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "internal", "role", "step"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Display name. For an external signer it is personal data of somebody who is not a user: it is here because the CRM and People show it on their own timeline, and the address, the phone and the IP are not."
+          },
+          "internal": {
+            "type": "boolean",
+            "description": "True for a user of the organization, false for an external person."
+          },
+          "userId": {
+            "type": ["string", "null"],
+            "description": "The ID user, null for an external signer."
+          },
+          "role": {
+            "enum": ["signer", "reviewer", "copy"]
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Order of the step the person is in; people in the same step sign in parallel. A copy recipient has no step of its own: 1."
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

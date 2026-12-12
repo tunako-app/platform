@@ -6,8 +6,11 @@ import type { ChatChannelArchivedData } from './generated/chat-channel-archived.
 import type { ChatChannelCreatedData } from './generated/chat-channel-created.js';
 import type { ChatConversationNotifiedData } from './generated/chat-conversation-notified.js';
 import type { ChatMessageCreatedData } from './generated/chat-message-created.js';
+import type { CrmOpportunityClosedData } from './generated/crm-opportunity-closed.js';
 import type { DeletedData } from './generated/deleted.js';
 import type { DevicesEquipmentReturnedData } from './generated/devices-equipment-returned.js';
+import type { DocsCommentCreatedData } from './generated/docs-comment-created.js';
+import type { DocsDocumentCreatedData } from './generated/docs-document-created.js';
 import type { DriveFileCreatedData } from './generated/drive-file-created.js';
 import type { DriveFileMovedData } from './generated/drive-file-moved.js';
 import type { DriveFileQuarantinedData } from './generated/drive-file-quarantined.js';
@@ -19,6 +22,10 @@ import type { DriveFolderArchiveData } from './generated/drive-folder-archive.js
 import type { DriveFolderCreatedData } from './generated/drive-folder-created.js';
 import type { DriveItemTrashData } from './generated/drive-item-trash.js';
 import type { DriveLinkCreatedData } from './generated/drive-link-created.js';
+import type { ExpensesReceiptRequestedData } from './generated/expenses-receipt-requested.js';
+import type { ExpensesReportDecidedData } from './generated/expenses-report-decided.js';
+import type { ExpensesReportReimbursedData } from './generated/expenses-report-reimbursed.js';
+import type { ExpensesReportSubmittedData } from './generated/expenses-report-submitted.js';
 import type { IdSecurityNoticeData } from './generated/id-security-notice.js';
 import type { IdSessionRevokedData } from './generated/id-session-revoked.js';
 import type { IdTeamAppRolesChangedData } from './generated/id-team-app-roles-changed.js';
@@ -51,6 +58,9 @@ import type { PeopleTeamUpdatedData } from './generated/people-team-updated.js';
 import type { PrivacyReportedData } from './generated/privacy-reported.js';
 import type { PrivacyRequestedData } from './generated/privacy-requested.js';
 import { schemas } from './generated/schemas.js';
+import type { SignRequestClosedData } from './generated/sign-request-closed.js';
+import type { SignRequestCompletedData } from './generated/sign-request-completed.js';
+import type { SignRequestSentData } from './generated/sign-request-sent.js';
 import type { TasksHandoverCompletedData } from './generated/tasks-handover-completed.js';
 import type { TasksProjectCreatedData } from './generated/tasks-project-created.js';
 import type { TasksProjectMembersChangedData } from './generated/tasks-project-members-changed.js';
@@ -74,8 +84,11 @@ export type {
   ChatChannelCreatedData,
   ChatConversationNotifiedData,
   ChatMessageCreatedData,
+  CrmOpportunityClosedData,
   DeletedData,
   DevicesEquipmentReturnedData,
+  DocsCommentCreatedData,
+  DocsDocumentCreatedData,
   DriveFileCreatedData,
   DriveFileMovedData,
   DriveFileQuarantinedData,
@@ -87,6 +100,10 @@ export type {
   DriveFolderCreatedData,
   DriveItemTrashData,
   DriveLinkCreatedData,
+  ExpensesReceiptRequestedData,
+  ExpensesReportDecidedData,
+  ExpensesReportReimbursedData,
+  ExpensesReportSubmittedData,
   IdSecurityNoticeData,
   IdSessionRevokedData,
   IdTeamAppRolesChangedData,
@@ -118,6 +135,9 @@ export type {
   PeopleTeamUpdatedData,
   PrivacyReportedData,
   PrivacyRequestedData,
+  SignRequestClosedData,
+  SignRequestCompletedData,
+  SignRequestSentData,
   TasksHandoverCompletedData,
   TasksProjectCreatedData,
   TasksProjectMembersChangedData,
@@ -218,6 +238,24 @@ export interface EventDataByType {
   'app.tunako.tasks.project.created': TasksProjectCreatedData;
   'app.tunako.tasks.project.members.changed': TasksProjectMembersChangedData;
   'app.tunako.tasks.lifecycle.reported': LifecycleReportedData;
+  'app.tunako.crm.opportunity.won': CrmOpportunityClosedData;
+  'app.tunako.crm.opportunity.lost': CrmOpportunityClosedData;
+  'app.tunako.crm.lifecycle.reported': LifecycleReportedData;
+  'app.tunako.docs.document.created': DocsDocumentCreatedData;
+  'app.tunako.docs.comment.created': DocsCommentCreatedData;
+  'app.tunako.docs.lifecycle.reported': LifecycleReportedData;
+  'app.tunako.sign.request.sent': SignRequestSentData;
+  'app.tunako.sign.request.completed': SignRequestCompletedData;
+  'app.tunako.sign.request.refused': SignRequestClosedData;
+  'app.tunako.sign.request.cancelled': SignRequestClosedData;
+  'app.tunako.sign.request.expired': SignRequestClosedData;
+  'app.tunako.expenses.report.submitted': ExpensesReportSubmittedData;
+  'app.tunako.expenses.report.approved': ExpensesReportDecidedData;
+  'app.tunako.expenses.report.refused': ExpensesReportDecidedData;
+  'app.tunako.expenses.report.changes.requested': ExpensesReportDecidedData;
+  'app.tunako.expenses.report.reimbursed': ExpensesReportReimbursedData;
+  'app.tunako.expenses.receipt.requested': ExpensesReceiptRequestedData;
+  'app.tunako.expenses.lifecycle.reported': LifecycleReportedData;
 }
 export type EventType = keyof EventDataByType;
 export const EVENT_TYPES = Object.keys({
@@ -297,6 +335,24 @@ export const EVENT_TYPES = Object.keys({
   'app.tunako.tasks.project.created': 0,
   'app.tunako.tasks.project.members.changed': 0,
   'app.tunako.tasks.lifecycle.reported': 0,
+  'app.tunako.crm.opportunity.won': 0,
+  'app.tunako.crm.opportunity.lost': 0,
+  'app.tunako.crm.lifecycle.reported': 0,
+  'app.tunako.docs.document.created': 0,
+  'app.tunako.docs.comment.created': 0,
+  'app.tunako.docs.lifecycle.reported': 0,
+  'app.tunako.sign.request.sent': 0,
+  'app.tunako.sign.request.completed': 0,
+  'app.tunako.sign.request.refused': 0,
+  'app.tunako.sign.request.cancelled': 0,
+  'app.tunako.sign.request.expired': 0,
+  'app.tunako.expenses.report.submitted': 0,
+  'app.tunako.expenses.report.approved': 0,
+  'app.tunako.expenses.report.refused': 0,
+  'app.tunako.expenses.report.changes.requested': 0,
+  'app.tunako.expenses.report.reimbursed': 0,
+  'app.tunako.expenses.receipt.requested': 0,
+  'app.tunako.expenses.lifecycle.reported': 0,
 } satisfies Record<EventType, 0>) as EventType[];
 
 /**
@@ -421,6 +477,24 @@ const DATA_SCHEMA_BY_TYPE: Record<EventType, keyof typeof schemas> = {
   'app.tunako.tasks.project.created': 'tasks-project-created',
   'app.tunako.tasks.project.members.changed': 'tasks-project-members-changed',
   'app.tunako.tasks.lifecycle.reported': 'lifecycle-reported',
+  'app.tunako.crm.opportunity.won': 'crm-opportunity-closed',
+  'app.tunako.crm.opportunity.lost': 'crm-opportunity-closed',
+  'app.tunako.crm.lifecycle.reported': 'lifecycle-reported',
+  'app.tunako.docs.document.created': 'docs-document-created',
+  'app.tunako.docs.comment.created': 'docs-comment-created',
+  'app.tunako.docs.lifecycle.reported': 'lifecycle-reported',
+  'app.tunako.sign.request.sent': 'sign-request-sent',
+  'app.tunako.sign.request.completed': 'sign-request-completed',
+  'app.tunako.sign.request.refused': 'sign-request-closed',
+  'app.tunako.sign.request.cancelled': 'sign-request-closed',
+  'app.tunako.sign.request.expired': 'sign-request-closed',
+  'app.tunako.expenses.report.submitted': 'expenses-report-submitted',
+  'app.tunako.expenses.report.approved': 'expenses-report-decided',
+  'app.tunako.expenses.report.refused': 'expenses-report-decided',
+  'app.tunako.expenses.report.changes.requested': 'expenses-report-decided',
+  'app.tunako.expenses.report.reimbursed': 'expenses-report-reimbursed',
+  'app.tunako.expenses.receipt.requested': 'expenses-receipt-requested',
+  'app.tunako.expenses.lifecycle.reported': 'lifecycle-reported',
 };
 
 const ajv = new Ajv({ allErrors: true, strict: false });

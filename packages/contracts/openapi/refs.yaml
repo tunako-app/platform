@@ -9,7 +9,7 @@ info:
     preview, and must not be able to tell whether it exists.
 servers:
   - url: http://localhost:5101
-    description: Any app implements this path for its own URN types (chat channel, message, conversation and call, mail mailbox, thread, calendar, event and address book, notes space and page, tasks task and project, drive file and folder, id user and team, people employee, team and leave request, home privacy request, vault secret). A conversation card shows only who takes part, and an end to end encrypted message has no card.
+    description: Any app implements this path for its own URN types (chat channel, message, conversation and call, mail mailbox, thread, calendar, event and address book, notes space and page, tasks task and project, drive file and folder, id user and team, people employee, team and leave request, home privacy request, vault secret, crm account, contact, opportunity and lead, sign request (`signrequest`), expenses report and expense; Docs has no type of its own, a document is a `drive:file`). A conversation card shows only who takes part, and an end to end encrypted message has no card.
 paths:
   /api/refs/describe:
     get:

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/docs-comment-created.schema.json",
+  "title": "DocsCommentCreatedData",
+  "description": "Data of app.tunako.docs.comment.created: a comment or a reply was written in a document, or a mention was sent from it. The subject is the Drive file. Consumers: the hub (one inbox item per mentioned person who may view the file, C-003). Docs publishes it from the signal the editor gives the Docs page, at most once per comment; a person without access who was mentioned gets no item until the author shares the file. The comment text is kept short on purpose: the document holds the full text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fileUrn", "fileName", "commentId", "authorId", "text", "mentions", "refs"],
+  "properties": {
+    "fileUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The Drive file."
+    },
+    "fileName": {
+      "type": "string"
+    },
+    "commentId": {
+      "type": "string",
+      "description": "Id of the comment inside the document."
+    },
+    "parentCommentId": {
+      "type": ["string", "null"],
+      "description": "The comment answered, null for the first of a thread."
+    },
+    "authorId": {
+      "type": "string",
+      "description": "User id."
+    },
+    "text": {
+      "type": "string",
+      "description": "Excerpt of the comment, at most 500 characters.",
+      "maxLength": 500
+    },
+    "mentions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "User ids mentioned, `<@userId>` in the text."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

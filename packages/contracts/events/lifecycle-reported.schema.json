@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tunako.dev/events/lifecycle-reported.schema.json",
   "title": "LifecycleReportedData",
-  "description": "Data of app.tunako.<app>.lifecycle.reported: an app tells People how its part of an arrival or a departure went (the onboarding and offboarding tracking board). Each app adds its own type when it implements this; `id`, `drive`, `chat`, `mail`, `notes` and `tasks` do.",
+  "description": "Data of app.tunako.<app>.lifecycle.reported: an app tells People how its part of an arrival or a departure went (the onboarding and offboarding tracking board). Each app adds its own type when it implements this; `id`, `drive`, `chat`, `mail`, `notes`, `tasks`, `crm`, `docs` and `expenses` do (crm: the sales profile exists and the portfolio of a leaver was handed over; docs: the onboarding documents were copied into the welcome folder; expenses: the expense profile exists, or the leaver's reports were settled).",
   "type": "object",
   "additionalProperties": false,
   "required": ["employeeUrn", "phase", "status", "reason", "refs"],

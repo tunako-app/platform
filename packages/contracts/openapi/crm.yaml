@@ -1,0 +1,3246 @@
+openapi: 3.1.0
+info:
+  title: Tunako CRM API
+  version: 2026.12.4
+  description: |
+    Accounts, contacts, leads and opportunities of a small company's sales team, with one timeline per record
+    and a pipeline of stages. **Quotes and invoices live only in Invoicerr**, the invoicing product that runs
+    next to the suite and is not an app of it: the CRM reaches it through an outbound **connector** the admin
+    configures (`/api/admin/connectors/invoicerr`: a base URL and a reference to a Vault secret that holds the
+    API key, or a write-only key). This file does not describe Invoicerr's API. What the CRM **asks Invoicerr**
+    is five things, each behind one endpoint below: create a customer (name, billing address, SIREN, VAT
+    number, billing mail) and remember its reference; list a customer's quotes and invoices with their
+    statuses and amounts (the billing panel, the amount collected, the unpaid balance and how many days it is
+    overdue); create a **draft quote** for a customer from an opportunity (title, currency, a link back to the
+    opportunity); export a finished quote as a frozen PDF into a Drive folder (what goes to Sign); and create a
+    **deposit invoice** from the lines of a quote. Without the connector the quote, billing and deposit blocks
+    disappear and nothing else changes (the CRM never falls back to Docs for a quote). Responses of Invoicerr
+    are cached for five minutes per customer; a button refreshes. Nothing reaches the CRM from Invoicerr by push:
+    status changes show on the next read, and the unpaid banner is also refreshed every night.
+
+    **Who sees what.** An **account** is visible to the **team that owns it** (an ID group), then to whoever it
+    is **shared with explicitly** (a person or a group, reader or editor). Contacts and opportunities follow
+    their account (a contact or an opportunity with none follows its own team). OpenFGA types `account`,
+    `contact`, `opportunity`, `lead` and `crmteam` (see `model.fga`): a team's role in the CRM is two tuples on
+    its `crmteam`, so changing a role in the admin applies at once to every record of the team. What a person may
+    do beyond seeing comes from their ID **app role**: `crm:reader` (read), `crm:sales` (create and edit in the
+    teams they belong to), `crm:manager` (also reassign, delete, export, approve a quote internally) and
+    `crm:admin` (everything, and the settings); the role of a whole group is set in
+    `/api/admin/teams`. A user who sees a record may be refused an action by role: 403. A record the caller may
+    not view answers 403 whether or not it exists, and its card and search hits are withheld.
+
+    **Custom fields: unlimited.** Every object (account, contact, opportunity, lead) may carry any number of
+    custom fields of type text, number, date, list or checkbox (`/api/custom-fields`). The admin only chooses
+    where each one is shown (the record, the list, the mobile app, which is read only); the values are in
+    `customFields` of the record, keyed by the field's `key`.
+
+    **Pipelines.** An organization has several **pipelines**, each an ordered list of **stages** with a
+    probability, ending in a `won` and a `lost` stage that are fixed at 100% and 0%. An opportunity has an
+    amount (including tax, the HT is derived when the opportunity has a tax rate), a probability (the stage's
+    unless overridden), an expected close date, an owner, a team, contacts with a role (decision maker,
+    prescriber, user) and a **next follow-up** (a date, an optional time, and an action: call, mail, meeting).
+    Moving to a final stage asks for a **reason** from the admin's list (mandatory by default); moving to a
+    stage whose settings carry a follow-up task creates that task. The weighted forecast is the amount times the
+    probability, summed by expected close month.
+
+    **Follow-ups are Tasks tasks.** Setting a follow-up creates (or moves) a task in Tasks with `source` the
+    opportunity, `externalKey` `crm-followup-<id>`, assigned to the owner, due at the date: it shows in Tasks'
+    "Mes tâches", Mail writes its due date into the owner's calendar (it consumes the task events), and the
+    owner is reminded by Tasks. The stage's own follow-up tasks (CRM-031) are made the same way when the stage is
+    entered, `externalKey` `crm-stage-<opportunityId>-<stageId>`. When such a task is done, Tasks publishes
+    `app.tunako.tasks.task.completed` with the opportunity as `sourceUrn`, which updates the opportunity's last
+    activity and puts "Tâche terminée" on its timeline (T-110, O-017). The panel "Tâches" of an account is Tasks's
+    own call (`GET /api/tasks?linked=<account urn>`), the CRM does not proxy it. Without Tasks the follow-up is
+    kept by the CRM alone.
+
+    **To do (Home).** The CRM implements the shared contract (`todo.yaml`, CRM-035): the follow-ups of the caller's
+    opportunities that are due today or late (an item per opportunity, "Appeler Nicolas Verdier", due at the date,
+    opening the opportunity), and the quote validations waiting for the caller as the approver (quick action
+    "Valider", which is `POST /api/opportunities/{id}/quote/validation/decision`). **When Tasks is enabled the
+    follow-up items are left out**: the follow-up is then a Tasks task and Tasks's own To do list already carries
+    it, Home would show it twice. The tile counter is its `count`.
+
+    **The timeline** (`GET /api/timeline`) merges, for an account, a contact or an opportunity, in time order:
+    what the CRM stores (notes, call and visit reports written by people, changes of stage, quote and signature
+    entries, tasks done, documents and files added), and what it **reads through other apps with the caller's
+    token** and never copies: the **mails** exchanged with the contact addresses (Mail's thread search by
+    `participant`, so a colleague's private mailbox is not exposed) and the **meetings** where a contact is an
+    attendee (Mail's `GET /api/events?attendee=`). Mail publishes no event for a message on purpose (the CRM
+    would copy private mail), so reading through is the design; a mail "Rattaché automatiquement par adresse"
+    is a match on the contact's addresses. Entries from Invoicerr (invoice issued, due, paid) come from the billing
+    read. Entries from Sign, Tasks and Drive come from their events; a document made in Docs from the opportunity is a file in its Drive folder, which Drive's event shows.
+
+    **Leads** are unqualified prospects with a source: `form` (a public Forms form, mapped onto the contact's
+    fields, source "Site web"), `mail` (one click from a mail from an unknown sender, in Mail), `booking` (a
+    client booked a slot, `app.tunako.mail.booking.created`), `manual`. Qualifying converts a lead into an account
+    (new or existing), a contact and an opportunity after the duplicate check; discarding keeps it as `dismissed`
+    with a reason. Forms creates a lead with `POST /api/leads` and its service account (role `crm:lead-intake`),
+    `source` `form`, until Forms publishes an event the CRM can consume.
+
+    **Duplicates.** At creation (a call to `POST /api/duplicates/check`, and the same check inside every create
+    that answers 409 `duplicates` unless `ackDuplicates`) and at import: same SIREN, same VAT number, same
+    e-mail address, or a name that differs by a letter or case. The merge of two records is V2: the
+    screens offer to open, ignore or, in an import, keep the existing, update it or import anyway.
+
+    **Drive, Mail, Chat.** An account has a Drive folder `Clients / <name>` (an opportunity has a sub folder), made by
+    the CRM, whose editors are the owning team (`drive.yaml` shares) and whose readers follow the account's
+    explicit shares; `driveFolderUrn` is on the record and the files show in the record (Drive's own panel, and
+    `app.tunako.drive.file.created` for the timeline). Every contact with an address is mirrored into Mail's
+    shared address book of kind `crm` (`POST /api/contacts` of Mail with `source`), updated when its address
+    changes and removed when it is deleted (T-106, T-107). "Écrire" opens a Mail draft addressed by the web (Mail
+    `POST /api/drafts`), not by this API. A won or lost opportunity publishes an event that Chat turns into a
+    card in the sales channel the admin chose.
+
+    **Enrichment from a public register, on demand.** `POST /api/accounts/{id}/enrichment` asks the company
+    register the admin connected (`/api/admin/connectors/company-register`: a base URL and an optional key
+    reference; for France the open "recherche d'entreprises" service) for the SIREN of the account, and answers
+    **proposed values, field by field**: legal name, address, legal form, sector code. Nothing is written;
+    `…/enrichment/apply` writes the fields the person ticked. No automatic enrichment, no paid provider.
+
+    **Import and export.** A CSV import (accounts and contacts, accounts, contacts or opportunities, up to
+    10 000 rows) is a short saved process: upload, map the columns to CRM fields (custom fields included, or
+    create one), check the duplicates, choose what to do with each, run, read the report; it is journaled.
+    Exports are CSV with **stable identifiers** (the record id and its URN) so that a later import updates
+    instead of duplicating. A person's own data for an access request is `GET /api/contacts/{id}/export`.
+
+    **Objects.** URN types `crm:account`, `crm:contact`, `crm:opportunity`, `crm:lead`. Cards: an account (name,
+    owner, SIREN, an "Impayé" state), an opportunity (name, account, amount, stage), a contact (name, job and
+    account), a lead (name and source); a CRM that is off makes Chat, Mail, Docs, Notes and Tasks show
+    "objet indisponible". Home's search calls `GET /api/search`.
+
+    **Events** (outbox): `app.tunako.crm.opportunity.won | lost`, `app.tunako.crm.lifecycle.reported` and the open
+    `.deleted` for an account, a contact, an opportunity or a lead. Consumed: `app.tunako.people.employee.joined |
+    left | updated` (a new salesperson gets a profile and a sales team's role; at a departure the portfolio goes
+    to `successors.crm`, else the manager, and the manager re-assigns by hand afterwards), `app.tunako.id.team.approles.changed`
+    (the roles, and the `crmteam` tuples), `app.tunako.id.user.disabled` (the user is marked inactive, the history
+    stays), `app.tunako.mail.booking.created`, `app.tunako.tasks.task.completed`, `app.tunako.sign.request.sent |
+    completed | refused | cancelled | expired`, `app.tunako.drive.file.created`.
+    V2 and not here: merging records (CRM-006), account hierarchy (CRM-003), consent and purpose per contact
+    (CRM-011), a Notes page per account (CRM-041), notes of meeting (CRM-042), sharing a document with the customer
+    (CRM-043), calls and a deal channel from Chat (CRM-044, CRM-046), offer lines from Invoicerr's catalogue
+    (CRM-024), renewals (CRM-025), the validation threshold (CRM-026), targets (CRM-028), dormant opportunities as a
+    Home block (CRM-034), absence cover (CRM-036), imports from Exchange, HubSpot and Salesforce (CRM-064),
+    erasure and anonymisation (CRM-066, CRM-073), AI summaries (CRM-068), linked Docs cells, Vault, expenses per
+    customer (CRM-069 to CRM-072). No marketing feature exists, in any version.
+servers:
+  - url: http://localhost:5106
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          {
+            description: Alive.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
+          }
+  /api/config:
+    get:
+      operationId: getCrmConfig
+      summary: What the web needs to know about the CRM (any member)
+      description: |
+        The caller's role (`admin`, `manager`, `sales`, `reader`, or `none`), their teams with the CRM role of each,
+        the pipelines with their stages (so the board and the forms need no second call), the win and loss
+        reasons, the custom fields, whether the Invoicerr connector and the company register are set, the unpaid
+        banner rule, and which neighbours are enabled (Mail, Tasks, Sign, Chat, Docs, Drive) so the screen hides what
+        cannot work.
+      responses:
+        "200":
+          description: The configuration.
+          content: { application/json: { schema: { $ref: "#/components/schemas/CrmConfig" } } }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/todo:
+    $ref: "todo.yaml#/paths/~1api~1todo"
+  /api/search:
+    get:
+      operationId: searchCrm
+      summary: Search accounts, contacts, opportunities and leads the caller may view
+      description: "Name, SIREN, e-mail, phone, tags and the account's name, rights applied to every hit. Home's federated search calls it (T-124, O-085)."
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: Hits, best first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/SearchHit" } } },
+            }
+  /api/duplicates/check:
+    post:
+      operationId: checkDuplicates
+      summary: Records that look like the one being typed
+      description: |
+        For the "2 comptes ressemblent à celui-ci" box while typing a name, a SIREN or an address (CRM-005). `object`
+        `account` compares the name (to a letter), the SIREN and the VAT number; `contact` the e-mail addresses and
+        the name inside the account. Only records the caller may view are returned. Nothing is saved.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DuplicateCheck" }
+      responses:
+        "200":
+          description: Candidates, most likely first.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/DuplicateMatch" } }
+  /api/accounts:
+    get:
+      operationId: listAccounts
+      summary: The accounts the caller may view
+      description: |
+        `segment` is the fixed list of the screen: `all`, `mine` (the caller owns), `active-clients` (tag `client` and
+        an opportunity or an invoice in the last 12 months), `unpaid` (the banner is up), `inactive-90` (no
+        activity for 90 days). `viewId` applies a saved view (filters and columns). `counts` carries the number
+        of each segment for the sidebar, whatever the filter. Each line has what the table shows: the tags, the
+        owner, the number of contacts and of open opportunities, the date of the last activity, and the unpaid
+        banner.
+      parameters:
+        - {
+            name: segment,
+            in: query,
+            schema: { enum: [all, mine, active-clients, unpaid, inactive-90], default: all },
+          }
+        - { name: viewId, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string }, description: "Name, SIREN, city or contact." }
+        - { name: tag, in: query, schema: { type: string } }
+        - { name: ownerId, in: query, schema: { type: string } }
+        - { name: teamId, in: query, schema: { type: string } }
+        - {
+            name: importId,
+            in: query,
+            schema: { type: string },
+            description: 'Only the accounts an import created ("Voir les comptes importés").',
+          }
+        - { name: sort, in: query, schema: { enum: [name, -lastActivityAt, -createdAt], default: name } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AccountPage" } } }
+    post:
+      operationId: createAccount
+      summary: Create an account (sales)
+      description: |
+        Checks duplicates first: 409 `duplicates` with the candidates unless `ackDuplicates` is true ("Créer malgré
+        tout"). The owner is the caller unless `ownerId` names a teammate, the team is the owner's main team
+        unless `teamId` names one of the caller's. Creates the Drive folder `Clients / <name>` and, according to
+        the settings, the customer in Invoicerr (`createInvoicerrCustomer` forces or prevents it) and the
+        entries of its contacts in Mail. Writes the OpenFGA tuples (`owner`, `team`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountInput" }
+      responses:
+        "201":
+          description: The account.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Account" } } }
+        "400":
+          {
+            description: "A SIREN that is not 9 digits (or not Luhn valid), a VAT number that is malformed, or an unknown custom field.",
+          }
+        "403": { description: "Not `crm:sales` or above, or a team the caller is not in." }
+        "409":
+          {
+            description: "Duplicates found and `ackDuplicates` not set. Body: `{ code: duplicates, matches: DuplicateMatch[] }`.",
+          }
+  /api/accounts/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getAccount
+      summary: One account, the 360 view header (viewer)
+      description: "Identity, owner and team, tags, custom fields (those the view shows), counts of contacts, open and closed opportunities, the Drive folder, the Invoicerr customer, and the unpaid banner (days late, amount, the invoice). The billing panel, the timeline, the contacts and the opportunities have their own calls."
+      responses:
+        "200":
+          description: The account.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Account" } } }
+        "403": { description: "Not allowed. Same answer whether or not it exists." }
+    patch:
+      operationId: updateAccount
+      summary: Change an account (editor)
+      description: 'Changing the owner is journaled ("Changement de propriétaire") and moves the Drive folder''s team shares; changing the SIREN or the VAT number re-checks the duplicates (409 `duplicates` again without `ackDuplicates`). Mail address-book entries and the Invoicerr customer are kept in step when the connector is on.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountPatch" }
+      responses:
+        "200":
+          description: The account.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Account" } } }
+        "400": { description: "Invalid values." }
+        "403": { description: "Not an editor, or `crm:sales` is required." }
+        "409": { description: "Duplicates found." }
+    delete:
+      operationId: deleteAccount
+      summary: Delete an account (manager)
+      description: "Refused while it has an open opportunity or an invoice in Invoicerr (409 `in-use`): the manager closes or moves them first. Deleting removes its contacts' Mail entries, keeps the Drive folder and the Invoicerr customer, and is journaled with the name. Publishes `.deleted`."
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not a manager." }
+        "409": { description: "Open opportunities or invoices remain." }
+  /api/accounts/{id}/duplicate-dismissals:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: dismissDuplicate
+      summary: Say that two accounts that look alike are not the same (editor of both; idempotent)
+      description: 'The "Ignorer" of the list''s banner "Doublon possible" (`duplicateHint` on an account line): the pair is remembered and the banner no longer shows for it. Merging the two ("Comparer" then fuse) is V2.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [otherId]
+              properties: { otherId: { type: string } }
+      responses:
+        "204": { description: "Remembered." }
+        "403": { description: "Not an editor of both accounts." }
+  /api/accounts/{id}/shares:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: listAccountShares
+      summary: Who the account is explicitly shared with (viewer)
+      description: "Besides the owning team, which is always implied. The contacts and opportunities of the account follow."
+      responses:
+        "200":
+          description: Shares.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/AccountShare" } } },
+            }
+        "403": { description: "Not allowed." }
+    put:
+      operationId: setAccountShares
+      summary: Replace the explicit shares of an account (the owner, a manager of the team, an admin)
+      description: 'People or ID groups, `reader` or `editor`. Writes and deletes the OpenFGA tuples and the matching Drive shares of the folder. Journaled ("partage de compte").'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              maxItems: 100
+              items: { $ref: "#/components/schemas/AccountShare" }
+      responses:
+        "200":
+          description: The list as saved.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/AccountShare" } } },
+            }
+        "400": { description: "An unknown user or group." }
+        "403": { description: "Not the owner, a manager of the team, or an admin." }
+  /api/accounts/{id}/billing:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getAccountBilling
+      summary: "The Invoicerr panel of an account: quotes, invoices, balance (viewer)"
+      description: |
+        Read from Invoicerr through the connector (cache of five minutes, `refresh` true to bypass): the amount
+        invoiced this year, collected, still due, the quotes (number, version, total, status: draft, sent, signed,
+        refused, expired) and the invoices (number, total, due date, status: draft, issued, paid, overdue, disputed),
+        with the link to open each in Invoicerr. `unpaid` is set when an invoice is late by more than the admin's
+        threshold (30 days by default), and `quotesBlocked` says whether creating a quote is refused for that
+        reason (CRM-057). Visible only to a person who may view the account (P-016). `connected` false when there is
+        no connector or Invoicerr did not answer (`error` says which): the rest of the screen still works.
+      parameters:
+        - { name: refresh, in: query, schema: { type: boolean, default: false } }
+      responses:
+        "200":
+          description: The panel.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Billing" } } }
+        "403": { description: "Not allowed." }
+  /api/accounts/{id}/invoicerr-customer:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: createInvoicerrCustomer
+      summary: Create the customer in Invoicerr, or link an existing one (editor)
+      description: "Sends the legal name, the billing address, the SIREN, the VAT number and the billing e-mail (`Données transmises` of the settings) and keeps the customer's reference on the account. With `customerRef` it links an existing Invoicerr customer instead of creating one. Idempotent: an account that has a customer returns it."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: { customerRef: { type: string } }
+      responses:
+        "200":
+          description: The link.
+          content: { application/json: { schema: { $ref: "#/components/schemas/InvoicerrCustomer" } } }
+        "403": { description: "Not an editor." }
+        "422":
+          {
+            description: "No connector (`no-connector`), or the account has no billing address and Invoicerr needs one.",
+          }
+        "502": { description: "Invoicerr refused or did not answer; its status is in the body." }
+  /api/accounts/{id}/enrichment:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: proposeEnrichment
+      summary: Ask the public company register for values to propose (editor)
+      description: "Needs a SIREN on the account and the register connector. Returns a proposal per field with the current value and the register's, and the date and URL of the source. Nothing is written."
+      responses:
+        "200":
+          description: The proposals; an empty list when the register has nothing new.
+          content: { application/json: { schema: { $ref: "#/components/schemas/EnrichmentProposal" } } }
+        "403": { description: "Not an editor." }
+        "404": { description: "The register does not know that SIREN." }
+        "422": { description: "No SIREN on the account, or no register connector." }
+        "502": { description: "The register did not answer." }
+  /api/accounts/{id}/enrichment/apply:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: applyEnrichment
+      summary: Write the proposed values the person accepted, field by field (editor)
+      description: "`fields` lists the field names to take from the proposal made less than an hour ago (the proposal is re-read, a changed one is refused). Journaled with old and new values."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fields]
+              properties: { fields: { type: array, minItems: 1, items: { type: string } } }
+      responses:
+        "200":
+          description: The account.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Account" } } }
+        "403": { description: "Not an editor." }
+        "409": { description: "The proposal changed or expired: ask again." }
+  /api/contacts:
+    get:
+      operationId: listContacts
+      summary: The contacts the caller may view
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: "Name, e-mail, phone or account." }
+        - { name: accountId, in: query, schema: { type: string } }
+        - { name: tag, in: query, schema: { type: string } }
+        - { name: ownerId, in: query, schema: { type: string } }
+        - { name: role, in: query, schema: { $ref: "#/components/schemas/ContactRole" } }
+        - { name: viewId, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page, by name.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ContactPage" } } }
+    post:
+      operationId: createContact
+      summary: Create a contact (sales)
+      description: "With `accountId` the contact follows the account's rights (the caller must edit it), without it the contact belongs to the caller's team. A duplicate (same e-mail address) answers 409 `duplicates` unless `ackDuplicates`. A contact with an address is mirrored into Mail's CRM address book."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContactInput" }
+      responses:
+        "201":
+          description: The contact.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Contact" } } }
+        "400": { description: "No name, or a malformed address." }
+        "403": { description: "Not `crm:sales` or the account is not editable by the caller." }
+        "409": { description: "Duplicates found and `ackDuplicates` not set." }
+  /api/contacts/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getContact
+      summary: One contact (viewer)
+      responses:
+        "200":
+          description: The contact.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Contact" } } }
+        "403": { description: "Not allowed." }
+    patch:
+      operationId: updateContact
+      summary: Change a contact (editor)
+      description: "A change of address is pushed to Mail's address book (T-107); moving the contact to another account is journaled."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContactPatch" }
+      responses:
+        "200":
+          description: The contact.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Contact" } } }
+        "400": { description: "Invalid values." }
+        "403": { description: "Not an editor." }
+        "409": { description: "Duplicates found." }
+    delete:
+      operationId: deleteContact
+      summary: Delete a contact (manager)
+      description: "Removes the Mail address book entry, detaches the contact from its opportunities, journaled with the name. The mails and meetings stay in Mail. Publishes `.deleted`."
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not a manager." }
+  /api/contacts/{id}/export:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: exportContactData
+      summary: Everything the CRM holds on a person, for an access request (manager)
+      description: 'The contact''s fields, tags, custom fields, the activities written about them, the opportunities and tasks they are tied to, the references (not the content) of the mails and meetings read through Mail. JSON. Journaled ("export d''une personne").'
+      responses:
+        "200":
+          description: The data.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { description: "Not a manager." }
+  /api/tags:
+    get:
+      operationId: listTags
+      summary: The free labels in use on an object, with their counts (any member)
+      parameters:
+        - { name: object, in: query, required: true, schema: { enum: [account, contact] } }
+      responses:
+        "200":
+          description: By use.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [tag, count]
+                  properties: { tag: { type: string }, count: { type: integer } }
+  /api/views:
+    get:
+      operationId: listViews
+      summary: The saved lists of the caller and of their teams
+      description: 'A view is a name, an object, filters and the columns to show: "Grands comptes", "Impayés". Personal ones and the ones shared with a team. Each carries the number of records it matches now.'
+      parameters:
+        - { name: object, in: query, schema: { enum: [account, contact, opportunity] } }
+      responses:
+        "200":
+          description: The views.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/SavedView" } }
+    post:
+      operationId: createView
+      summary: Save the current filters as a view
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SavedViewInput" }
+      responses:
+        "201":
+          description: The view.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SavedView" } } }
+        "400": { description: "Unknown filter or column." }
+        "403": { description: "Sharing with a team the caller is not in." }
+  /api/views/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    patch:
+      operationId: updateView
+      summary: Change a saved view (its owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SavedViewInput" }
+      responses:
+        "200":
+          description: The view.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SavedView" } } }
+        "403": { description: "Not the owner." }
+    delete:
+      operationId: deleteView
+      summary: Delete a saved view (its owner)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not the owner." }
+  /api/leads:
+    get:
+      operationId: listLeads
+      summary: The leads the caller may view
+      description: "Open ones by default, newest first, with the source and what the lead said (the subject of the mail, the form's request, the appointment). `counts` gives the open leads per source for the filter chips."
+      parameters:
+        - { name: status, in: query, schema: { enum: [open, converted, dismissed], default: open } }
+        - { name: source, in: query, schema: { $ref: "#/components/schemas/LeadSource" } }
+        - { name: ownerId, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/LeadPage" } } }
+    post:
+      operationId: createLead
+      summary: Create a lead (sales, or Forms and Mail on a person's behalf)
+      description: |
+        A person types it (`manual`), Mail's "Créer un lead" button posts it with the thread as `sourceUrn` and the
+        caller's token (`mail`), Forms posts a filled form with its service account (`form`, the answers mapped onto
+        the lead's fields, `sourceUrn` the form). A booking creates its lead from the Mail event. When the address
+        belongs to an existing contact the lead is **not** created: the answer is 200 with that contact (CRM-018 in V2
+        will attach it instead). `idempotencyKey` makes a retry from an outbox create one lead. The lead belongs to
+        the team of the owner (default the team that owns the booking host, the form, or the caller).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LeadInput" }
+      responses:
+        "201":
+          description: The lead.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Lead" } } }
+        "200":
+          description: "The address is already a contact, or this `idempotencyKey` was used: the existing one."
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: "#/components/schemas/Lead" }
+                  - { $ref: "#/components/schemas/Contact" }
+        "400": { description: "No name and no address." }
+        "403": { description: "Not `crm:sales`, nor a service account with `crm:lead-intake`." }
+  /api/leads/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getLead
+      summary: One lead (viewer)
+      responses:
+        "200":
+          description: The lead.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Lead" } } }
+        "403": { description: "Not allowed." }
+    patch:
+      operationId: updateLead
+      summary: Change a lead (editor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LeadPatch" }
+      responses:
+        "200":
+          description: The lead.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Lead" } } }
+        "403": { description: "Not an editor." }
+        "409": { description: "The lead is converted or dismissed." }
+  /api/leads/{id}/qualify:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: qualifyLead
+      summary: Turn a lead into an account, a contact and an opportunity (editor)
+      description: |
+        `account` is an existing account (`accountId`) or a new one (`name`, optional `siren`); the duplicate check
+        runs on it like on a creation (409 `duplicates` with the candidates, to pick one or pass
+        `ackDuplicates`). `createContact` makes the contact from the lead's name and address, `opportunity` makes the
+        opportunity (name, amount, stage, owner). The lead becomes `converted` and keeps the URNs of what it made.
+        Everything is one transaction: either all of it exists or nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QualifyRequest" }
+      responses:
+        "200":
+          description: What was made.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QualifyResult" } } }
+        "400": { description: "Neither an existing account nor a name." }
+        "403": { description: "Not an editor of the lead, or of the chosen account." }
+        "409": { description: "Duplicates found, or the lead is already converted or dismissed." }
+  /api/leads/{id}/dismiss:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: dismissLead
+      summary: Discard a lead (editor; idempotent)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              {
+                type: object,
+                additionalProperties: false,
+                properties: { reason: { type: string, maxLength: 500 } },
+              }
+      responses:
+        "200":
+          description: The lead, `dismissed`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Lead" } } }
+        "403": { description: "Not an editor." }
+        "409": { description: "The lead is converted." }
+  /api/opportunities:
+    get:
+      operationId: listOpportunities
+      summary: The opportunities the caller may view (the list view)
+      description: |
+        The "Liste" of the pipeline screen and every filtered list: by pipeline, stage, owner, team, account, status,
+        expected close period, free text, and `withoutFollowUp` (the dashboard's "3 opportunités sans prochaine
+        action") and `inactiveDays` (no activity for that many days: the dormant opportunities of V2 need nothing
+        else). `viewId` applies a saved view. `totals` has the count, the amount and the weighted amount of the
+        whole filter. `Accept: text/csv` is not supported here, use `GET /api/export/opportunities`.
+      parameters:
+        - { name: pipelineId, in: query, schema: { type: string } }
+        - { name: stageId, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { enum: [open, won, lost, all], default: open } }
+        - { name: ownerId, in: query, schema: { type: string } }
+        - { name: teamId, in: query, schema: { type: string } }
+        - { name: accountId, in: query, schema: { type: string } }
+        - { name: contactId, in: query, schema: { type: string } }
+        - { name: closeFrom, in: query, schema: { type: string, format: date } }
+        - { name: closeTo, in: query, schema: { type: string, format: date } }
+        - { name: withoutFollowUp, in: query, schema: { type: boolean } }
+        - {
+            name: followUpBy,
+            in: query,
+            schema: { type: string, format: date },
+            description: "Follow-up due on or before that day: the day's list is today's date.",
+          }
+        - { name: inactiveDays, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: viewId, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string }, description: "Name or account." }
+        - {
+            name: sort,
+            in: query,
+            schema: { enum: [closeDate, -amount, followUp, -updatedAt], default: closeDate },
+          }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/OpportunityPage" } } }
+    post:
+      operationId: createOpportunity
+      summary: Create an opportunity (sales)
+      description: |
+        Needs a name, a pipeline (default the first), an amount, an expected close date and an owner (default the
+        caller). With `accountId` it follows the account's rights, the caller must edit the account. The first stage
+        is the pipeline's first open stage unless `stageId` says otherwise; entering it creates the stage's
+        follow-up task. Creates the opportunity's Drive sub folder under the account's. A follow-up date is
+        required (`followUp`) when the admin's rule says every opportunity has a next action (default yes: 400
+        otherwise).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpportunityInput" }
+      responses:
+        "201":
+          description: The opportunity.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Opportunity" } } }
+        "400":
+          {
+            description: "A missing field, an unknown pipeline or stage, a negative amount, or no follow-up.",
+          }
+        "403": { description: "Not `crm:sales`, or the account is not editable." }
+  /api/pipelines/{id}/board:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getBoard
+      summary: The Kanban of a pipeline, one column per stage (the caller's view)
+      description: |
+        Every stage with its count, its amount and its weighted amount (the totals of the whole filter, not of
+        the cards sent), and the first `perColumn` opportunities of each, by close date. A column's next cards
+        are `GET /api/opportunities?stageId=...` with the same filters. The Gagnée and Perdue columns show the
+        current month by default (`closedSince`). On a phone the same call gives the "liste par étape".
+      parameters:
+        - { name: ownerId, in: query, schema: { type: string } }
+        - { name: teamId, in: query, schema: { type: string } }
+        - { name: closeFrom, in: query, schema: { type: string, format: date } }
+        - { name: closeTo, in: query, schema: { type: string, format: date } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: viewId, in: query, schema: { type: string } }
+        - {
+            name: closedSince,
+            in: query,
+            schema: { type: string, format: date },
+            description: "For the final columns. Default the first of this month.",
+          }
+        - { name: perColumn, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+      responses:
+        "200":
+          description: The board.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Board" } } }
+        "404": { description: "Unknown pipeline." }
+  /api/opportunities/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getOpportunity
+      summary: One opportunity, the working screen (viewer)
+      description: "Header, the stage track with the date each stage was entered, the details with the custom fields, the contacts with their role, the next follow-up and whether it was put in the owner's calendar, the counts of timeline entries by kind, the quote summary (when the connector is on), the Drive folder. The timeline, the quote panel and the tasks have their own calls."
+      responses:
+        "200":
+          description: The opportunity.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Opportunity" } } }
+        "403": { description: "Not allowed." }
+    patch:
+      operationId: updateOpportunity
+      summary: Change an opportunity (editor)
+      description: "Name, amount, probability, close date, owner (journaled as a change of owner), product, source, custom fields. The stage changes only through `/stage`. A final opportunity can be edited only by a manager."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpportunityPatch" }
+      responses:
+        "200":
+          description: The opportunity.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Opportunity" } } }
+        "400": { description: "Invalid values." }
+        "403": { description: "Not an editor, or a final opportunity and not a manager." }
+    delete:
+      operationId: deleteOpportunity
+      summary: Delete an opportunity (manager)
+      description: "Closes its follow-up tasks in Tasks, keeps the Drive folder, journaled. A won opportunity with a deposit invoice cannot be deleted (409). Publishes `.deleted`."
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not a manager." }
+        "409": { description: "It was won and has an invoice." }
+  /api/opportunities/{id}/stage:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: moveOpportunity
+      summary: Move an opportunity to another stage (editor)
+      description: |
+        The drag of the Kanban and the stage buttons. To a final stage it needs `reasonId` from the matching list
+        (a win reason or a loss reason) unless the admin turned the reason off (422 `reason-required`); `note` is
+        the free "Précisions". Entering a stage creates its follow-up task, writes the change to the timeline
+        ("Proposition vers Négociation, 2 tâches de suivi créées") and, for Gagnée, creates the deposit invoice
+        in Invoicerr when the stage says so and the connector is on (a failure does not undo the win: `warnings`
+        says so and the button "Créer la facture d'acompte" stays). Publishes `app.tunako.crm.opportunity.won` or
+        `.lost`; Chat announces it in the channel of the settings. Moving back from a final stage reopens it
+        (manager). Moving to the stage it is already in changes nothing and answers 200.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StageMove" }
+      responses:
+        "200":
+          description: The opportunity, with `warnings` for anything that did not follow (invoice, tasks).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Opportunity" } } }
+        "400": { description: "A stage of another pipeline." }
+        "403": { description: "Not an editor, or reopening and not a manager." }
+        "422":
+          {
+            description: "A reason is required for this stage (`reason-required`), or the quote's validation is still pending and the stage needs it.",
+          }
+  /api/opportunities/{id}/contacts:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    put:
+      operationId: setOpportunityContacts
+      summary: Replace the contacts of an opportunity (editor)
+      description: "The contacts of the account (or of the caller's team when it has no account) with a role: decision maker, prescriber, user, other. They are the signers Sign proposes for a quote."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              maxItems: 50
+              items:
+                type: object
+                additionalProperties: false
+                required: [contactId]
+                properties:
+                  contactId: { type: string }
+                  role: { $ref: "#/components/schemas/ContactRole" }
+      responses:
+        "200":
+          description: The opportunity.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Opportunity" } } }
+        "400": { description: "A contact that is not of the account." }
+        "403": { description: "Not an editor." }
+  /api/opportunities/{id}/follow-up:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    put:
+      operationId: setFollowUp
+      summary: Set or move the next follow-up (editor)
+      description: |
+        A date, an optional time, an action (call, mail, meeting, other) and a title ("Appeler Nicolas Verdier").
+        Creates or updates the Tasks task of the opportunity (`source`, `externalKey`, assignee the owner) and so
+        puts it in the owner's calendar through Mail. The answer says whether the task and the calendar entry
+        exist (`task`, `inCalendar`); without Tasks the follow-up is kept by the CRM alone and `task` is null.
+        A date in the past is allowed (it is then overdue). The previous follow-up is replaced, not completed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FollowUpInput" }
+      responses:
+        "200":
+          description: The follow-up.
+          content: { application/json: { schema: { $ref: "#/components/schemas/FollowUp" } } }
+        "400": { description: "No date." }
+        "403": { description: "Not an editor." }
+        "409": { description: "The opportunity is won or lost." }
+    delete:
+      operationId: clearFollowUp
+      summary: Remove the next follow-up (editor; idempotent)
+      description: 'Completes nothing: it deletes the task it made. The opportunity then shows "Pas de relance" and appears in the dashboard''s list of opportunities without a next action.'
+      responses:
+        "204": { description: "Removed." }
+        "403": { description: "Not an editor." }
+  /api/opportunities/{id}/merge-data:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getMergeData
+      summary: The fields a document template can be filled with (viewer)
+      description: "For Docs (DOC-025): the account, the main contact and the opportunity flattened to `name` to `value` pairs under the names Docs lists in `GET /api/merge-fields` (`account.name`, `account.address`, `account.siren`, `contact.fullName`, `opportunity.name`, `opportunity.amountExclTax`...), the contacts, and `lines` when the opportunity has offer lines (empty until CRM-024). Only what the caller may view is returned."
+      responses:
+        "200":
+          description: The fields.
+          content: { application/json: { schema: { $ref: "#/components/schemas/MergeData" } } }
+        "403": { description: "Not allowed." }
+  /api/opportunities/{id}/quote:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getQuotePanel
+      summary: The quote block of an opportunity, as Invoicerr and Sign see it (viewer)
+      description: |
+        The latest quote of the opportunity in Invoicerr (number, version, totals, valid until), whether it was
+        validated internally, sent to Sign and signed, the link to open it in Invoicerr, and the reason a new one
+        cannot be made (`blocked`: the account's unpaid banner, CRM-057). `connected` false without the connector.
+        The stage "Proposition" shows the "Créer un devis dans Invoicerr" button when this says `canCreate`.
+      responses:
+        "200":
+          description: The panel.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuotePanel" } } }
+        "403": { description: "Not allowed." }
+    post:
+      operationId: createQuote
+      summary: Create a draft quote in Invoicerr for this opportunity (editor, sales)
+      description: |
+        Asks Invoicerr for a **draft quote** for the account's customer (created on the way when it has none) with the
+        opportunity's name as the subject, the currency, the conditions the connector's default has, and a link back
+        to the opportunity; the answer is the quote's reference and the address to finish it in Invoicerr. The
+        CRM neither edits lines nor prices. Refused while the account is unpaid beyond the threshold
+        (409 `quotes-blocked`) unless a manager sends `overrideBlock` (journaled).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: { overrideBlock: { type: boolean, default: false } }
+      responses:
+        "201":
+          description: The quote.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Quote" } } }
+        "403": { description: "Not an editor, or an override that is not a manager's." }
+        "409":
+          {
+            description: "A quote is already in progress for this opportunity, or the account is blocked for unpaid invoices (`quotes-blocked`).",
+          }
+        "422": { description: "No connector." }
+        "502": { description: "Invoicerr refused or did not answer; its status is in the body." }
+  /api/opportunities/{id}/quote/validation:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: requestQuoteValidation
+      summary: Ask the direction to validate the quote before it goes out (editor)
+      description: "Needs a quote. The approver is a `crm:manager` or `crm:admin` of the opportunity's team (`approverId` chosen, else the caller's manager of People). They are told in Chat and in their To do list; the decision is the next call. No amount threshold in this version (CRM-026 is V2): the owner decides when to ask."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                approverId: { type: string }
+                note: { type: string, maxLength: 1000, description: "`remise de 4 % à valider`." }
+      responses:
+        "200":
+          description: The validation, `requested`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Validation" } } }
+        "403": { description: "Not an editor." }
+        "409": { description: "No quote, or a validation is already pending." }
+        "422": { description: "The chosen approver is not a manager of the team." }
+  /api/opportunities/{id}/quote/validation/decision:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: decideQuoteValidation
+      summary: Validate or refuse the quote (the requested approver, an admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision]
+              properties:
+                decision: { enum: [approved, refused] }
+                comment: { type: string, maxLength: 1000 }
+      responses:
+        "200":
+          description: The validation, decided.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Validation" } } }
+        "400": { description: "A refusal without a comment." }
+        "403": { description: "Not the requested approver nor an admin." }
+        "409": { description: "No validation is pending." }
+  /api/opportunities/{id}/quote/signature:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: sendQuoteForSignature
+      summary: Freeze the quote as a PDF and start a signature request in Sign (editor)
+      description: |
+        Asks Invoicerr to export the current quote as a PDF into the opportunity's Drive folder (frozen: a new
+        version is a new export), then creates a draft in Sign (`POST /api/requests`) with that PDF, `originUrn` the
+        opportunity, `amount` the quote's total, the opportunity's contacts as signers (decision makers first) and the
+        caller as the company's signer when they have `sign:signatory`. The answer has the draft and the Sign address
+        to finish. When the request is signed Sign's event makes the opportunity **Gagnée** and the signed PDF is
+        next to the quote in Drive (CRM-052). Refused while a validation is pending or refused (409).
+      responses:
+        "201":
+          description: The draft in Sign.
+          content: { application/json: { schema: { $ref: "#/components/schemas/SignatureDraft" } } }
+        "403": { description: "Not an editor, or not a Sign sender." }
+        "409": { description: "No quote, a validation pending or refused, or a request in progress." }
+        "422": { description: "Sign or the connector is not enabled." }
+        "502": { description: "Invoicerr could not export the PDF." }
+  /api/opportunities/{id}/deposit-invoice:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: createDepositInvoice
+      summary: Create the deposit invoice in Invoicerr from the quote (editor)
+      description: "What the stage Gagnée does by itself when the stage's setting says so; this call is the button for when it was not set or it failed. Invoicerr is asked for an invoice of the quote's customer with the quote's lines and the deposit share the connector's default says. Idempotent: an opportunity that has one returns it."
+      responses:
+        "200":
+          description: The invoice.
+          content: { application/json: { schema: { $ref: "#/components/schemas/InvoiceRef" } } }
+        "403": { description: "Not an editor." }
+        "409": { description: "The opportunity is not won." }
+        "422": { description: "No connector or no quote." }
+        "502": { description: "Invoicerr refused or did not answer." }
+  /api/timeline:
+    get:
+      operationId: getTimeline
+      summary: The timeline of an account, a contact or an opportunity, newest first (viewer)
+      description: |
+        Merges what the CRM stores and what it reads through Mail and Invoicerr (see the introduction). The
+        timeline of an account includes its contacts' and its opportunities'; of a contact, the entries that name them;
+        of an opportunity, its own and its contacts' mails. `kinds` filters, `counts` gives the numbers for the
+        tabs whatever the filter. Mail, meeting and invoice entries are produced from the caller's own rights: a mail
+        in a mailbox the caller cannot view is not there. Every entry carries the URN of what it is about, so a
+        card can open it.
+      parameters:
+        - { name: recordUrn, in: query, required: true, schema: { $ref: "#/components/schemas/Urn" } }
+        - {
+            name: kinds,
+            in: query,
+            schema: { type: array, items: { $ref: "#/components/schemas/TimelineKind" } },
+            style: form,
+            explode: false,
+          }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TimelinePage" } } }
+        "403": { description: "The caller may not view the record." }
+  /api/activities:
+    post:
+      operationId: createActivity
+      summary: Write a note, a call report or a visit report on a record (editor of the record)
+      description: |
+        The quick note of the screens and of the phone ("Note rapide après un rendez-vous"): text, an optional
+        time it happened (default now) and attachments that are Drive files the person already uploaded (a photo, a
+        voice note, classed in the account's Drive folder by the phone, 1,8 Mo), kept as references. The record is
+        an account, a contact or an opportunity; a note on an opportunity shows on its account too. Mentions
+        `<@userId>` notify the person through Chat. Updates the opportunity's last activity date.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ActivityInput" }
+      responses:
+        "201":
+          description: The entry.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TimelineEntry" } } }
+        "400": { description: "Empty text and no attachment, or a record of another type." }
+        "403": { description: "Not an editor of the record." }
+  /api/activities/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    patch:
+      operationId: updateActivity
+      summary: Edit a note (its author within a day, a manager)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                text: { type: string, maxLength: 10000 }
+                kind: { enum: [note, call, visit] }
+                occurredAt: { type: string, format: date-time }
+      responses:
+        "200":
+          description: The entry.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TimelineEntry" } } }
+        "403": { description: "Not the author within a day, nor a manager." }
+    delete:
+      operationId: deleteActivity
+      summary: Delete a note (its author within a day, a manager)
+      description: "Only the CRM's own entries (notes, calls, visits). The others are facts of other apps. Journaled."
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not allowed." }
+  /api/pipelines:
+    get:
+      operationId: listPipelines
+      summary: The pipelines and their stages (any member)
+      description: "Ordered pipelines, each with its stages (probability, kind, the follow-up task of the stage, the deposit-invoice flag). `GET /api/config` carries the same; this call exists for a client that needs only them."
+      responses:
+        "200":
+          description: The pipelines.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Pipeline" } }
+  /api/reasons:
+    get:
+      operationId: listReasons
+      summary: The win and loss reasons offered at the close (any member)
+      responses:
+        "200":
+          description: The reasons and whether one is required.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Reasons" } } }
+  /api/custom-fields:
+    get:
+      operationId: listCustomFields
+      summary: The custom fields of an object, with where each is shown (any member)
+      parameters:
+        - { name: object, in: query, schema: { $ref: "#/components/schemas/CrmObject" } }
+      responses:
+        "200":
+          description: In the admin's order.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/CustomField" } }
+  /api/dashboard:
+    get:
+      operationId: getDashboard
+      summary: The sales dashboard of a team (any member; scoped to what the caller may view)
+      description: |
+        The four figures (open pipeline, weighted forecast, won this month, follow-ups to do with how many are late),
+        the pipeline by stage (count, amount, weighted), what was won and lost this month, the forecast by month
+        and by salesperson, today's follow-ups (what the screen lists with "Appeler" and "Écrire"), and the
+        opportunities with no next action. The default scope is the caller's main team; `teamId` and `ownerId`
+        narrow or widen it within what they may view. Targets and dormant opportunities are V2 and absent.
+      parameters:
+        - { name: pipelineId, in: query, schema: { type: string } }
+        - { name: teamId, in: query, schema: { type: string } }
+        - { name: ownerId, in: query, schema: { type: string } }
+        - {
+            name: upTo,
+            in: query,
+            schema: { type: string, format: date },
+            description: "The forecast horizon. Default the end of the third month ahead.",
+          }
+      responses:
+        "200":
+          description: The dashboard.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Dashboard" } } }
+  /api/reports/summary:
+    get:
+      operationId: getReportSummary
+      summary: The four figures at the top of the reports screen
+      description: "Open pipeline, weighted forecast for six months, won this year, conversion rate (won over closed, this year). Filters as the other reports. `Accept: text/csv` downloads."
+      parameters:
+        - { $ref: "#/components/parameters/ReportPipeline" }
+        - { $ref: "#/components/parameters/ReportTeam" }
+        - { $ref: "#/components/parameters/ReportYear" }
+      responses:
+        "200":
+          description: The figures.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/ReportSummary" } }
+            text/csv: { schema: { type: string } }
+  /api/reports/forecast:
+    get:
+      operationId: getForecastReport
+      summary: The weighted forecast by month (CRM-027)
+      description: "Amount times probability by expected close month, with the unweighted amount, for the next `months` months (6 by default), optionally per salesperson. Every opportunity counts at its close date at its stage's probability. CSV with `Accept: text/csv`."
+      parameters:
+        - { $ref: "#/components/parameters/ReportPipeline" }
+        - { $ref: "#/components/parameters/ReportTeam" }
+        - { name: ownerId, in: query, schema: { type: string } }
+        - { name: months, in: query, schema: { type: integer, minimum: 1, maximum: 24, default: 6 } }
+        - { name: by, in: query, schema: { enum: [total, owner], default: total } }
+      responses:
+        "200":
+          description: One entry per month.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/ForecastReport" } }
+            text/csv: { schema: { type: string } }
+  /api/reports/sales:
+    get:
+      operationId: getSalesReport
+      summary: Won amounts by salesperson (excluding tax)
+      parameters:
+        - { $ref: "#/components/parameters/ReportPipeline" }
+        - { $ref: "#/components/parameters/ReportTeam" }
+        - { $ref: "#/components/parameters/ReportYear" }
+      responses:
+        "200":
+          description: One entry per salesperson, best first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SalesReport" }
+            text/csv: { schema: { type: string } }
+  /api/reports/loss-reasons:
+    get:
+      operationId: getLossReasonsReport
+      summary: Why opportunities are lost
+      parameters:
+        - { $ref: "#/components/parameters/ReportPipeline" }
+        - { $ref: "#/components/parameters/ReportTeam" }
+        - { $ref: "#/components/parameters/ReportYear" }
+      responses:
+        "200":
+          description: The reasons with counts and shares.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/LossReport" } }
+            text/csv: { schema: { type: string } }
+  /api/reports/conversion:
+    get:
+      operationId: getConversionReport
+      summary: How many opportunities pass from each stage to the next
+      parameters:
+        - { $ref: "#/components/parameters/ReportPipeline" }
+        - { $ref: "#/components/parameters/ReportTeam" }
+        - { $ref: "#/components/parameters/ReportYear" }
+      responses:
+        "200":
+          description: One entry per stage.
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/ConversionReport" } }
+            text/csv: { schema: { type: string } }
+  /api/imports:
+    get:
+      operationId: listImports
+      summary: The imports that were made (manager, admin)
+      responses:
+        "200":
+          description: Latest first.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Import" } }
+        "403": { description: "Not a manager." }
+    post:
+      operationId: startImport
+      summary: Upload a CSV and start an import (manager, admin)
+      description: |
+        Step 1. Reads the file (detects the separator, the encoding and the header; 10 000 rows at most, 10 MB) and
+        answers the columns with an example of the first row and the **suggested mapping** (a column called
+        "SIRET" is suggested as SIREN, "N° TVA" as the VAT number; the mapping saved at the last import is applied
+        first). `type` is what the rows are: `accounts-contacts` (one line is an account with its contact),
+        `accounts`, `contacts`, `opportunities`.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, type]
+              properties:
+                file: { type: string, format: binary }
+                type: { enum: [accounts-contacts, accounts, contacts, opportunities] }
+      responses:
+        "201":
+          description: The import, `uploaded`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Import" } } }
+        "400": { description: "Not a CSV, or no header." }
+        "403": { description: "Not a manager." }
+        "413": { description: "Over 10 MB or 10 000 rows." }
+  /api/imports/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getImport
+      summary: Where an import stands, with its mapping, duplicates and report (manager, admin)
+      responses:
+        "200":
+          description: The import.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Import" } } }
+        "403": { description: "Not a manager." }
+    delete:
+      operationId: cancelImport
+      summary: Drop an import that was not run (manager, admin)
+      responses:
+        "204": { description: "Dropped." }
+        "403": { description: "Not a manager." }
+        "409": { description: "It was run: its report stays." }
+  /api/imports/{id}/mapping:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    put:
+      operationId: setImportMapping
+      summary: Say which CRM field each column goes to (manager, admin)
+      description: |
+        Step 2. A target is a standard field (`account.name`, `account.siren`, `account.vatNumber`,
+        `account.address.city`, `account.owner`, `contact.name`, `contact.email`, `contact.phone`...), a custom field
+        (`custom.<key>`), `new-custom-field` (the call creates it with the given `label` and `type`, admin only), or
+        `ignore`. `remember` saves the mapping for the next import. Needs at least the account name, or a contact
+        name for contacts. Answers the preview of the first four rows as they would be created.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ImportMapping" }
+      responses:
+        "200":
+          description: The import, `mapped`, with the preview.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Import" } } }
+        "400":
+          { description: "A required target is missing, two columns go to one field, or an unknown field." }
+        "403": { description: "Not a manager, or a new custom field and not an admin." }
+        "409": { description: "The import was run." }
+  /api/imports/{id}/duplicates:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: findImportDuplicates
+      summary: Look for the rows that already exist (manager, admin)
+      description: "Step 3. Compares the rows with the records in the CRM by SIREN, e-mail address and name, and answers each match: the row, the existing record, why (`same-siren`, `same-email`, `similar-name`). The default decision for each is `keep-existing`. Rows with no match are not listed."
+      responses:
+        "200":
+          description: The import, `checked`, with `duplicates`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Import" } } }
+        "403": { description: "Not a manager." }
+        "409": { description: "Not mapped yet, or already run." }
+  /api/imports/{id}/decisions:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    put:
+      operationId: setImportDecisions
+      summary: Choose what to do with each duplicate (manager, admin)
+      description: "For each duplicate row: `keep-existing` (the row is not imported), `update-existing` (fills the empty fields of the existing record), `import-anyway` (a second record). Merging two existing records is V2. A default for all is `defaultDecision`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                defaultDecision: { $ref: "#/components/schemas/ImportDecision" }
+                decisions:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [row, decision]
+                    properties:
+                      {
+                        row: { type: integer, minimum: 1 },
+                        decision: { $ref: "#/components/schemas/ImportDecision" },
+                      }
+      responses:
+        "200":
+          description: The import.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Import" } } }
+        "403": { description: "Not a manager." }
+        "409": { description: "The import was run." }
+  /api/imports/{id}/run:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: runImport
+      summary: Run the import (manager, admin)
+      description: "Step 4. Creates, updates or skips each row, in the background for a large file (202, poll `GET /api/imports/{id}`). Each created record is owned by the row's owner column, else by the importer, in the importer's team. Rows in error (a SIREN that is not 9 digits, an unknown owner) are not imported and are listed with the reason. The mails of the new contacts are added to Mail's address book. Journaled with the counts. Idempotent: running a run import answers 200 with it."
+      responses:
+        "202":
+          description: Started.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Import" } } }
+        "200":
+          description: Already run.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Import" } } }
+        "403": { description: "Not a manager." }
+        "409": { description: "Not mapped or not checked yet." }
+  /api/imports/{id}/errors:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: downloadImportErrors
+      summary: The rows that failed, as a CSV to fix and import again (manager, admin)
+      responses:
+        "200":
+          description: The CSV, the original columns plus `error`.
+          content:
+            text/csv: { schema: { type: string } }
+        "403": { description: "Not a manager." }
+        "409": { description: "Not run yet." }
+  /api/export/{object}:
+    parameters:
+      - { name: object, in: path, required: true, schema: { enum: [accounts, contacts, opportunities] } }
+    get:
+      operationId: exportObject
+      summary: Export accounts, contacts or opportunities as a CSV with stable identifiers (manager, admin)
+      description: 'Every column of the object including the custom fields, `id` and `urn` first, so that a later import updates. Only records the caller may view; `viewId` and the list filters narrow it. UTF-8 with a byte order mark, `;` separator. Journaled ("Export CSV", object, number of lines). P-118.'
+      parameters:
+        - { name: viewId, in: query, schema: { type: string } }
+        - { name: teamId, in: query, schema: { type: string } }
+        - { name: pipelineId, in: query, schema: { type: string }, description: "For opportunities." }
+      responses:
+        "200":
+          description: The file.
+          content:
+            text/csv: { schema: { type: string } }
+        "403": { description: "Not a manager." }
+  /api/invoicerr/customer-matches:
+    get:
+      operationId: listCustomerMatches
+      summary: Invoicerr customers that are not linked to an account, with the account they look like (manager, admin)
+      description: "CRM-058: asks Invoicerr for its customers, drops those already linked, compares the rest with accounts by SIREN then by name, and lists each with its candidate accounts. Nothing is merged without a choice."
+      responses:
+        "200":
+          description: Customers to link.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/CustomerMatch" } }
+        "403": { description: "Not a manager." }
+        "422": { description: "No connector." }
+        "502": { description: "Invoicerr did not answer." }
+  /api/invoicerr/customer-matches/{customerRef}/link:
+    parameters:
+      - { name: customerRef, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: linkCustomer
+      summary: Link an Invoicerr customer to an account, or make the account (manager, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                accountId: { type: string, description: "The account to link." }
+                createAccount: { type: boolean, description: "Make an account from the customer instead." }
+      responses:
+        "200":
+          description: The account.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Account" } } }
+        "400": { description: "Neither or both of the two fields." }
+        "403": { description: "Not a manager." }
+        "409": { description: "The customer or the account is already linked." }
+  /api/admin/settings:
+    get:
+      operationId: getCrmAdminSettings
+      summary: The CRM settings (admin)
+      responses:
+        "200":
+          description: The settings.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setCrmAdminSettings
+      summary: Change the CRM settings (admin)
+      description: 'The alerts in Chat (announce wins, announce losses, the channel), the rule "every open opportunity has a next follow-up", the reason required at the close, the Invoicerr behaviour (when the customer is created, the reconciliation, the unpaid banner and its threshold, blocking new quotes, the deposit share), and the retention of the inactive prospects (V2, kept in the settings as `inactiveReviewYears` and unused until CRM-073). The channel must exist in Chat and the CRM service be able to post (422). Journaled with old and new values.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminSettings" }
+      responses:
+        "200":
+          description: The settings as saved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "400": { description: "A threshold under 1 day, or a deposit share outside 1 to 100." }
+        "403": { description: "Not an admin." }
+        "422": { description: "A Chat channel that does not exist." }
+  /api/admin/pipelines:
+    post:
+      operationId: createPipeline
+      summary: Add a pipeline with its stages (admin)
+      description: "The stages in order; the last two are `won` and `lost` and are added when missing. A probability is 0 to 100 and does not have to increase (a stage may sit at 25% after one at 50%); won is 100 and lost 0."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PipelineInput" }
+      responses:
+        "201":
+          description: The pipeline.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Pipeline" } } }
+        "400": { description: "No open stage, a probability out of range, or a duplicate stage name." }
+        "403": { description: "Not an admin." }
+  /api/admin/pipelines/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    put:
+      operationId: replacePipeline
+      summary: Replace the name and the stages of a pipeline (admin)
+      description: "The whole list as the screen has it. A stage with an `id` keeps its opportunities; a stage without one is new; a stage that was in the pipeline and is not listed is removed and its open opportunities move to `moveTo` (a stage id; 409 `stage-in-use` without it). A new probability applies at once to the forecast of the open opportunities in that stage."
+      parameters:
+        - { name: moveTo, in: query, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PipelineInput" }
+      responses:
+        "200":
+          description: The pipeline.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Pipeline" } } }
+        "400": { description: "Invalid stages." }
+        "403": { description: "Not an admin." }
+        "409":
+          {
+            description: "A removed stage still holds opportunities and `moveTo` is missing (`stage-in-use`).",
+          }
+    delete:
+      operationId: deletePipeline
+      summary: Delete an empty pipeline (admin)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not an admin." }
+        "409": { description: "Opportunities remain, or it is the last pipeline." }
+  /api/admin/reasons:
+    put:
+      operationId: setReasons
+      summary: Replace the win and loss reasons (admin)
+      description: "The two lists and whether a reason is mandatory at the close. A reason used by a closed opportunity is kept (hidden from new choices) rather than deleted, so the reports still show it."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReasonsInput" }
+      responses:
+        "200":
+          description: The reasons.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Reasons" } } }
+        "400": { description: "An empty list for loss, or a duplicate name." }
+        "403": { description: "Not an admin." }
+  /api/admin/custom-fields:
+    post:
+      operationId: createCustomField
+      summary: Add a custom field (admin)
+      description: "No limit on the number of fields. `key` is made from the label and fixed for good (it is the CSV column and the key in `customFields`). A list field has `options`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CustomFieldInput" }
+      responses:
+        "201":
+          description: The field.
+          content: { application/json: { schema: { $ref: "#/components/schemas/CustomField" } } }
+        "400": { description: "A list with no option, or an unknown type." }
+        "403": { description: "Not an admin." }
+        "409": { description: "A field with that key exists on the object." }
+  /api/admin/custom-fields/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    patch:
+      operationId: updateCustomField
+      summary: Change a field's label, options or where it is shown (admin)
+      description: "The type and the key never change. Removing a list option keeps the values already stored. `views` says which of the record, the list and the mobile app show it (the phone shows it read only)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CustomFieldPatch" }
+      responses:
+        "200":
+          description: The field.
+          content: { application/json: { schema: { $ref: "#/components/schemas/CustomField" } } }
+        "403": { description: "Not an admin." }
+    delete:
+      operationId: deleteCustomField
+      summary: Delete a custom field and its values (admin)
+      description: "Journaled with the label and the number of values dropped."
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not an admin." }
+  /api/admin/teams:
+    get:
+      operationId: listCrmTeams
+      summary: The ID groups and what the CRM lets them do (admin)
+      description: "One line per ID group that has a CRM role or members who sell: its members, the CRM role of the group (`admin`, `manager`, `sales`, `reader`, or `none` for no access, as the Atelier group in the screen) and who its accounts are visible to (`team` or `organization`). Groups and members come from ID and are not edited here."
+      responses:
+        "200":
+          description: The groups.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/CrmTeam" } }
+        "403": { description: "Not an admin." }
+  /api/admin/teams/{teamId}:
+    parameters:
+      - { name: teamId, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setCrmTeam
+      summary: Set a group's CRM role and the visibility of its accounts (admin)
+      description: "Writes the `crmteam` tuples and the matching ID app role: effective at once for every record of the team (T-131, P-091). Journaled."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [role, accountVisibility]
+              properties:
+                role: { enum: [admin, manager, sales, reader, none] }
+                accountVisibility: { enum: [team, organization] }
+      responses:
+        "200":
+          description: The group.
+          content: { application/json: { schema: { $ref: "#/components/schemas/CrmTeam" } } }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown group." }
+  /api/admin/reassignments:
+    get:
+      operationId: listReassignments
+      summary: The portfolio reassignments that were made (manager, admin)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Latest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Reassignment" } }
+                  nextCursor: { type: [string, "null"] }
+        "403": { description: "Not a manager." }
+    post:
+      operationId: createReassignment
+      summary: Hand a person's accounts, contacts and open opportunities to somebody else (manager, admin)
+      description: |
+        What happens automatically when a salesperson leaves (to `successors.crm` of the departure, else the
+        manager) and what a manager does afterwards or on an absence (R-022, T-129): every record owned by
+        `fromUserId`, in the manager's teams, goes to `toUserId` (their team is kept unless `toTeamId` is given);
+        open follow-up tasks move with them. A closed opportunity keeps its owner for the reports. `dryRun` counts
+        without changing. Each record's change of owner is in the journal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReassignmentInput" }
+      responses:
+        "201":
+          description: The reassignment.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Reassignment" } } }
+        "400": { description: "The same person, or the target is disabled or has no CRM role." }
+        "403": { description: "Not a manager of the teams concerned." }
+  /api/admin/connectors/invoicerr:
+    get:
+      operationId: getInvoicerrConnector
+      summary: The connection to Invoicerr (admin)
+      description: "A base URL and a reference to a Vault secret that holds Invoicerr's API key (or a write-only key). The key is never returned. Same shape as in Docs and Expenses."
+      responses:
+        "200":
+          description: The connector.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Connector" } } }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setInvoicerrConnector
+      summary: Set the connection to Invoicerr (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Connector" }
+      responses:
+        "200":
+          description: The connector as saved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Connector" } } }
+        "400": { description: "A base URL that is not https." }
+        "403": { description: "Not an admin." }
+        "422": { description: "The secret does not exist in Vault." }
+  /api/admin/connectors/invoicerr/test:
+    post:
+      operationId: testInvoicerrConnector
+      summary: Check that Invoicerr answers with that key (admin)
+      responses:
+        "200":
+          description: Reachable and the key is accepted.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ConnectorTest" } } }
+        "403": { description: "Not an admin." }
+        "422": { description: "No connector is set." }
+  /api/admin/connectors/company-register:
+    get:
+      operationId: getRegisterConnector
+      summary: The connection to the public company register (admin)
+      description: "For account enrichment on demand. `provider` `fr-recherche-entreprises` is the open French service (no key); `custom` takes a base URL answering the same JSON shape. No paid provider is offered."
+      responses:
+        "200":
+          description: The connector.
+          content: { application/json: { schema: { $ref: "#/components/schemas/RegisterConnector" } } }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setRegisterConnector
+      summary: Set the connection to the company register (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterConnector" }
+      responses:
+        "200":
+          description: The connector as saved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/RegisterConnector" } } }
+        "400": { description: "A base URL that is not https." }
+        "403": { description: "Not an admin." }
+  /api/admin/connectors/company-register/test:
+    post:
+      operationId: testRegisterConnector
+      summary: Look a known SIREN up to check the register answers (admin)
+      responses:
+        "200":
+          description: Result.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ConnectorTest" } } }
+        "403": { description: "Not an admin." }
+        "422": { description: "No connector is set." }
+  /api/admin/audit:
+    get:
+      operationId: listCrmAudit
+      summary: The CRM journal (admin)
+      description: "Exports, imports, changes of owner and reassignments, deletions, the opening of a sensitive record by somebody with an extended right, shares, settings, roles of groups, connector changes, enrichment applied, quote overrides. Appended, timestamped."
+      parameters:
+        - { name: type, in: query, schema: { type: string } }
+        - { name: actorId, in: query, schema: { type: string } }
+        - { name: subject, in: query, schema: { $ref: "#/components/schemas/Urn" } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Entries, latest first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AuditPage" } } }
+        "403": { description: "Not an admin." }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+    Cursor: { name: cursor, in: query, schema: { type: string } }
+    ReportPipeline:
+      { name: pipelineId, in: query, schema: { type: string }, description: "Default the first pipeline." }
+    ReportTeam:
+      {
+        name: teamId,
+        in: query,
+        schema: { type: string },
+        description: "Default every team the caller may view.",
+      }
+    ReportYear:
+      { name: year, in: query, schema: { type: integer, minimum: 2000 }, description: "Default this year." }
+  schemas:
+    Health:
+      type: object
+      properties: { status: { const: ok }, app: { type: string } }
+    Urn:
+      type: string
+      pattern: "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    Currency: { type: string, pattern: "^[A-Z]{3}$", examples: [EUR] }
+    CrmObject: { enum: [account, contact, opportunity, lead] }
+    Role: { enum: [admin, manager, sales, reader, none] }
+    ContactRole:
+      enum: [decision_maker, prescriber, user, other]
+      description: "Décideur, prescripteur, utilisateur, autre."
+    LeadSource:
+      enum: [form, mail, booking, manual]
+      description: 'form: a Forms public form ("Site web via Forms"). mail: from a mail of an unknown sender. booking: a booking page. manual: typed.'
+    TimelineKind:
+      enum: [mail, meeting, call, note, visit, task, document, quote, signature, invoice, stage, system]
+    ImportDecision: { enum: [keep-existing, update-existing, import-anyway] }
+    Address:
+      type: object
+      additionalProperties: false
+      properties:
+        line1: { type: string }
+        line2: { type: string }
+        postalCode: { type: string }
+        city: { type: string }
+        country: { type: string, description: "ISO 3166-1 alpha-2." }
+    CustomValues:
+      type: object
+      additionalProperties: { type: [string, number, boolean, "null"] }
+      description: "Custom field values by `key`: text and list as strings, number as a number, date as `YYYY-MM-DD`, checkbox as a boolean."
+    SearchHit:
+      type: object
+      required: [urn, type, title]
+      properties:
+        urn: { $ref: "#/components/schemas/Urn" }
+        type: { enum: [account, contact, opportunity, lead] }
+        title: { type: string }
+        excerpt: { type: string, maxLength: 280 }
+        accountName: { type: [string, "null"] }
+        stage: { type: [string, "null"] }
+    CrmConfig:
+      type: object
+      required: [role, teams, pipelines, reasons, customFields, connectors, apps]
+      properties:
+        role: { $ref: "#/components/schemas/Role" }
+        teams:
+          type: array
+          items:
+            type: object
+            required: [id, name, role]
+            properties:
+              { id: { type: string }, name: { type: string }, role: { $ref: "#/components/schemas/Role" } }
+        pipelines: { type: array, items: { $ref: "#/components/schemas/Pipeline" } }
+        reasons: { $ref: "#/components/schemas/Reasons" }
+        customFields: { type: array, items: { $ref: "#/components/schemas/CustomField" } }
+        requireFollowUp: { type: boolean }
+        unpaidBanner:
+          { type: object, properties: { enabled: { type: boolean }, afterDays: { type: integer } } }
+        connectors:
+          type: object
+          properties:
+            invoicerr: { type: boolean, description: "Set and enabled." }
+            companyRegister: { type: boolean }
+        apps:
+          type: object
+          description: What is enabled, to hide what cannot work.
+          properties:
+            mail: { type: boolean }
+            tasks: { type: boolean }
+            sign: { type: boolean }
+            chat: { type: boolean }
+            docs: { type: boolean }
+            drive: { type: boolean }
+    DuplicateCheck:
+      type: object
+      additionalProperties: false
+      required: [object]
+      properties:
+        object: { enum: [account, contact] }
+        name: { type: string }
+        siren: { type: string }
+        vatNumber: { type: string }
+        emails: { type: array, items: { type: string, format: email } }
+        accountId: { type: string, description: "For a contact: the account it would belong to." }
+        excludeId: { type: string, description: "The record being edited." }
+    DuplicateMatch:
+      type: object
+      required: [id, urn, name, reason]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string }
+        reason: { enum: [same-siren, same-vat, same-email, similar-name] }
+        detail: { type: string, description: "`Villeurbanne, client, même nom à une lettre près`." }
+    AccountInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200, description: "Raison sociale." }
+        siren: { type: string, pattern: "^[0-9]{9}$" }
+        vatNumber: { type: string }
+        sector: { type: string }
+        legalForm: { type: string }
+        address: { $ref: "#/components/schemas/Address" }
+        billingAddress: { $ref: "#/components/schemas/Address" }
+        billingEmail: { type: string, format: email }
+        phone: { type: string }
+        website: { type: string, format: uri }
+        ownerId: { type: string }
+        teamId: { type: string }
+        tags: { type: array, items: { type: string, maxLength: 60 } }
+        customFields: { $ref: "#/components/schemas/CustomValues" }
+        ackDuplicates: { type: boolean, default: false }
+        createInvoicerrCustomer:
+          { type: boolean, description: "Overrides the settings' rule for this account." }
+    AccountPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        siren: { type: [string, "null"], pattern: "^[0-9]{9}$" }
+        vatNumber: { type: [string, "null"] }
+        sector: { type: [string, "null"] }
+        legalForm: { type: [string, "null"] }
+        address: { $ref: "#/components/schemas/Address" }
+        billingAddress: { $ref: "#/components/schemas/Address" }
+        billingEmail: { type: [string, "null"], format: email }
+        phone: { type: [string, "null"] }
+        website: { type: [string, "null"] }
+        ownerId: { type: string }
+        teamId: { type: string }
+        tags: { type: array, items: { type: string, maxLength: 60 } }
+        customFields: { $ref: "#/components/schemas/CustomValues" }
+        ackDuplicates: { type: boolean }
+    UnpaidFlag:
+      type: object
+      required: [days, amount, currency]
+      properties:
+        days: { type: integer, description: "Days late of the oldest overdue invoice." }
+        amount: { type: number, description: "Total overdue." }
+        currency: { $ref: "#/components/schemas/Currency" }
+        invoiceNumber: { type: string }
+        dueOn: { type: string, format: date }
+        url: { type: string, format: uri, description: "The invoice in Invoicerr." }
+    AccountSummary:
+      type: object
+      required: [id, urn, name, ownerId, teamId, tags, contactCount, openOpportunityCount]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string }
+        siren: { type: [string, "null"] }
+        city: { type: [string, "null"] }
+        ownerId: { type: string }
+        ownerName: { type: string }
+        teamId: { type: string }
+        tags: { type: array, items: { type: string } }
+        contactCount: { type: integer }
+        openOpportunityCount: { type: integer }
+        lastActivityAt: { type: [string, "null"], format: date-time }
+        unpaid: { oneOf: [{ $ref: "#/components/schemas/UnpaidFlag" }, { type: "null" }] }
+        customFields: { $ref: "#/components/schemas/CustomValues" }
+        origin:
+          {
+            enum: [manual, import, lead, invoicerr],
+            description: 'How it came to be (the list shows "Import CSV").',
+          }
+        importId: { type: [string, "null"], description: "The import that made it." }
+        duplicateHint:
+          type: [object, "null"]
+          description: 'Another visible account that looks like this one (same SIREN, or a name a letter apart), not dismissed: the banner "Doublon possible" of the list.'
+          properties:
+            otherId: { type: string }
+            otherName: { type: string }
+            reason: { enum: [same-siren, same-vat, similar-name] }
+    Account:
+      allOf:
+        - { $ref: "#/components/schemas/AccountSummary" }
+        - type: object
+          properties:
+            vatNumber: { type: [string, "null"] }
+            sector: { type: [string, "null"] }
+            legalForm: { type: [string, "null"] }
+            address: { $ref: "#/components/schemas/Address" }
+            billingAddress: { $ref: "#/components/schemas/Address" }
+            billingEmail: { type: [string, "null"] }
+            phone: { type: [string, "null"] }
+            website: { type: [string, "null"] }
+            clientSince: { type: [string, "null"], format: date }
+            closedOpportunityCount: { type: integer }
+            driveFolderUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+            invoicerrCustomerRef: { type: [string, "null"] }
+            canEdit: { type: boolean }
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+    AccountPage:
+      type: object
+      required: [items, counts, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/AccountSummary" } }
+        counts:
+          type: object
+          properties:
+            all: { type: integer }
+            mine: { type: integer }
+            activeClients: { type: integer }
+            unpaid: { type: integer }
+            inactive90: { type: integer }
+        nextCursor: { type: [string, "null"] }
+    AccountShare:
+      type: object
+      additionalProperties: false
+      required: [kind, id, role]
+      properties:
+        kind: { enum: [user, team] }
+        id: { type: string }
+        role: { enum: [reader, editor] }
+        name: { type: string, readOnly: true }
+    InvoicerrCustomer:
+      type: object
+      required: [customerRef, url]
+      properties:
+        customerRef: { type: string }
+        url: { type: string, format: uri }
+        created: { type: boolean, description: "False when it was linked or already there." }
+    EnrichmentProposal:
+      type: object
+      required: [source, retrievedAt, fields]
+      properties:
+        source:
+          {
+            type: object,
+            required: [name],
+            properties: { name: { type: string }, url: { type: string, format: uri } },
+          }
+        retrievedAt: { type: string, format: date-time }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [field, proposed]
+            properties:
+              field:
+                {
+                  enum: [name, legalForm, address, sector, vatNumber],
+                  description: "A field of the account.",
+                }
+              current: { type: [string, object, "null"] }
+              proposed: { type: [string, object] }
+    InvoiceLine:
+      type: object
+      required: [number, kind, status, total, currency]
+      properties:
+        number: { type: string }
+        kind: { enum: [quote, invoice] }
+        title: { type: string }
+        status: { enum: [draft, sent, signed, refused, expired, issued, paid, overdue, disputed] }
+        total: { type: number }
+        currency: { $ref: "#/components/schemas/Currency" }
+        date: { type: string, format: date }
+        dueOn: { type: [string, "null"], format: date }
+        daysLate: { type: [integer, "null"] }
+        url: { type: string, format: uri }
+        opportunityUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+    Billing:
+      type: object
+      required: [connected]
+      properties:
+        connected: { type: boolean }
+        error: { type: [string, "null"] }
+        fetchedAt: { type: [string, "null"], format: date-time }
+        currency: { $ref: "#/components/schemas/Currency" }
+        year: { type: integer }
+        invoiced: { type: number }
+        collected: { type: number }
+        balanceDue: { type: number }
+        unpaid: { oneOf: [{ $ref: "#/components/schemas/UnpaidFlag" }, { type: "null" }] }
+        quotesBlocked: { type: boolean }
+        quotes: { type: array, items: { $ref: "#/components/schemas/InvoiceLine" } }
+        invoices: { type: array, items: { $ref: "#/components/schemas/InvoiceLine" } }
+        customerUrl: { type: [string, "null"], format: uri }
+    ContactEmail:
+      type: object
+      additionalProperties: false
+      required: [address]
+      properties:
+        address: { type: string, format: email }
+        label: { enum: [professional, secondary, personal], default: professional }
+    ContactPhone:
+      type: object
+      additionalProperties: false
+      required: [number]
+      properties:
+        number: { type: string }
+        label: { enum: [landline, mobile, other], default: mobile }
+    ContactInput:
+      type: object
+      additionalProperties: false
+      required: [lastName]
+      properties:
+        firstName: { type: string }
+        lastName: { type: string, minLength: 1 }
+        jobTitle: { type: string }
+        role: { $ref: "#/components/schemas/ContactRole" }
+        accountId: { type: string }
+        emails: { type: array, items: { $ref: "#/components/schemas/ContactEmail" } }
+        phones: { type: array, items: { $ref: "#/components/schemas/ContactPhone" } }
+        address: { $ref: "#/components/schemas/Address" }
+        ownerId: { type: string }
+        teamId: { type: string }
+        tags: { type: array, items: { type: string, maxLength: 60 } }
+        customFields: { $ref: "#/components/schemas/CustomValues" }
+        ackDuplicates: { type: boolean, default: false }
+    ContactPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        firstName: { type: [string, "null"] }
+        lastName: { type: string, minLength: 1 }
+        jobTitle: { type: [string, "null"] }
+        role: { $ref: "#/components/schemas/ContactRole" }
+        accountId: { type: [string, "null"] }
+        emails: { type: array, items: { $ref: "#/components/schemas/ContactEmail" } }
+        phones: { type: array, items: { $ref: "#/components/schemas/ContactPhone" } }
+        address: { $ref: "#/components/schemas/Address" }
+        ownerId: { type: string }
+        tags: { type: array, items: { type: string, maxLength: 60 } }
+        customFields: { $ref: "#/components/schemas/CustomValues" }
+        ackDuplicates: { type: boolean }
+    Contact:
+      type: object
+      required: [id, urn, name, lastName, ownerId, emails, phones, tags]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string, description: "First name and last name." }
+        firstName: { type: [string, "null"] }
+        lastName: { type: string }
+        jobTitle: { type: [string, "null"] }
+        role: { $ref: "#/components/schemas/ContactRole" }
+        accountId: { type: [string, "null"] }
+        accountName: { type: [string, "null"] }
+        accountUnpaid: { oneOf: [{ $ref: "#/components/schemas/UnpaidFlag" }, { type: "null" }] }
+        emails: { type: array, items: { $ref: "#/components/schemas/ContactEmail" } }
+        phones: { type: array, items: { $ref: "#/components/schemas/ContactPhone" } }
+        address: { $ref: "#/components/schemas/Address" }
+        ownerId: { type: string }
+        ownerName: { type: string }
+        tags: { type: array, items: { type: string } }
+        customFields: { $ref: "#/components/schemas/CustomValues" }
+        mailBookSynced: { type: boolean, description: "The address is in Mail's CRM address book." }
+        openOpportunityCount: { type: integer }
+        lastActivityAt: { type: [string, "null"], format: date-time }
+        canEdit: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ContactPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Contact" } }
+        nextCursor: { type: [string, "null"] }
+    SavedViewInput:
+      type: object
+      additionalProperties: false
+      required: [name, object]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        object: { enum: [account, contact, opportunity] }
+        filters:
+          {
+            type: object,
+            additionalProperties: true,
+            description: "The query parameters of the matching list call, by name.",
+          }
+        columns:
+          {
+            type: array,
+            items: { type: string },
+            description: "Standard fields and `custom.<key>`, in order.",
+          }
+        sort: { type: string }
+        sharedWithTeamId:
+          { type: [string, "null"], description: "Share with one of the caller's teams, null: personal." }
+    SavedView:
+      allOf:
+        - { $ref: "#/components/schemas/SavedViewInput" }
+        - type: object
+          required: [id, ownerId, count]
+          properties:
+            id: { type: string }
+            ownerId: { type: string }
+            count: { type: integer, description: "Records matching now, for the caller." }
+    LeadInput:
+      type: object
+      additionalProperties: false
+      required: [source]
+      properties:
+        source: { $ref: "#/components/schemas/LeadSource" }
+        sourceUrn:
+          {
+            $ref: "#/components/schemas/Urn",
+            description: "The Mail thread, the Forms form or the Mail event it came from.",
+          }
+        sourceLabel: { type: string }
+        name: { type: string }
+        company: { type: string }
+        email: { type: string, format: email }
+        phone: { type: string }
+        message:
+          {
+            type: string,
+            maxLength: 4000,
+            description: "What the lead said: the subject of the mail, the request of the form.",
+          }
+        fields:
+          {
+            type: object,
+            additionalProperties: { type: [string, number, boolean, "null"] },
+            description: "A form's other answers by field name, mapped onto custom fields where the admin mapped them.",
+          }
+        ownerId: { type: string }
+        teamId: { type: string }
+        idempotencyKey: { type: string, maxLength: 128 }
+    LeadPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        company: { type: [string, "null"] }
+        email: { type: [string, "null"], format: email }
+        phone: { type: [string, "null"] }
+        message: { type: [string, "null"] }
+        ownerId: { type: string }
+        customFields: { $ref: "#/components/schemas/CustomValues" }
+    Lead:
+      type: object
+      required: [id, urn, status, source, ownerId, receivedAt]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        status: { enum: [open, converted, dismissed] }
+        source: { $ref: "#/components/schemas/LeadSource" }
+        sourceUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        sourceLabel: { type: [string, "null"], examples: ["Site web via Forms"] }
+        name: { type: [string, "null"] }
+        company: { type: [string, "null"] }
+        email: { type: [string, "null"] }
+        phone: { type: [string, "null"] }
+        message: { type: [string, "null"] }
+        appointmentAt: { type: [string, "null"], format: date-time, description: "For a booking." }
+        ownerId: { type: string }
+        customFields: { $ref: "#/components/schemas/CustomValues" }
+        receivedAt: { type: string, format: date-time }
+        convertedTo:
+          type: [object, "null"]
+          properties:
+            accountUrn: { $ref: "#/components/schemas/Urn" }
+            contactUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+            opportunityUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        dismissedReason: { type: [string, "null"] }
+    LeadPage:
+      type: object
+      required: [items, counts, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Lead" } }
+        counts:
+          type: object
+          description: Open leads by source.
+          properties:
+            {
+              all: { type: integer },
+              form: { type: integer },
+              mail: { type: integer },
+              booking: { type: integer },
+              manual: { type: integer },
+            }
+        nextCursor: { type: [string, "null"] }
+    QualifyRequest:
+      type: object
+      additionalProperties: false
+      required: [account]
+      properties:
+        account:
+          type: object
+          additionalProperties: false
+          properties:
+            accountId: { type: string }
+            name: { type: string }
+            siren: { type: string, pattern: "^[0-9]{9}$" }
+        createContact: { type: boolean, default: true }
+        opportunity:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [name]
+          properties:
+            name: { type: string }
+            amount: { type: number, minimum: 0 }
+            currency: { $ref: "#/components/schemas/Currency" }
+            stageId: { type: string }
+            pipelineId: { type: string }
+            ownerId: { type: string }
+            expectedCloseOn: { type: string, format: date }
+        ackDuplicates: { type: boolean, default: false }
+    QualifyResult:
+      type: object
+      required: [lead, account]
+      properties:
+        lead: { $ref: "#/components/schemas/Lead" }
+        account: { $ref: "#/components/schemas/Account" }
+        contact: { oneOf: [{ $ref: "#/components/schemas/Contact" }, { type: "null" }] }
+        opportunity: { oneOf: [{ $ref: "#/components/schemas/Opportunity" }, { type: "null" }] }
+    Stage:
+      type: object
+      required: [id, name, probability, kind, position]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        probability: { type: integer, minimum: 0, maximum: 100 }
+        kind: { enum: [open, won, lost] }
+        position: { type: integer, minimum: 0 }
+        followUpTask:
+          type: [object, "null"]
+          description: "The task created on entry (`Appeler sous 2 jours`)."
+          properties:
+            title: { type: string }
+            dueInDays: { type: integer, minimum: 0, maximum: 365 }
+        createDepositInvoice:
+          { type: boolean, description: "Only on the won stage: create the deposit invoice in Invoicerr." }
+    Pipeline:
+      type: object
+      required: [id, name, position, stages]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        position: { type: integer, minimum: 0 }
+        stages: { type: array, items: { $ref: "#/components/schemas/Stage" } }
+    PipelineInput:
+      type: object
+      additionalProperties: false
+      required: [name, stages]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        stages:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, kind]
+            properties:
+              id: { type: string }
+              name: { type: string, minLength: 1, maxLength: 60 }
+              probability: { type: integer, minimum: 0, maximum: 100 }
+              kind: { enum: [open, won, lost] }
+              followUpTask:
+                type: [object, "null"]
+                additionalProperties: false
+                required: [title, dueInDays]
+                properties:
+                  title: { type: string, minLength: 1, maxLength: 200 }
+                  dueInDays: { type: integer, minimum: 0, maximum: 365 }
+              createDepositInvoice: { type: boolean, default: false }
+    Reasons:
+      type: object
+      required: [win, loss, required]
+      properties:
+        win: { type: array, items: { $ref: "#/components/schemas/Reason" } }
+        loss: { type: array, items: { $ref: "#/components/schemas/Reason" } }
+        required: { type: boolean, description: "A reason is mandatory to close an opportunity." }
+    Reason:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        active: { type: boolean, default: true }
+    ReasonsInput:
+      type: object
+      additionalProperties: false
+      required: [win, loss, required]
+      properties:
+        win:
+          {
+            type: array,
+            items:
+              {
+                type: object,
+                additionalProperties: false,
+                required: [name],
+                properties: { id: { type: string }, name: { type: string, minLength: 1, maxLength: 80 } },
+              },
+          }
+        loss:
+          {
+            type: array,
+            minItems: 1,
+            items:
+              {
+                type: object,
+                additionalProperties: false,
+                required: [name],
+                properties: { id: { type: string }, name: { type: string, minLength: 1, maxLength: 80 } },
+              },
+          }
+        required: { type: boolean }
+    CustomField:
+      type: object
+      required: [id, object, key, label, type, views]
+      properties:
+        id: { type: string }
+        object: { $ref: "#/components/schemas/CrmObject" }
+        key: { type: string, pattern: "^[a-z][a-z0-9_]{0,40}$" }
+        label: { type: string }
+        type: { enum: [text, number, date, list, checkbox] }
+        options: { type: array, items: { type: string }, description: "For a list." }
+        views:
+          type: object
+          description: "Where it shows. The phone shows it read only."
+          required: [record, list, mobile]
+          properties: { record: { type: boolean }, list: { type: boolean }, mobile: { type: boolean } }
+        position: { type: integer }
+    CustomFieldInput:
+      type: object
+      additionalProperties: false
+      required: [object, label, type]
+      properties:
+        object: { $ref: "#/components/schemas/CrmObject" }
+        label: { type: string, minLength: 1, maxLength: 80 }
+        type: { enum: [text, number, date, list, checkbox] }
+        options: { type: array, items: { type: string } }
+        views:
+          {
+            type: object,
+            properties: { record: { type: boolean }, list: { type: boolean }, mobile: { type: boolean } },
+          }
+    CustomFieldPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        label: { type: string, minLength: 1, maxLength: 80 }
+        options: { type: array, items: { type: string } }
+        views:
+          {
+            type: object,
+            properties: { record: { type: boolean }, list: { type: boolean }, mobile: { type: boolean } },
+          }
+        position: { type: integer }
+    FollowUpInput:
+      type: object
+      additionalProperties: false
+      required: [dueOn, action]
+      properties:
+        dueOn: { type: string, format: date }
+        dueTime: { type: [string, "null"], pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+        action: { enum: [call, mail, meeting, other] }
+        title: { type: string, maxLength: 200 }
+        assigneeId: { type: string, description: "Default the owner." }
+    FollowUp:
+      type: object
+      required: [dueOn, action]
+      properties:
+        dueOn: { type: string, format: date }
+        dueTime: { type: [string, "null"] }
+        action: { enum: [call, mail, meeting, other] }
+        title: { type: [string, "null"] }
+        assigneeId: { type: string }
+        overdueDays: { type: integer, minimum: 0, description: "0 when not late." }
+        taskUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "The Tasks task. Null without Tasks.",
+          }
+        inCalendar:
+          {
+            type: boolean,
+            description: "Mail wrote it into the assignee's calendar (known from the task's event).",
+          }
+    ContactLink:
+      type: object
+      required: [contactId, name]
+      properties:
+        contactId: { type: string }
+        contactUrn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string }
+        jobTitle: { type: [string, "null"] }
+        role: { $ref: "#/components/schemas/ContactRole" }
+        email: { type: [string, "null"] }
+        phone: { type: [string, "null"] }
+    StageEntry:
+      type: object
+      required: [stageId, name, probability, state]
+      properties:
+        stageId: { type: string }
+        name: { type: string }
+        probability: { type: integer }
+        state: { enum: [done, current, upcoming] }
+        enteredOn: { type: [string, "null"], format: date }
+    OpportunityInput:
+      type: object
+      additionalProperties: false
+      required: [name, amount, expectedCloseOn]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        accountId: { type: string }
+        pipelineId: { type: string }
+        stageId: { type: string }
+        amount: { type: number, minimum: 0, description: "Including tax." }
+        currency: { $ref: "#/components/schemas/Currency" }
+        taxRatePercent:
+          { type: number, minimum: 0, maximum: 100, description: "To derive the amount excluding tax." }
+        probability: { type: integer, minimum: 0, maximum: 100, description: "Overrides the stage's." }
+        expectedCloseOn: { type: string, format: date }
+        ownerId: { type: string }
+        teamId: { type: string }
+        product: { type: string, maxLength: 200 }
+        source: { type: string, maxLength: 200, description: "`Recommandation, Atelier Morel`." }
+        contacts:
+          type: array
+          items:
+            {
+              type: object,
+              additionalProperties: false,
+              required: [contactId],
+              properties: { contactId: { type: string }, role: { $ref: "#/components/schemas/ContactRole" } },
+            }
+        followUp: { $ref: "#/components/schemas/FollowUpInput" }
+        customFields: { $ref: "#/components/schemas/CustomValues" }
+        leadId: { type: string, description: "The lead it comes from (set by qualifying)." }
+    OpportunityPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        amount: { type: number, minimum: 0 }
+        currency: { $ref: "#/components/schemas/Currency" }
+        taxRatePercent: { type: [number, "null"] }
+        probability: { type: [integer, "null"], minimum: 0, maximum: 100 }
+        expectedCloseOn: { type: string, format: date }
+        ownerId: { type: string }
+        accountId: { type: [string, "null"] }
+        product: { type: [string, "null"] }
+        source: { type: [string, "null"] }
+        customFields: { $ref: "#/components/schemas/CustomValues" }
+    OpportunitySummary:
+      type: object
+      required: [id, urn, name, stageId, stageName, status, amount, currency, probability, ownerId]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string }
+        accountId: { type: [string, "null"] }
+        accountName: { type: [string, "null"] }
+        mainContactName: { type: [string, "null"] }
+        pipelineId: { type: string }
+        stageId: { type: string }
+        stageName: { type: string }
+        status: { enum: [open, won, lost] }
+        amount: { type: number }
+        currency: { $ref: "#/components/schemas/Currency" }
+        probability: { type: integer }
+        weighted: { type: number }
+        expectedCloseOn: { type: string, format: date }
+        closedOn: { type: [string, "null"], format: date }
+        ownerId: { type: string }
+        ownerName: { type: string }
+        followUp:
+          {
+            oneOf: [{ $ref: "#/components/schemas/FollowUp" }, { type: "null" }],
+            description: 'Null: "Pas de relance".',
+          }
+        lastActivityAt: { type: [string, "null"], format: date-time }
+        customFields: { $ref: "#/components/schemas/CustomValues" }
+    Opportunity:
+      allOf:
+        - { $ref: "#/components/schemas/OpportunitySummary" }
+        - type: object
+          properties:
+            amountExclTax: { type: [number, "null"] }
+            taxRatePercent: { type: [number, "null"] }
+            teamId: { type: string }
+            product: { type: [string, "null"] }
+            source: { type: [string, "null"] }
+            stages: { type: array, items: { $ref: "#/components/schemas/StageEntry" } }
+            contacts: { type: array, items: { $ref: "#/components/schemas/ContactLink" } }
+            counts:
+              {
+                type: object,
+                description: "Timeline entries by kind, for the tabs.",
+                additionalProperties: { type: integer },
+              }
+            reason: { type: [string, "null"], description: "The win or loss reason." }
+            reasonNote: { type: [string, "null"] }
+            driveFolderUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+            quote: { oneOf: [{ $ref: "#/components/schemas/QuoteSummary" }, { type: "null" }] }
+            signRequestUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+            leadUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+            canEdit: { type: boolean }
+            warnings:
+              {
+                type: array,
+                items: { type: string },
+                description: "On the answer of a stage move: what did not follow.",
+              }
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+    OpportunityPage:
+      type: object
+      required: [items, totals, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/OpportunitySummary" } }
+        totals:
+          type: object
+          required: [count, amount, weighted]
+          properties:
+            {
+              count: { type: integer },
+              amount: { type: number },
+              weighted: { type: number },
+              currency: { $ref: "#/components/schemas/Currency" },
+            }
+        nextCursor: { type: [string, "null"] }
+    Board:
+      type: object
+      required: [pipelineId, columns, totals]
+      properties:
+        pipelineId: { type: string }
+        columns:
+          type: array
+          items:
+            type: object
+            required: [stage, count, amount, weighted, items, hasMore]
+            properties:
+              stage: { $ref: "#/components/schemas/Stage" }
+              count: { type: integer }
+              amount: { type: number }
+              weighted: { type: number }
+              items: { type: array, items: { $ref: "#/components/schemas/OpportunitySummary" } }
+              hasMore: { type: boolean }
+        totals:
+          type: object
+          properties:
+            {
+              open: { type: integer },
+              amount: { type: number },
+              weighted: { type: number },
+              currency: { $ref: "#/components/schemas/Currency" },
+            }
+    StageMove:
+      type: object
+      additionalProperties: false
+      required: [stageId]
+      properties:
+        stageId: { type: string }
+        reasonId:
+          {
+            type: string,
+            description: "From the win or the loss list. Required for a final stage unless the settings turned it off.",
+          }
+        note: { type: string, maxLength: 2000 }
+    MergeData:
+      type: object
+      required: [fields]
+      properties:
+        fields: { type: object, additionalProperties: { type: string } }
+        contacts: { type: array, items: { $ref: "#/components/schemas/ContactLink" } }
+        lines:
+          type: array
+          description: "Offer lines, when the opportunity has any (CRM-024, V2: empty today)."
+          items:
+            type: object
+            required: [description, quantity, unitPrice]
+            properties:
+              {
+                description: { type: string },
+                quantity: { type: number },
+                unitPrice: { type: number },
+                taxRatePercent: { type: [number, "null"] },
+              }
+    QuoteSummary:
+      type: object
+      required: [number, status]
+      properties:
+        number: { type: string, examples: [D-2026-0148] }
+        version: { type: integer }
+        status: { enum: [draft, validated, sent, signed, refused, expired] }
+        total: { type: number }
+        currency: { $ref: "#/components/schemas/Currency" }
+    Quote:
+      allOf:
+        - { $ref: "#/components/schemas/QuoteSummary" }
+        - type: object
+          required: [ref, url]
+          properties:
+            ref: { type: string, description: "Invoicerr's own reference." }
+            url: { type: string, format: uri, description: "Where to finish the quote in Invoicerr." }
+            title: { type: string }
+            totalExclTax: { type: number }
+            validUntil: { type: [string, "null"], format: date }
+            frozenFileUrn:
+              {
+                oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+                description: "The PDF exported to Drive for Sign.",
+              }
+    Validation:
+      type: object
+      required: [status, requestedBy, requestedAt]
+      properties:
+        status: { enum: [requested, approved, refused] }
+        requestedBy: { type: string }
+        requestedAt: { type: string, format: date-time }
+        note: { type: [string, "null"] }
+        approverId: { type: string }
+        decidedBy: { type: [string, "null"] }
+        decidedAt: { type: [string, "null"], format: date-time }
+        comment: { type: [string, "null"] }
+    QuotePanel:
+      type: object
+      required: [connected, canCreate]
+      properties:
+        connected: { type: boolean }
+        canCreate: { type: boolean }
+        blocked:
+          {
+            type: [object, "null"],
+            properties: { reason: { enum: [unpaid, in-progress] }, message: { type: string } },
+          }
+        quote: { oneOf: [{ $ref: "#/components/schemas/Quote" }, { type: "null" }] }
+        validation: { oneOf: [{ $ref: "#/components/schemas/Validation" }, { type: "null" }] }
+        signature:
+          type: [object, "null"]
+          properties:
+            requestUrn: { $ref: "#/components/schemas/Urn" }
+            status: { enum: [draft, sent, in_progress, signed, refused, expired, cancelled] }
+        depositInvoice: { oneOf: [{ $ref: "#/components/schemas/InvoiceRef" }, { type: "null" }] }
+    SignatureDraft:
+      type: object
+      required: [requestUrn, requestId, signUrl]
+      properties:
+        requestUrn: { $ref: "#/components/schemas/Urn" }
+        requestId: { type: string }
+        pdfFileUrn: { $ref: "#/components/schemas/Urn" }
+        signUrl: { type: string, format: uri }
+    InvoiceRef:
+      type: object
+      required: [ref, number, url]
+      properties:
+        ref: { type: string }
+        number: { type: [string, "null"], description: "Null while it is a draft." }
+        url: { type: string, format: uri }
+        total: { type: number }
+        currency: { $ref: "#/components/schemas/Currency" }
+    TimelineEntry:
+      type: object
+      required: [id, kind, at, title]
+      properties:
+        id: { type: string }
+        kind: { $ref: "#/components/schemas/TimelineKind" }
+        at: { type: string, format: date-time }
+        title: { type: string }
+        excerpt: { type: [string, "null"], maxLength: 500 }
+        actor:
+          type: [object, "null"]
+          properties: { userId: { type: [string, "null"] }, name: { type: string } }
+        subjectUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "What the entry is about, so a card can open it: a mail thread, an event, a task, a Drive file, a signature request.",
+          }
+        recordUrns:
+          {
+            type: array,
+            items: { $ref: "#/components/schemas/Urn" },
+            description: "The records it shows on.",
+          }
+        readThrough:
+          {
+            type: boolean,
+            description: "Read from Mail or Invoicerr with the caller's rights, not stored in the CRM.",
+          }
+        matchedBy:
+          {
+            type: [string, "null"],
+            description: "`h.verdier@verdier-menuiseries.fr`: the address that attached a mail to the record.",
+          }
+        attachments: { type: array, items: { $ref: "#/components/schemas/Urn" } }
+        editable: { type: boolean }
+    TimelinePage:
+      type: object
+      required: [items, counts, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/TimelineEntry" } }
+        counts:
+          { type: object, additionalProperties: { type: integer }, description: "By `kind`, plus `all`." }
+        nextCursor: { type: [string, "null"] }
+        unavailable:
+          type: array
+          items: { enum: [mail, invoicerr] }
+          description: "Sources that did not answer: the entries of the others are still returned."
+    ActivityInput:
+      type: object
+      additionalProperties: false
+      required: [recordUrn, kind]
+      properties:
+        recordUrn: { $ref: "#/components/schemas/Urn" }
+        kind: { enum: [note, call, visit] }
+        text: { type: string, maxLength: 10000 }
+        occurredAt: { type: string, format: date-time }
+        attachments: { type: array, maxItems: 10, items: { $ref: "#/components/schemas/Urn" } }
+    FollowUpItem:
+      type: object
+      required: [opportunity, followUp]
+      properties:
+        opportunity: { $ref: "#/components/schemas/OpportunitySummary" }
+        followUp: { $ref: "#/components/schemas/FollowUp" }
+        contactName: { type: [string, "null"] }
+        phone: { type: [string, "null"] }
+        email: { type: [string, "null"] }
+    Dashboard:
+      type: object
+      required: [scope, figures, byStage, closedThisMonth, forecastByMonth, followUps, withoutFollowUp]
+      properties:
+        scope:
+          {
+            type: object,
+            properties:
+              {
+                teamId: { type: [string, "null"] },
+                teamName: { type: [string, "null"] },
+                pipelineId: { type: string },
+                updatedAt: { type: string, format: date-time },
+              },
+          }
+        figures:
+          type: object
+          required: [openPipeline, weightedForecast, wonThisMonth, followUps]
+          properties:
+            openPipeline: { type: object, properties: { amount: { type: number }, count: { type: integer } } }
+            weightedForecast:
+              {
+                type: object,
+                properties: { amount: { type: number }, until: { type: string, format: date } },
+              }
+            wonThisMonth: { type: object, properties: { amount: { type: number }, count: { type: integer } } }
+            followUps: { type: object, properties: { toDo: { type: integer }, late: { type: integer } } }
+            currency: { $ref: "#/components/schemas/Currency" }
+        byStage:
+          type: array
+          items:
+            type: object
+            required: [stageId, name, probability, count, amount, weighted]
+            properties:
+              {
+                stageId: { type: string },
+                name: { type: string },
+                probability: { type: integer },
+                count: { type: integer },
+                amount: { type: number },
+                weighted: { type: number },
+              }
+        closedThisMonth:
+          type: object
+          properties:
+            won: { type: object, properties: { count: { type: integer }, amount: { type: number } } }
+            lost: { type: object, properties: { count: { type: integer }, amount: { type: number } } }
+        forecastByMonth:
+          type: array
+          items:
+            type: object
+            required: [month, amount, weighted]
+            properties:
+              month: { type: string, pattern: "^\\d{4}-\\d{2}$" }
+              amount: { type: number }
+              weighted: { type: number }
+              byOwner:
+                {
+                  type: array,
+                  items:
+                    {
+                      type: object,
+                      properties:
+                        {
+                          ownerId: { type: string },
+                          name: { type: string },
+                          amount: { type: number },
+                          weighted: { type: number },
+                        },
+                    },
+                }
+        followUps:
+          {
+            type: array,
+            items: { $ref: "#/components/schemas/FollowUpItem" },
+            description: "Due today or late, the nearest first.",
+          }
+        withoutFollowUp:
+          type: object
+          required: [count, amount, items]
+          properties:
+            {
+              count: { type: integer },
+              amount: { type: number },
+              items: { type: array, items: { $ref: "#/components/schemas/OpportunitySummary" } },
+            }
+    ReportSummary:
+      type: object
+      required: [openPipeline, weightedForecast, wonThisYear, conversionRate]
+      properties:
+        openPipeline: { type: object, properties: { amount: { type: number }, count: { type: integer } } }
+        weightedForecast:
+          { type: object, properties: { amount: { type: number }, months: { type: integer } } }
+        wonThisYear: { type: object, properties: { amount: { type: number }, count: { type: integer } } }
+        conversionRate: { type: number, minimum: 0, maximum: 1, description: "Won over closed this year." }
+        currency: { $ref: "#/components/schemas/Currency" }
+    ForecastReport:
+      type: object
+      required: [months, totalWeighted]
+      properties:
+        months:
+          type: array
+          items:
+            type: object
+            required: [month, amount, weighted]
+            properties:
+              month: { type: string, pattern: "^\\d{4}-\\d{2}$" }
+              amount: { type: number }
+              weighted: { type: number }
+              ownerId: { type: [string, "null"], description: "With `by` owner." }
+              ownerName: { type: [string, "null"] }
+        totalWeighted: { type: number }
+        currency: { $ref: "#/components/schemas/Currency" }
+    SalesReport:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [ownerId, name, wonAmountExclTax, wonCount]
+            properties:
+              {
+                ownerId: { type: string },
+                name: { type: string },
+                wonAmountExclTax: { type: number },
+                wonCount: { type: integer },
+              }
+        total:
+          { type: object, properties: { wonAmountExclTax: { type: number }, wonCount: { type: integer } } }
+        currency: { $ref: "#/components/schemas/Currency" }
+    LossReport:
+      type: object
+      required: [items, lostCount]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [reason, count, share]
+            properties:
+              {
+                reason: { type: string },
+                count: { type: integer },
+                share: { type: number, minimum: 0, maximum: 1 },
+              }
+        lostCount: { type: integer }
+    ConversionReport:
+      type: object
+      required: [stages]
+      properties:
+        stages:
+          type: array
+          items:
+            type: object
+            required: [stageId, name, entered, passed, rate]
+            properties:
+              {
+                stageId: { type: string },
+                name: { type: string },
+                entered: { type: integer },
+                passed: { type: integer },
+                rate: { type: number, minimum: 0, maximum: 1 },
+              }
+    ImportMapping:
+      type: object
+      additionalProperties: false
+      required: [columns]
+      properties:
+        remember: { type: boolean, default: false }
+        columns:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [index, target]
+            properties:
+              index: { type: integer, minimum: 0 }
+              target:
+                {
+                  type: string,
+                  description: "`account.name`, `contact.email`, `custom.essence`, `new-custom-field` or `ignore`.",
+                }
+              newField:
+                type: object
+                additionalProperties: false
+                required: [label, type]
+                properties:
+                  {
+                    label: { type: string },
+                    type: { enum: [text, number, date, list, checkbox] },
+                    object: { $ref: "#/components/schemas/CrmObject" },
+                  }
+    Import:
+      type: object
+      required: [id, type, status, fileName, rows, createdBy, createdAt]
+      properties:
+        id: { type: string }
+        type: { enum: [accounts-contacts, accounts, contacts, opportunities] }
+        status: { enum: [uploaded, mapped, checked, running, done, failed] }
+        fileName: { type: string }
+        sizeBytes: { type: integer }
+        rows: { type: integer }
+        delimiter: { type: string }
+        encoding: { type: string }
+        columns:
+          type: array
+          items:
+            type: object
+            required: [index, header, target]
+            properties:
+              index: { type: integer }
+              header: { type: string }
+              example: { type: [string, "null"] }
+              target: { type: string }
+              state: { enum: [recognized, ignored, new-custom-field, unknown] }
+              suggested: { type: boolean }
+        preview: { type: array, items: { type: object, additionalProperties: { type: string } } }
+        duplicates:
+          type: array
+          items:
+            type: object
+            required: [row, object, reason, existing, decision]
+            properties:
+              row: { type: integer }
+              object: { enum: [account, contact] }
+              reason: { enum: [same-siren, same-email, similar-name] }
+              rowLabel: { type: string }
+              existing:
+                {
+                  type: object,
+                  required: [id, urn, name],
+                  properties:
+                    {
+                      id: { type: string },
+                      urn: { $ref: "#/components/schemas/Urn" },
+                      name: { type: string },
+                      detail: { type: string },
+                    },
+                }
+              decision: { $ref: "#/components/schemas/ImportDecision" }
+        report:
+          type: [object, "null"]
+          properties:
+            created: { type: integer }
+            updated: { type: integer }
+            skipped: { type: integer }
+            errors: { type: integer }
+            rows:
+              type: array
+              items:
+                type: object
+                required: [row, object, result]
+                properties:
+                  row: { type: integer }
+                  object: { enum: [account, contact, opportunity] }
+                  result: { enum: [created, updated, skipped, error] }
+                  detail: { type: string }
+        progress: { type: [integer, "null"], description: "Rows done, while running." }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        finishedAt: { type: [string, "null"], format: date-time }
+    CustomerMatch:
+      type: object
+      required: [customerRef, name, candidates]
+      properties:
+        customerRef: { type: string }
+        name: { type: string }
+        siren: { type: [string, "null"] }
+        url: { type: string, format: uri }
+        candidates:
+          type: array
+          items:
+            type: object
+            required: [accountId, name, reason]
+            properties:
+              {
+                accountId: { type: string },
+                accountUrn: { $ref: "#/components/schemas/Urn" },
+                name: { type: string },
+                reason: { enum: [same-siren, similar-name] },
+              }
+    AdminSettings:
+      type: object
+      required: [alerts, requireFollowUp, invoicerr]
+      properties:
+        alerts:
+          type: object
+          required: [announceWon, announceLost]
+          properties:
+            announceWon: { type: boolean, default: true }
+            announceLost: { type: boolean, default: true, description: "With the loss reason." }
+            channelUrn:
+              {
+                oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+                description: "The Chat channel (`#ventes`). Null: no announcement.",
+              }
+        requireFollowUp:
+          {
+            type: boolean,
+            default: true,
+            description: "Every open opportunity has a next follow-up (CRM-029).",
+          }
+        invoicerr:
+          type: object
+          required: [createCustomer, reconcile, unpaidBanner, blockQuotesWhenUnpaid]
+          properties:
+            createCustomer:
+              {
+                enum: [on-proposal, on-win, manual],
+                default: on-proposal,
+                description: "When the customer is created in Invoicerr: when an opportunity enters the stage that makes quotes (the first with a quote button), on the win, or never by itself.",
+              }
+            reconcile: { type: boolean, default: true }
+            unpaidBanner:
+              type: object
+              required: [enabled, afterDays]
+              properties:
+                { enabled: { type: boolean }, afterDays: { type: integer, minimum: 1, default: 30 } }
+            blockQuotesWhenUnpaid: { type: boolean, default: true }
+            depositSharePercent: { type: integer, minimum: 1, maximum: 100, default: 30 }
+        inactiveReviewYears:
+          {
+            type: [integer, "null"],
+            minimum: 1,
+            description: "V2 (CRM-073): kept, unused today. 3 by default.",
+          }
+    CrmTeam:
+      type: object
+      required: [id, name, role, accountVisibility, members]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        accountVisibility: { enum: [team, organization] }
+        members:
+          {
+            type: array,
+            items: { type: object, properties: { userId: { type: string }, name: { type: string } } },
+          }
+    ReassignmentInput:
+      type: object
+      additionalProperties: false
+      required: [fromUserId, toUserId]
+      properties:
+        fromUserId: { type: string }
+        toUserId: { type: string }
+        toTeamId: { type: string }
+        include:
+          {
+            type: array,
+            items: { enum: [accounts, contacts, opportunities, leads] },
+            description: "Default all four.",
+          }
+        dryRun: { type: boolean, default: false }
+    Reassignment:
+      type: object
+      required: [id, fromUserId, toUserId, counts, at, by]
+      properties:
+        id: { type: string }
+        fromUserId: { type: string }
+        toUserId: { type: string }
+        reason: { enum: [departure, disabled, manual] }
+        counts:
+          {
+            type: object,
+            properties:
+              {
+                accounts: { type: integer },
+                contacts: { type: integer },
+                opportunities: { type: integer },
+                leads: { type: integer },
+                tasks: { type: integer },
+              },
+          }
+        at: { type: string, format: date-time }
+        by: { type: string, description: "A user id, or `system` for the automatic one at a departure." }
+        dryRun: { type: boolean }
+    Connector:
+      type: object
+      additionalProperties: false
+      required: [enabled, baseUrl]
+      properties:
+        enabled: { type: boolean }
+        baseUrl: { type: string, format: uri, description: "https only (http for localhost)." }
+        secretRef:
+          {
+            type: [string, "null"],
+            description: "URN of the Vault secret that holds Invoicerr's API key. Preferred.",
+          }
+        apiKey:
+          {
+            type: string,
+            writeOnly: true,
+            description: "A key typed here instead; stored encrypted, never returned.",
+          }
+        apiKeySet: { type: boolean, readOnly: true }
+    RegisterConnector:
+      type: object
+      additionalProperties: false
+      required: [enabled, provider]
+      properties:
+        enabled: { type: boolean }
+        provider: { enum: [fr-recherche-entreprises, custom] }
+        baseUrl: { type: [string, "null"], format: uri, description: "Required for `custom`." }
+        secretRef: { type: [string, "null"] }
+        apiKey: { type: string, writeOnly: true }
+        apiKeySet: { type: boolean, readOnly: true }
+    ConnectorTest:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        status: { type: integer }
+        message: { type: string }
+    AuditPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, at, type, actorId]
+            properties:
+              id: { type: string }
+              at: { type: string, format: date-time }
+              type:
+                {
+                  type: string,
+                  examples:
+                    [
+                      import.run,
+                      export.csv,
+                      owner.changed,
+                      record.deleted,
+                      sensitive.opened,
+                      share.changed,
+                      settings.changed,
+                      quote.override,
+                    ],
+                }
+              actorId: { type: string }
+              subject: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+              detail: { type: object, additionalProperties: true }
+        nextCursor: { type: [string, "null"] }

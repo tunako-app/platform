@@ -788,6 +788,12 @@ paths:
             schema: { type: string },
             description: "Somebody else's events as the caller may see them: busy blocks only if they have no right on the calendar.",
           }
+        - {
+            name: attendee,
+            in: query,
+            schema: { type: string, format: email },
+            description: "Only the events this address is invited to, as organizer or attendee. The CRM shows the meetings with a contact on its timeline with it (T-064): the events come from the calendars the caller may view, so a colleague's private meeting is not exposed. Combine with a wide `from` and `to`.",
+          }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 500 } }
       responses:
         "200":

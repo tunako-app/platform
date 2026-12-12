@@ -363,6 +363,96 @@ export const schemas = {
       }
     }
   },
+  "crm-opportunity-closed": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/crm-opportunity-closed.schema.json",
+    "title": "CrmOpportunityClosedData",
+    "description": "Data of app.tunako.crm.opportunity.won and .lost (one schema, `outcome` says which): an opportunity reached its final stage and the reason was given (CRM-023). The subject is the opportunity. Consumers: Chat (a card \"Opportunité gagnée\" or \"Opportunité perdue\", with the amount, the salesperson and, for a loss, the reason, in the channel the CRM administrator chose, T-020, T-121, CRM-047) and the hub (the edge to the account and to the signature request). Invoicerr is not a consumer: the CRM itself asks it for the deposit invoice when the stage says so. The amount is the opportunity's, in the currency it was entered in.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "opportunityUrn",
+      "name",
+      "outcome",
+      "amount",
+      "currency",
+      "ownerId",
+      "closedOn",
+      "refs"
+    ],
+    "properties": {
+      "opportunityUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "accountUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The account, null for an opportunity with none."
+      },
+      "name": {
+        "type": "string",
+        "description": "The opportunity's name."
+      },
+      "accountName": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The account's name, for the card."
+      },
+      "outcome": {
+        "enum": [
+          "won",
+          "lost"
+        ]
+      },
+      "amount": {
+        "type": "number",
+        "minimum": 0,
+        "description": "Amount including tax."
+      },
+      "currency": {
+        "type": "string",
+        "pattern": "^[A-Z]{3}$",
+        "description": "ISO 4217 code, `EUR`."
+      },
+      "ownerId": {
+        "type": "string",
+        "description": "The salesperson in charge."
+      },
+      "pipeline": {
+        "type": "string",
+        "description": "Name of the pipeline."
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Label of the win or loss reason chosen at the close. Null only when the administrator turned the mandatory reason off."
+      },
+      "closedOn": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "description": "The day it was closed, YYYY-MM-DD."
+      },
+      "signRequestUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The signature request that won it, when the win came from a signed quote."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
   "deleted": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://tunako.dev/events/deleted.schema.json",
@@ -394,6 +484,136 @@ export const schemas = {
           "string",
           "null"
         ]
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "docs-comment-created": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/docs-comment-created.schema.json",
+    "title": "DocsCommentCreatedData",
+    "description": "Data of app.tunako.docs.comment.created: a comment or a reply was written in a document, or a mention was sent from it. The subject is the Drive file. Consumers: the hub (one inbox item per mentioned person who may view the file, C-003). Docs publishes it from the signal the editor gives the Docs page, at most once per comment; a person without access who was mentioned gets no item until the author shares the file. The comment text is kept short on purpose: the document holds the full text.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "fileUrn",
+      "fileName",
+      "commentId",
+      "authorId",
+      "text",
+      "mentions",
+      "refs"
+    ],
+    "properties": {
+      "fileUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The Drive file."
+      },
+      "fileName": {
+        "type": "string"
+      },
+      "commentId": {
+        "type": "string",
+        "description": "Id of the comment inside the document."
+      },
+      "parentCommentId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The comment answered, null for the first of a thread."
+      },
+      "authorId": {
+        "type": "string",
+        "description": "User id."
+      },
+      "text": {
+        "type": "string",
+        "description": "Excerpt of the comment, at most 500 characters.",
+        "maxLength": 500
+      },
+      "mentions": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "User ids mentioned, `<@userId>` in the text."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "docs-document-created": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/docs-document-created.schema.json",
+    "title": "DocsDocumentCreatedData",
+    "description": "Data of app.tunako.docs.document.created: a document was made from the Docs screens (blank, from a template, or from a CRM opportunity), the file is in Drive. The subject is the Drive file. Consumers: the hub (the edge from the document to the CRM opportunity it was made from, through `refs`, so the opportunity's links panel lists it, C-012; and the search document). The CRM does not consume it: the file is in the opportunity's Drive folder, which Drive's own event already puts on the timeline. A file uploaded in Drive is not this event: Drive publishes `drive.file.created` for it.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "fileUrn",
+      "name",
+      "kind",
+      "createdBy",
+      "folderUrn",
+      "refs"
+    ],
+    "properties": {
+      "fileUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The Drive file."
+      },
+      "name": {
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "text",
+          "spreadsheet",
+          "presentation"
+        ]
+      },
+      "format": {
+        "type": "string",
+        "description": "File extension without the dot.",
+        "examples": [
+          "docx"
+        ]
+      },
+      "templateId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The template it was made from, null for a blank document."
+      },
+      "templateName": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "folderUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The Drive folder it was created in."
+      },
+      "createdBy": {
+        "type": "string",
+        "description": "User id."
+      },
+      "mergedFromUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The object whose fields filled the template (a `crm:opportunity`). Null without a merge."
       },
       "refs": {
         "$ref": "refs.schema.json"
@@ -852,6 +1072,240 @@ export const schemas = {
       }
     }
   },
+  "expenses-receipt-requested": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/expenses-receipt-requested.schema.json",
+    "title": "ExpensesReceiptRequestedData",
+    "description": "Data of app.tunako.expenses.receipt.requested: the employee has to take the photo again or send another receipt, either because the reader could not read it (`unreadable`) or because the accountant sent it back (`returned`). The subject is the expense. Consumers: Chat (a message in the employee's Tunako conversation with the link \"Reprendre la photo\", which opens the expense in Expenses, O-157, EXP-04).",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "expenseUrn",
+      "employeeId",
+      "reason",
+      "receiptFileUrn",
+      "refs"
+    ],
+    "properties": {
+      "expenseUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "employeeId": {
+        "type": "string"
+      },
+      "reason": {
+        "enum": [
+          "unreadable",
+          "returned"
+        ]
+      },
+      "note": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "What the accountant wrote, for `returned`."
+      },
+      "receiptFileUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The Drive file that is not good enough."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "expenses-report-decided": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/expenses-report-decided.schema.json",
+    "title": "ExpensesReportDecidedData",
+    "description": "Data of app.tunako.expenses.report.approved, .refused and .changes.requested (one schema, `decision` says which): the approver decided. The subject is the report. Consumers: Chat (a message to the employee in their Tunako conversation with the amount and, for an approval, the planned reimbursement date, or the reason, O-132, EXP-30). The confirmation mail with the detail (O-136, T-073) is not an event consumer: Expenses queues it itself through Mail's transactional call, with this reason and date.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "reportUrn",
+      "title",
+      "employeeId",
+      "decidedBy",
+      "decision",
+      "total",
+      "currency",
+      "refs"
+    ],
+    "properties": {
+      "reportUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "title": {
+        "type": "string"
+      },
+      "employeeId": {
+        "type": "string"
+      },
+      "decidedBy": {
+        "type": "string",
+        "description": "The approver."
+      },
+      "decision": {
+        "enum": [
+          "approved",
+          "refused",
+          "changes_requested"
+        ]
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Mandatory for `refused` and `changes_requested`, null for an approval."
+      },
+      "total": {
+        "type": "number",
+        "minimum": 0
+      },
+      "currency": {
+        "type": "string",
+        "pattern": "^[A-Z]{3}$",
+        "description": "ISO 4217 code, `EUR`."
+      },
+      "reimbursementOn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "description": "Planned reimbursement day, set by the calendar of the settings. Null unless approved."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "expenses-report-reimbursed": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/expenses-report-reimbursed.schema.json",
+    "title": "ExpensesReportReimbursedData",
+    "description": "Data of app.tunako.expenses.report.reimbursed: the accountant noted that the transfer was made (Expenses makes no payment). The subject is the report. Consumers: Chat (a message to the employee: the amount and the date, EXP-45). Only the part owed to the employee (employee advances) counts in `amount`; a report paid by the company has nothing to reimburse and is never published with this event.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "reportUrn",
+      "title",
+      "employeeId",
+      "markedBy",
+      "reimbursedOn",
+      "amount",
+      "currency",
+      "refs"
+    ],
+    "properties": {
+      "reportUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "title": {
+        "type": "string"
+      },
+      "employeeId": {
+        "type": "string"
+      },
+      "markedBy": {
+        "type": "string",
+        "description": "The accountant."
+      },
+      "reimbursedOn": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "description": "The day the transfer was made, YYYY-MM-DD."
+      },
+      "amount": {
+        "type": "number",
+        "minimum": 0
+      },
+      "currency": {
+        "type": "string",
+        "pattern": "^[A-Z]{3}$",
+        "description": "ISO 4217 code, `EUR`."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "expenses-report-submitted": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/expenses-report-submitted.schema.json",
+    "title": "ExpensesReportSubmittedData",
+    "description": "Data of app.tunako.expenses.report.submitted: an expense report was submitted (or submitted again after a complement was asked). The subject is the report. Consumers: Chat (a message to the approver in their Tunako conversation with the card of the report and two buttons Approuver and Refuser, which call the Expenses API with the approver's token, O-133, EXP-27). The approver's To do list (`GET /api/todo` of Expenses) carries the same report, so a person without Chat still sees it in Home. The amounts are the report's, nothing about a single expense or a receipt.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "reportUrn",
+      "title",
+      "employeeId",
+      "approverId",
+      "total",
+      "currency",
+      "expenseCount",
+      "period",
+      "refs"
+    ],
+    "properties": {
+      "reportUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "title": {
+        "type": "string"
+      },
+      "employeeId": {
+        "type": "string",
+        "description": "The person the report belongs to."
+      },
+      "approverId": {
+        "type": "string",
+        "description": "The person who has to decide, the manager of People unless the profile says otherwise."
+      },
+      "total": {
+        "type": "number",
+        "minimum": 0,
+        "description": "Total including tax, in the base currency."
+      },
+      "currency": {
+        "type": "string",
+        "pattern": "^[A-Z]{3}$",
+        "description": "ISO 4217 code, `EUR`."
+      },
+      "expenseCount": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "period": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}$",
+        "description": "Accounting period of the report, YYYY-MM."
+      },
+      "capExceeded": {
+        "type": "boolean",
+        "description": "A category cap was exceeded on at least one line (the reason is in the report)."
+      },
+      "rebillable": {
+        "type": "boolean",
+        "description": "At least one line is rebillable to a customer."
+      },
+      "resubmission": {
+        "type": "boolean",
+        "description": "True when it follows a refusal or a request for a complement."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
   "id-security-notice": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://tunako.dev/events/id-security-notice.schema.json",
@@ -1285,7 +1739,7 @@ export const schemas = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://tunako.dev/events/lifecycle-reported.schema.json",
     "title": "LifecycleReportedData",
-    "description": "Data of app.tunako.<app>.lifecycle.reported: an app tells People how its part of an arrival or a departure went (the onboarding and offboarding tracking board). Each app adds its own type when it implements this; `id`, `drive`, `chat`, `mail`, `notes` and `tasks` do.",
+    "description": "Data of app.tunako.<app>.lifecycle.reported: an app tells People how its part of an arrival or a departure went (the onboarding and offboarding tracking board). Each app adds its own type when it implements this; `id`, `drive`, `chat`, `mail`, `notes`, `tasks`, `crm`, `docs` and `expenses` do (crm: the sales profile exists and the portfolio of a leaver was handed over; docs: the onboarding documents were copied into the welcome folder; expenses: the expense profile exists, or the leaver's reports were settled).",
     "type": "object",
     "additionalProperties": false,
     "required": [
@@ -2429,6 +2883,314 @@ export const schemas = {
             "attachment"
           ]
         }
+      }
+    }
+  },
+  "sign-request-closed": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/sign-request-closed.schema.json",
+    "title": "SignRequestClosedData",
+    "description": "Data of app.tunako.sign.request.refused, .cancelled and .expired (one schema, `outcome` says which): a request ended without being signed by everybody. The Drive lock is released and nothing was signed or sealed. The subject is the request. Consumers: Docs (the source document is editable again, DOC-022), the CRM (a timeline entry on the opportunity, with the reason of a refusal, CRM-053), People (the contract step goes back to waiting) and Chat (the sender is told, R-117; the follow-up task a refusal asks for, R-113, is made by Sign itself with the Tasks API).",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "requestUrn",
+      "title",
+      "senderId",
+      "outcome",
+      "closedAt",
+      "refs"
+    ],
+    "properties": {
+      "requestUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "title": {
+        "type": "string"
+      },
+      "senderId": {
+        "type": "string"
+      },
+      "outcome": {
+        "enum": [
+          "refused",
+          "cancelled",
+          "expired"
+        ]
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The reason typed by the signer who refused, or by the sender who cancelled. Null for an expiry."
+      },
+      "refusedBy": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null for an external signer."
+          }
+        },
+        "description": "Who refused. Null unless `outcome` is refused."
+      },
+      "fileUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The PDF that was frozen."
+      },
+      "sourceFileUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "originUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "closedAt": {
+        "type": "string",
+        "format": "date-time",
+        "description": "When it ended."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "sign-request-completed": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/sign-request-completed.schema.json",
+    "title": "SignRequestCompletedData",
+    "description": "Data of app.tunako.sign.request.completed: the last signer signed, the PDF is sealed (PAdES) and the signed file and the proof are in Drive next to the source. The subject is the request. Consumers: the CRM (the opportunity of `originUrn` becomes Gagnée and the card of the signature is added, T-113, R-110, CRM-052), Docs (the source document shows \"Signé\" and the signed version is added to its history, C-121, DOC-034), People (the signed contract is attached to the employee's record and the step \"contrat signé\" is ticked, R-112) and Chat (a card \"Signé\" to the sender). Invoicerr is not a consumer: the CRM asks it for the deposit invoice.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "requestUrn",
+      "title",
+      "senderId",
+      "fileUrn",
+      "signedFileUrn",
+      "proofFileUrn",
+      "completedAt",
+      "signers",
+      "refs"
+    ],
+    "properties": {
+      "requestUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "title": {
+        "type": "string"
+      },
+      "senderId": {
+        "type": "string"
+      },
+      "fileUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The PDF that was frozen."
+      },
+      "signedFileUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The sealed PDF, a Drive file next to the source."
+      },
+      "proofFileUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The proof file (PDF), next to it."
+      },
+      "sourceFileUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "originUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "completedAt": {
+        "type": "string",
+        "format": "date-time",
+        "description": "When the last signature was made."
+      },
+      "signers": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "signedAt"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "userId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The ID user, null for an external signer."
+            },
+            "signedAt": {
+              "type": "string",
+              "format": "date-time",
+              "description": "When this person signed."
+            }
+          }
+        },
+        "minItems": 1
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "sign-request-sent": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/sign-request-sent.schema.json",
+    "title": "SignRequestSentData",
+    "description": "Data of app.tunako.sign.request.sent: a signature request left draft, the invitations go out and the Drive version is frozen. The subject is the request (`sign:signrequest`). Consumers: Docs (the source document shows \"signature en cours\" and takes no edit until the request is closed, DOC-022), the CRM (the quote's opportunity and account get a timeline entry \"Envoyé pour signature\" with the card of the request, CRM-051) and People (the employment contract of the record shows \"en cours de signature\", R-009). Nothing here lets a consumer sign or open the document: the right comes from OpenFGA on the request.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "requestUrn",
+      "title",
+      "senderId",
+      "fileUrn",
+      "fileVersion",
+      "signers",
+      "level",
+      "refs"
+    ],
+    "properties": {
+      "requestUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "title": {
+        "type": "string"
+      },
+      "senderId": {
+        "type": "string",
+        "description": "User id of the sender."
+      },
+      "fileUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The frozen PDF in Drive."
+      },
+      "fileVersion": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The version that is locked in Drive."
+      },
+      "sourceFileUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The file the person picked when it was not the PDF (a .docx sent from Docs): Docs freezes that one in its editor. Null when the PDF was picked."
+      },
+      "originUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The object the request is about, when another app made it: a CRM opportunity, a People employee."
+      },
+      "dueAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time",
+        "description": "When it expires. Null: no deadline."
+      },
+      "level": {
+        "enum": [
+          "simple",
+          "advanced",
+          "qualified"
+        ],
+        "description": "Signature level. Only `simple` is usable in this version."
+      },
+      "signers": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "internal",
+            "role",
+            "step"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Display name. For an external signer it is personal data of somebody who is not a user: it is here because the CRM and People show it on their own timeline, and the address, the phone and the IP are not."
+            },
+            "internal": {
+              "type": "boolean",
+              "description": "True for a user of the organization, false for an external person."
+            },
+            "userId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The ID user, null for an external signer."
+            },
+            "role": {
+              "enum": [
+                "signer",
+                "reviewer",
+                "copy"
+              ]
+            },
+            "step": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Order of the step the person is in; people in the same step sign in parallel. A copy recipient has no step of its own: 1."
+            }
+          }
+        },
+        "minItems": 1
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
       }
     }
   },
