@@ -1,7 +1,16 @@
 // An axe pass on the main screen of each app. Serious and critical violations fail the test.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
-import { type App, as, enrolLink, open, registerPasskey } from './helpers';
+import {
+  type App,
+  as,
+  createEmployee,
+  enrolLink,
+  open,
+  registerPasskey,
+  run,
+  waitForArrival,
+} from './helpers';
 
 /** The violations of the page that matter: serious or critical, with the first elements they hit. */
 async function seriousViolations(page: Page) {
@@ -11,11 +20,29 @@ async function seriousViolations(page: Page) {
     .map((v) => `${v.impact} ${v.id}: ${v.help} (${v.nodes.length}) e.g. ${v.nodes[0]?.target.join(' ')}`);
 }
 
-const screens: Array<{ app: App; path: string; ready: string }> = [
+/** Mail, Chat, Notes and Tasks show a person what was made for them at their arrival: the axe pass looks at an employee. */
+const axel = {
+  id: 'axel-axe',
+  name: 'Axel Axe',
+  email: `axel@${run.org}.test`,
+  job: 'Testeur',
+  team: 'Accessibilité',
+};
+
+const screens: Array<{ app: App; path: string; ready: string; who?: 'employee' }> = [
   { app: 'home', path: '/', ready: 'Bonjour' },
   { app: 'people', path: '/', ready: 'Annuaire' },
   { app: 'drive', path: '/', ready: 'Mon Drive' },
   { app: 'id', path: '/account/security', ready: 'Passkeys' },
+  // Phase 2: the main screen of each app, and the one a person opens next.
+  { app: 'chat', path: '/', ready: 'Conversations', who: 'employee' },
+  { app: 'chat', path: '/directory', ready: 'Annuaire des canaux', who: 'employee' },
+  { app: 'tasks', path: '/', ready: 'Mes tâches', who: 'employee' },
+  { app: 'tasks', path: '/projects', ready: 'Projets', who: 'employee' },
+  { app: 'mail', path: '/', ready: 'Réception', who: 'employee' },
+  { app: 'mail', path: '/agenda', ready: 'Calendriers', who: 'employee' },
+  { app: 'notes', path: '/', ready: 'Accueil de Notes', who: 'employee' },
+  { app: 'notes', path: '/s/-', ready: 'Espaces', who: 'employee' },
 ];
 
 test.describe('axe, serious or critical', () => {
@@ -23,12 +50,21 @@ test.describe('axe, serious or critical', () => {
     // A session of its own: the link is one more from ID's CLI, so this file does not depend on the journey.
     await as(browser, 'admin-axe', async ({ page }) => {
       await registerPasskey(page, enrolLink('admin'));
+      await open(page, 'people', '/admin/teams');
+      await page.getByLabel('Nouvelle équipe').fill(axel.team);
+      await page.getByRole('button', { name: 'Créer l’équipe' }).click();
+      await expect(page.getByText(axel.team, { exact: true }).first()).toBeVisible();
+      await createEmployee(page, { ...axel, email: axel.email });
+      await waitForArrival(page);
+    });
+    await as(browser, 'employee-axe', async ({ page }) => {
+      await registerPasskey(page, enrolLink(axel.id));
     });
   });
 
-  for (const { app, path, ready } of screens) {
-    test(`${app}: main screen`, async ({ browser }) => {
-      await as(browser, 'admin-axe', async ({ page }) => {
+  for (const { app, path, ready, who } of screens) {
+    test(`${app}${path === '/' ? '' : path}: main screen`, async ({ browser }) => {
+      await as(browser, who === 'employee' ? 'employee-axe' : 'admin-axe', async ({ page }) => {
         await open(page, app, path);
         await expect(page.getByText(ready).first()).toBeVisible();
         expect(await seriousViolations(page)).toEqual([]);

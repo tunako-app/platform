@@ -197,6 +197,137 @@ describe('hub (real Postgres, JetStream, OpenFGA, Meilisearch)', () => {
     });
   });
 
+  describe('phase 2: Notes pages, reassigned tasks and encrypted conversations', () => {
+    const SPACE = urn('notes', 'space', 's1'); // alice writes, bob reads, carol is outside
+    const PAGE = urn('notes', 'page', 'p1');
+    const NOTES_WORD = `ntw${id}`;
+    const NEW_WORD = `zebra${id.split('').reverse().join('')}`; // nothing like NOTES_WORD, whatever typo Meilisearch forgives
+    const pageEvent = (type: 'created' | 'updated', extra: Record<string, unknown> = {}) =>
+      hub.event(`app.tunako.notes.page.${type}` as never, PAGE, {
+        pageUrn: PAGE,
+        spaceUrn: SPACE,
+        title: `Compte rendu ${id}`,
+        refs: [],
+        ...(type === 'created'
+          ? { kind: 'page', authorId: 'alice' }
+          : { changed: ['content'], editorIds: ['alice'] }),
+        ...extra,
+      } as never);
+
+    beforeAll(() =>
+      hub.grant([
+        { user: 'user:alice', relation: 'owner', object: `space:${rawId(SPACE)}` },
+        { user: 'user:bob', relation: 'reader', object: `space:${rawId(SPACE)}` },
+        {
+          user: SPACE.replace(/^urn:tunako:acme:notes:space:/, 'space:'),
+          relation: 'space',
+          object: `page:${rawId(PAGE)}`,
+        },
+      ]),
+    );
+
+    it('indexes a page, keeps its text across an update that carries none, and hides it from who cannot view its space', async () => {
+      await hub.publish(pageEvent('created', { textContent: `la réunion du ${NOTES_WORD}` }));
+      await hub.drained();
+      const bob = await queries.search('bob', NOTES_WORD);
+      expect(bob).toEqual([expect.objectContaining({ urn: PAGE, app: 'notes', type: 'page' })]);
+      expect(await queries.search('carol', NOTES_WORD)).toEqual([]);
+
+      // A rename: the title changes, the text of the created event stays searchable.
+      await hub.publish(pageEvent('updated', { title: `Titre ${id} revu`, changed: ['title'] }));
+      await hub.drained();
+      expect((await queries.search('bob', NOTES_WORD)).map((h) => h.title)).toEqual([`Titre ${id} revu`]);
+      // New text replaces the old.
+      await hub.publish(pageEvent('updated', { textContent: `autre ${NEW_WORD}` }));
+      await hub.drained();
+      expect((await queries.search('bob', NEW_WORD)).map((h) => h.urn)).toEqual([PAGE]);
+      expect(await queries.search('bob', NOTES_WORD)).toEqual([]);
+    });
+
+    it('makes a mention item for each user the update names who may view the space, never the editor', async () => {
+      await hub.publish(
+        pageEvent('updated', { mentions: ['bob', 'carol', 'alice'], textContent: `autre ${NEW_WORD}` }),
+      );
+      await hub.drained();
+      expect((await queries.inbox('bob')).filter((i) => i.urn === PAGE)).toEqual([
+        expect.objectContaining({ reason: 'mention', actorId: 'alice' }),
+      ]);
+      expect((await queries.inbox('carol')).some((i) => i.urn === PAGE)).toBe(false);
+      expect((await queries.inbox('alice')).some((i) => i.urn === PAGE)).toBe(false);
+    });
+
+    it('removes a trashed page from the search and brings it back, by its title, when it is restored', async () => {
+      const trash = (type: 'trashed' | 'restored') =>
+        hub.event(`app.tunako.notes.page.${type}` as never, PAGE, {
+          pageUrn: PAGE,
+          spaceUrn: SPACE,
+          title: `Titre ${id} revu`,
+          actorId: 'alice',
+          descendants: 0,
+          refs: [],
+        } as never);
+      await hub.publish(trash('trashed'));
+      await hub.drained();
+      expect(await queries.search('bob', NEW_WORD)).toEqual([]);
+      await hub.publish(trash('restored'));
+      await hub.drained();
+      expect((await queries.search('bob', `Titre ${id} revu`)).map((h) => h.urn)).toEqual([PAGE]);
+    });
+
+    const T5 = urn('tasks', 'task', 't5');
+    const assigned = (assigneeId: string, assignedBy: string, reason: string) =>
+      hub.event('app.tunako.tasks.task.assigned', T5, {
+        taskUrn: T5,
+        title: 'Reprendre le dossier',
+        assigneeId,
+        assignedBy,
+        reason,
+        refs: [],
+      } as never);
+
+    it('makes an item for the new assignee of a task handed over, not for creation nor for a self-assignment', async () => {
+      await hub.publish(assigned('carol', 'system', 'creation'));
+      await hub.publish(assigned('bob', 'bob', 'manual'));
+      await hub.drained();
+      expect((await queries.inbox('carol')).some((i) => i.urn === T5)).toBe(false);
+      expect((await queries.inbox('bob')).some((i) => i.urn === T5)).toBe(false);
+      await hub.publish(assigned('carol', 'system', 'departure'));
+      await hub.drained();
+      expect((await queries.inbox('carol')).filter((i) => i.urn === T5)).toEqual([
+        expect.objectContaining({ reason: 'assigned', actorId: 'system', read: false }),
+      ]);
+    });
+
+    const CONV = urn('chat', 'conversation', 'c1');
+    const notified = (senderId: string, recipientIds: string[], seq: number) =>
+      hub.event('app.tunako.chat.conversation.notified', CONV, {
+        conversationUrn: CONV,
+        senderId,
+        recipientIds,
+        seq,
+        refs: [],
+      } as never);
+
+    it('makes one unread item per recipient of an encrypted message, raised again by the next one', async () => {
+      await hub.publish(notified('alice', ['bob', 'carol'], 1));
+      await hub.drained();
+      const item = async (u: string) => (await queries.inbox(u)).filter((i) => i.urn === CONV);
+      expect(await item('bob')).toEqual([
+        expect.objectContaining({ reason: 'message', actorId: 'alice', read: false }),
+      ]);
+      expect(await item('carol')).toHaveLength(1);
+      expect(await item('alice')).toEqual([]);
+
+      await queries.markInboxRead('bob');
+      expect((await item('bob'))[0].read).toBe(true);
+      // The answer is a new message for alice, and a second one for bob: one item, unread again, from carol.
+      await hub.publish(notified('carol', ['alice', 'bob'], 2));
+      await hub.drained();
+      expect(await item('bob')).toEqual([expect.objectContaining({ actorId: 'carol', read: false })]);
+      expect(await item('alice')).toHaveLength(1);
+    });
+  });
+
   describe('an app that is not enabled', () => {
     it('is dropped from search, links and inbox, and comes back when enabled', async () => {
       const all = [...hub.cfg.enabledApps];
