@@ -1,6 +1,10 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormatsModule from 'ajv-formats';
 import type { BackupReportedData } from './generated/backup-reported.js';
+import type { ChatCallEndedData } from './generated/chat-call-ended.js';
+import type { ChatChannelArchivedData } from './generated/chat-channel-archived.js';
+import type { ChatChannelCreatedData } from './generated/chat-channel-created.js';
+import type { ChatConversationNotifiedData } from './generated/chat-conversation-notified.js';
 import type { ChatMessageCreatedData } from './generated/chat-message-created.js';
 import type { DeletedData } from './generated/deleted.js';
 import type { DevicesEquipmentReturnedData } from './generated/devices-equipment-returned.js';
@@ -28,6 +32,15 @@ import type { IdUserDisabledData } from './generated/id-user-disabled.js';
 import type { IdUserEnabledData } from './generated/id-user-enabled.js';
 import type { IdUserUpdatedData } from './generated/id-user-updated.js';
 import type { LifecycleReportedData } from './generated/lifecycle-reported.js';
+import type { MailBookingCreatedData } from './generated/mail-booking-created.js';
+import type { MailEventChangedData } from './generated/mail-event-changed.js';
+import type { MailMailboxProvisionedData } from './generated/mail-mailbox-provisioned.js';
+import type { NotesCommentCreatedData } from './generated/notes-comment-created.js';
+import type { NotesPageCreatedData } from './generated/notes-page-created.js';
+import type { NotesPageTrashData } from './generated/notes-page-trash.js';
+import type { NotesPageUpdatedData } from './generated/notes-page-updated.js';
+import type { NotesSpaceCreatedData } from './generated/notes-space-created.js';
+import type { NotesSpacePermissionsChangedData } from './generated/notes-space-permissions-changed.js';
 import type { PeopleEmployeeJoinedData } from './generated/people-employee-joined.js';
 import type { PeopleEmployeeLeftData } from './generated/people-employee-left.js';
 import type { PeopleEmployeeTeamChangedData } from './generated/people-employee-team-changed.js';
@@ -38,8 +51,15 @@ import type { PeopleTeamUpdatedData } from './generated/people-team-updated.js';
 import type { PrivacyReportedData } from './generated/privacy-reported.js';
 import type { PrivacyRequestedData } from './generated/privacy-requested.js';
 import { schemas } from './generated/schemas.js';
+import type { TasksHandoverCompletedData } from './generated/tasks-handover-completed.js';
+import type { TasksProjectCreatedData } from './generated/tasks-project-created.js';
+import type { TasksProjectMembersChangedData } from './generated/tasks-project-members-changed.js';
+import type { TasksTaskAssignedData } from './generated/tasks-task-assigned.js';
 import type { TasksTaskCompletedData } from './generated/tasks-task-completed.js';
 import type { TasksTaskCreatedData } from './generated/tasks-task-created.js';
+import type { TasksTaskDueChangedData } from './generated/tasks-task-due-changed.js';
+import type { TasksTaskRemindedData } from './generated/tasks-task-reminded.js';
+import type { TasksTaskUpdatedData } from './generated/tasks-task-updated.js';
 import type { VaultRotationRequestedData } from './generated/vault-rotation-requested.js';
 import type { VaultSecretRotatedData } from './generated/vault-secret-rotated.js';
 import { parseUrn } from './urn.js';
@@ -49,6 +69,10 @@ export * from './urn.js';
 export * from './wire.js';
 export type {
   BackupReportedData,
+  ChatCallEndedData,
+  ChatChannelArchivedData,
+  ChatChannelCreatedData,
+  ChatConversationNotifiedData,
   ChatMessageCreatedData,
   DeletedData,
   DevicesEquipmentReturnedData,
@@ -76,6 +100,15 @@ export type {
   IdUserEnabledData,
   IdUserUpdatedData,
   LifecycleReportedData,
+  MailBookingCreatedData,
+  MailEventChangedData,
+  MailMailboxProvisionedData,
+  NotesCommentCreatedData,
+  NotesPageCreatedData,
+  NotesPageTrashData,
+  NotesPageUpdatedData,
+  NotesSpaceCreatedData,
+  NotesSpacePermissionsChangedData,
   PeopleEmployeeJoinedData,
   PeopleEmployeeLeftData,
   PeopleEmployeeTeamChangedData,
@@ -85,8 +118,15 @@ export type {
   PeopleTeamUpdatedData,
   PrivacyReportedData,
   PrivacyRequestedData,
+  TasksHandoverCompletedData,
+  TasksProjectCreatedData,
+  TasksProjectMembersChangedData,
+  TasksTaskAssignedData,
   TasksTaskCompletedData,
   TasksTaskCreatedData,
+  TasksTaskDueChangedData,
+  TasksTaskRemindedData,
+  TasksTaskUpdatedData,
   VaultRotationRequestedData,
   VaultSecretRotatedData,
 };
@@ -151,6 +191,33 @@ export interface EventDataByType {
   'app.tunako.id.privacy.reported': PrivacyReportedData;
   'app.tunako.people.privacy.reported': PrivacyReportedData;
   'app.tunako.drive.privacy.reported': PrivacyReportedData;
+  'app.tunako.chat.channel.created': ChatChannelCreatedData;
+  'app.tunako.chat.channel.archived': ChatChannelArchivedData;
+  'app.tunako.chat.call.ended': ChatCallEndedData;
+  'app.tunako.chat.conversation.notified': ChatConversationNotifiedData;
+  'app.tunako.chat.lifecycle.reported': LifecycleReportedData;
+  'app.tunako.mail.mailbox.provisioned': MailMailboxProvisionedData;
+  'app.tunako.mail.event.created': MailEventChangedData;
+  'app.tunako.mail.event.updated': MailEventChangedData;
+  'app.tunako.mail.event.cancelled': MailEventChangedData;
+  'app.tunako.mail.booking.created': MailBookingCreatedData;
+  'app.tunako.mail.lifecycle.reported': LifecycleReportedData;
+  'app.tunako.notes.page.created': NotesPageCreatedData;
+  'app.tunako.notes.page.updated': NotesPageUpdatedData;
+  'app.tunako.notes.page.trashed': NotesPageTrashData;
+  'app.tunako.notes.page.restored': NotesPageTrashData;
+  'app.tunako.notes.comment.created': NotesCommentCreatedData;
+  'app.tunako.notes.space.created': NotesSpaceCreatedData;
+  'app.tunako.notes.space.permissions.changed': NotesSpacePermissionsChangedData;
+  'app.tunako.notes.lifecycle.reported': LifecycleReportedData;
+  'app.tunako.tasks.task.assigned': TasksTaskAssignedData;
+  'app.tunako.tasks.task.due.changed': TasksTaskDueChangedData;
+  'app.tunako.tasks.task.updated': TasksTaskUpdatedData;
+  'app.tunako.tasks.task.reminded': TasksTaskRemindedData;
+  'app.tunako.tasks.handover.completed': TasksHandoverCompletedData;
+  'app.tunako.tasks.project.created': TasksProjectCreatedData;
+  'app.tunako.tasks.project.members.changed': TasksProjectMembersChangedData;
+  'app.tunako.tasks.lifecycle.reported': LifecycleReportedData;
 }
 export type EventType = keyof EventDataByType;
 export const EVENT_TYPES = Object.keys({
@@ -203,6 +270,33 @@ export const EVENT_TYPES = Object.keys({
   'app.tunako.id.privacy.reported': 0,
   'app.tunako.people.privacy.reported': 0,
   'app.tunako.drive.privacy.reported': 0,
+  'app.tunako.chat.channel.created': 0,
+  'app.tunako.chat.channel.archived': 0,
+  'app.tunako.chat.call.ended': 0,
+  'app.tunako.chat.conversation.notified': 0,
+  'app.tunako.chat.lifecycle.reported': 0,
+  'app.tunako.mail.mailbox.provisioned': 0,
+  'app.tunako.mail.event.created': 0,
+  'app.tunako.mail.event.updated': 0,
+  'app.tunako.mail.event.cancelled': 0,
+  'app.tunako.mail.booking.created': 0,
+  'app.tunako.mail.lifecycle.reported': 0,
+  'app.tunako.notes.page.created': 0,
+  'app.tunako.notes.page.updated': 0,
+  'app.tunako.notes.page.trashed': 0,
+  'app.tunako.notes.page.restored': 0,
+  'app.tunako.notes.comment.created': 0,
+  'app.tunako.notes.space.created': 0,
+  'app.tunako.notes.space.permissions.changed': 0,
+  'app.tunako.notes.lifecycle.reported': 0,
+  'app.tunako.tasks.task.assigned': 0,
+  'app.tunako.tasks.task.due.changed': 0,
+  'app.tunako.tasks.task.updated': 0,
+  'app.tunako.tasks.task.reminded': 0,
+  'app.tunako.tasks.handover.completed': 0,
+  'app.tunako.tasks.project.created': 0,
+  'app.tunako.tasks.project.members.changed': 0,
+  'app.tunako.tasks.lifecycle.reported': 0,
 } satisfies Record<EventType, 0>) as EventType[];
 
 /**
@@ -300,6 +394,33 @@ const DATA_SCHEMA_BY_TYPE: Record<EventType, keyof typeof schemas> = {
   'app.tunako.id.privacy.reported': 'privacy-reported',
   'app.tunako.people.privacy.reported': 'privacy-reported',
   'app.tunako.drive.privacy.reported': 'privacy-reported',
+  'app.tunako.chat.channel.created': 'chat-channel-created',
+  'app.tunako.chat.channel.archived': 'chat-channel-archived',
+  'app.tunako.chat.call.ended': 'chat-call-ended',
+  'app.tunako.chat.conversation.notified': 'chat-conversation-notified',
+  'app.tunako.chat.lifecycle.reported': 'lifecycle-reported',
+  'app.tunako.mail.mailbox.provisioned': 'mail-mailbox-provisioned',
+  'app.tunako.mail.event.created': 'mail-event-changed',
+  'app.tunako.mail.event.updated': 'mail-event-changed',
+  'app.tunako.mail.event.cancelled': 'mail-event-changed',
+  'app.tunako.mail.booking.created': 'mail-booking-created',
+  'app.tunako.mail.lifecycle.reported': 'lifecycle-reported',
+  'app.tunako.notes.page.created': 'notes-page-created',
+  'app.tunako.notes.page.updated': 'notes-page-updated',
+  'app.tunako.notes.page.trashed': 'notes-page-trash',
+  'app.tunako.notes.page.restored': 'notes-page-trash',
+  'app.tunako.notes.comment.created': 'notes-comment-created',
+  'app.tunako.notes.space.created': 'notes-space-created',
+  'app.tunako.notes.space.permissions.changed': 'notes-space-permissions-changed',
+  'app.tunako.notes.lifecycle.reported': 'lifecycle-reported',
+  'app.tunako.tasks.task.assigned': 'tasks-task-assigned',
+  'app.tunako.tasks.task.due.changed': 'tasks-task-due-changed',
+  'app.tunako.tasks.task.updated': 'tasks-task-updated',
+  'app.tunako.tasks.task.reminded': 'tasks-task-reminded',
+  'app.tunako.tasks.handover.completed': 'tasks-handover-completed',
+  'app.tunako.tasks.project.created': 'tasks-project-created',
+  'app.tunako.tasks.project.members.changed': 'tasks-project-members-changed',
+  'app.tunako.tasks.lifecycle.reported': 'lifecycle-reported',
 };
 
 const ajv = new Ajv({ allErrors: true, strict: false });

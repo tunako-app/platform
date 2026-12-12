@@ -36,10 +36,20 @@ export function formatUrn(parts: ParsedUrn): string {
   return `urn:tunako:${parts.org}:${parts.app}:${parts.type}:${parts.id}`;
 }
 
-/** The URN types the platform knows today, by app. An app may add its own; these are the shared ones. */
+/**
+ * The URN types the platform knows today, by app. An app may add its own; these are the shared ones.
+ *
+ * Only types that have an OpenFGA type of the same name are listed: the OpenFGA object of a URN is
+ * `<type>:<id>` whatever the app, so two apps cannot share a type name, and a type with no tuples cannot be
+ * checked. That is why Mail's conversation is `mailthread` (not `thread`, which is Chat's discussion about
+ * an object and has no tuples of its own), and why an end to end encrypted chat message has no URN at all:
+ * the conversation (`chat:conversation`) is the object, a ciphertext is not.
+ */
 export const URN_TYPES = {
-  chat: ['channel', 'message'],
-  tasks: ['task'],
+  chat: ['channel', 'message', 'conversation', 'call'],
+  mail: ['mailbox', 'mailthread', 'calendar', 'event', 'addressbook'],
+  notes: ['space', 'page'],
+  tasks: ['task', 'project'],
   drive: ['file', 'folder', 'backup'],
   id: ['user', 'team'],
   people: ['employee', 'team', 'leave'],
@@ -72,8 +82,20 @@ const PRETTY_PATHS: Record<string, Array<[RegExp, string]>> = {
   chat: [
     [/^\/channels\/([A-Za-z0-9_-]+)\/?$/, 'channel'],
     [/^\/messages\/([A-Za-z0-9_-]+)\/?$/, 'message'],
+    [/^\/conversations\/([A-Za-z0-9_-]+)\/?$/, 'conversation'],
   ],
-  tasks: [[/^\/tasks\/([A-Za-z0-9_-]+)\/?$/, 'task']],
+  mail: [
+    [/^\/threads\/([A-Za-z0-9_-]+)\/?$/, 'mailthread'],
+    [/^\/events\/([A-Za-z0-9_-]+)\/?$/, 'event'],
+  ],
+  notes: [
+    [/^\/pages\/([A-Za-z0-9_-]+)\/?$/, 'page'],
+    [/^\/spaces\/([A-Za-z0-9_-]+)\/?$/, 'space'],
+  ],
+  tasks: [
+    [/^\/tasks\/([A-Za-z0-9_-]+)\/?$/, 'task'],
+    [/^\/projects\/([A-Za-z0-9_-]+)\/?$/, 'project'],
+  ],
   drive: [[/^\/files\/([A-Za-z0-9_-]+)\/?$/, 'file']],
 };
 

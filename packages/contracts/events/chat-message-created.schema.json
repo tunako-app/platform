@@ -2,15 +2,25 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tunako.dev/events/chat-message-created.schema.json",
   "title": "ChatMessageCreatedData",
-  "description": "Data of app.tunako.chat.message.created.",
+  "description": "Data of app.tunako.chat.message.created. Published for a message of a CHANNEL only (public, private, or a thread reply in one), whose text the server stores and reads. A direct message or a group is end to end encrypted: it never produces this event, and nothing about its content appears in any event (see `chat-conversation-notified`). Consumers: the hub (search, links, an inbox item per mention) and Tasks (a task comment is a message of the thread about the task, TSK-24).",
   "type": "object",
   "additionalProperties": false,
   "required": ["messageUrn", "channelUrn", "authorId", "text", "refs"],
   "properties": {
-    "messageUrn": { "type": "string", "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$" },
-    "channelUrn": { "type": "string", "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$" },
-    "authorId": { "type": "string" },
-    "text": { "type": "string" },
+    "messageUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "channelUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "authorId": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
     "threadOf": {
       "type": "string",
       "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
@@ -18,9 +28,25 @@
     },
     "mentions": {
       "type": "array",
-      "items": { "type": "string" },
+      "items": {
+        "type": "string"
+      },
       "description": "Ids of the users mentioned with <@id> in the text. Optional so events published before it existed stay valid; a consumer treats absent as empty."
     },
-    "refs": { "$ref": "refs.schema.json" }
+    "refs": {
+      "$ref": "refs.schema.json"
+    },
+    "attachments": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "description": "Drive files attached to the message (the message keeps only the reference, T-002)."
+    },
+    "everyone": {
+      "type": "boolean",
+      "description": "The text uses @canal: the hub makes an item for every member of the channel with notifications on mentions."
+    }
   }
 }

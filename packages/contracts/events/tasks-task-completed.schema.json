@@ -2,15 +2,44 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tunako.dev/events/tasks-task-completed.schema.json",
   "title": "TasksTaskCompletedData",
-  "description": "Data of app.tunako.tasks.task.completed.",
+  "description": "Data of app.tunako.tasks.task.completed. Consumers: Chat (a \"done\" line under the source message, and the green tick on it in V2, TSK-56), the hub (search state), CRM and Invoicerr (the linked opportunity or invoice task, O-017, via `sourceUrn`) and Mail (the due-date event is marked done). Reopening a task is `tasks.task.updated` with status todo. Fields added in phase 2 are optional.",
   "type": "object",
   "additionalProperties": false,
   "required": ["taskUrn", "title", "completedBy", "refs"],
   "properties": {
-    "taskUrn": { "type": "string", "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$" },
-    "title": { "type": "string" },
-    "completedBy": { "type": "string" },
-    "sourceUrn": { "type": "string", "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$" },
-    "refs": { "$ref": "refs.schema.json" }
+    "taskUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "completedBy": {
+      "type": "string"
+    },
+    "sourceUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    },
+    "assigneeId": {
+      "type": ["string", "null"]
+    },
+    "projectUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "dueOn": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "The due date the task had, YYYY-MM-DD."
+    },
+    "nextOccurrenceUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The next occurrence a recurring task created on completion."
+    }
   }
 }

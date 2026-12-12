@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/notes-space-permissions-changed.schema.json",
+  "title": "NotesSpacePermissionsChangedData",
+  "description": "Data of app.tunako.notes.space.permissions.changed: the rights of a space, or its restricted flag, changed. Consumer: Home (audit journal, \"Droits modifiés\"). `grants` is the whole list after the change and `previousGrants` the list before, so the journal can show who gained what without asking Notes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["spaceUrn", "restricted", "grants", "previousGrants", "refs"],
+  "properties": {
+    "spaceUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "restricted": {
+      "type": "boolean"
+    },
+    "grants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["subjectType", "subjectId", "role"],
+        "properties": {
+          "subjectType": {
+            "enum": ["user", "team", "organization"]
+          },
+          "subjectId": {
+            "type": "string",
+            "description": "A user id, an ID group id, or the organization slug."
+          },
+          "role": {
+            "enum": ["reader", "commenter", "editor", "admin"]
+          }
+        }
+      }
+    },
+    "previousGrants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["subjectType", "subjectId", "role"],
+        "properties": {
+          "subjectType": {
+            "enum": ["user", "team", "organization"]
+          },
+          "subjectId": {
+            "type": "string",
+            "description": "A user id, an ID group id, or the organization slug."
+          },
+          "role": {
+            "enum": ["reader", "commenter", "editor", "admin"]
+          }
+        }
+      }
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

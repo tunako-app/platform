@@ -59,7 +59,7 @@ export const APPS: Record<AppId, AppEntry> = {
     name: 'Mail',
     family: 'talk',
     requires: ['drive'],
-    uses: ['crm', 'people', 'chat', 'expenses', 'ai'],
+    uses: ['crm', 'people', 'chat', 'expenses', 'ai', 'tasks'],
   },
   crm: { name: 'CRM', family: 'talk', requires: [], uses: ['chat', 'mail', 'tasks', 'ai', 'docs', 'sign'] },
   ai: { name: 'AI', family: 'talk', requires: [], uses: ['drive', 'docs'] },
@@ -71,7 +71,12 @@ export const APPS: Record<AppId, AppEntry> = {
     requires: ['drive'],
     uses: ['chat', 'crm', 'sign', 'ai', 'people', 'mail'],
   },
-  notes: { name: 'Notes', family: 'create', requires: [], uses: ['drive', 'chat', 'ai', 'tasks', 'people'] },
+  notes: {
+    name: 'Notes',
+    family: 'create',
+    requires: [],
+    uses: ['drive', 'chat', 'ai', 'tasks', 'people', 'mail'],
+  },
   drive: {
     name: 'Drive',
     family: 'create',

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/tasks-task-due-changed.schema.json",
+  "title": "TasksTaskDueChangedData",
+  "description": "Data of app.tunako.tasks.task.due.changed: the due date or time of a task changed (set, moved or cleared). Consumers: Mail (the all-day event of the assignee follows, O-011 and T-060) and Chat (a channel linked to the task's project announces the new date, T-054).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["taskUrn", "title", "assigneeId", "previousDueOn", "dueOn", "changedBy", "refs"],
+  "properties": {
+    "taskUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "assigneeId": {
+      "type": ["string", "null"],
+      "description": "Null when the task has no assignee."
+    },
+    "projectUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "previousDueOn": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "Before the change, null when there was none. A calendar day, YYYY-MM-DD, no time zone."
+    },
+    "dueOn": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "After the change, null when cleared. A calendar day, YYYY-MM-DD, no time zone."
+    },
+    "dueTime": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{2}:\\d{2}$",
+      "description": "Time of day HH:mm in the organization time zone, null for a date without a time."
+    },
+    "changedBy": {
+      "type": "string"
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

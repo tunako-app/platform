@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/mail-mailbox-provisioned.schema.json",
+  "title": "MailMailboxProvisionedData",
+  "description": "Data of app.tunako.mail.mailbox.provisioned: Mail created (or changed the addresses of) a mailbox in the mail server. Consumers: ID (declares the address and its aliases on the user, T-081) and the hub (links the user to the mailbox object). Published again with a new event id when an alias is added or removed. A shared mailbox has no `userId`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["mailboxUrn", "kind", "address", "aliases", "refs"],
+  "properties": {
+    "mailboxUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "kind": {
+      "enum": ["personal", "shared"]
+    },
+    "userId": {
+      "type": ["string", "null"],
+      "description": "The owner of a personal mailbox. Null for a shared mailbox."
+    },
+    "employeeUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The People record the mailbox was provisioned for (arrival). Null for a shared mailbox or a mailbox made by hand."
+    },
+    "address": {
+      "type": "string",
+      "description": "The primary address, prenom.nom@domain."
+    },
+    "aliases": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Other addresses that deliver into this mailbox (not the lists, which have several recipients)."
+    },
+    "quotaBytes": {
+      "type": "integer",
+      "description": "The size limit in bytes. 25 GB unless the admin changed it.",
+      "minimum": 0
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

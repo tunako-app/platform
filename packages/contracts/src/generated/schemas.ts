@@ -52,11 +52,264 @@ export const schemas = {
       }
     }
   },
+  "chat-call-ended": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/chat-call-ended.schema.json",
+    "title": "ChatCallEndedData",
+    "description": "Data of app.tunako.chat.call.ended: a call ended (the last participant left, or the host ended it, or the 24 h guest limit ran out). Chat posts the summary message in the channel by itself (T-015), so the event is for the apps that attach something to a call: Drive (V2: the recording file is stored next to the channel files), Notes (V2: the transcript becomes a meeting page, C-069), the CRM (V2: call sheet, T-053). It names who was in the call and for how long, never anything that was said. The same event is published for a call started from a conversation (direct message or group); its media is encrypted in transit, not end to end, and the event carries no text.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "callUrn",
+      "startedBy",
+      "startedAt",
+      "endedAt",
+      "durationSeconds",
+      "participants",
+      "refs"
+    ],
+    "properties": {
+      "callUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "channelUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The channel the call was started in. Null for a call from a conversation, an event or an ad hoc room."
+      },
+      "conversationUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The direct message or group the call was started in, else null."
+      },
+      "eventUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The Mail calendar event the room was created for (T-016), else null."
+      },
+      "startedBy": {
+        "type": "string",
+        "description": "User id of the person who started the call."
+      },
+      "startedAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "endedAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "durationSeconds": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "participants": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "userId",
+            "name",
+            "guest"
+          ],
+          "properties": {
+            "userId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Null for an external guest."
+            },
+            "name": {
+              "type": "string",
+              "description": "The name shown in the call."
+            },
+            "guest": {
+              "type": "boolean"
+            }
+          }
+        },
+        "description": "Everyone who joined at least once."
+      },
+      "recordingFileUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The Drive file holding the recording. Always null until recording ships (V2, with the explicit approval of every participant)."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "chat-channel-archived": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/chat-channel-archived.schema.json",
+    "title": "ChatChannelArchivedData",
+    "description": "Data of app.tunako.chat.channel.archived: a channel became read only (`deleted` false) or was deleted (`deleted` true, T-046). Consumers: Drive (archives the channel folder `driveFolderUrn` read only and removes it for good after `retainFilesDays`; the cards of its files keep working until then), Tasks (a project whose `chatChannelUrn` is this channel shows the link as archived). When a deleted channel is finally purged, Chat publishes the open `app.tunako.chat.channel.deleted`.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "channelUrn",
+      "name",
+      "deleted",
+      "archivedBy",
+      "refs"
+    ],
+    "properties": {
+      "channelUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "name": {
+        "type": "string"
+      },
+      "deleted": {
+        "type": "boolean",
+        "description": "False: archived and still readable. True: deleted, messages gone from the interface."
+      },
+      "archivedBy": {
+        "type": "string",
+        "description": "User id of whoever archived or deleted it, or `system`."
+      },
+      "driveFolderUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The channel folder in Drive, null when there was none."
+      },
+      "retainFilesDays": {
+        "type": "integer",
+        "description": "How long Drive keeps the folder before removing it for good. 90 for a deleted channel (T-046), 0 for a plain archive (the folder stays).",
+        "minimum": 0
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "chat-channel-created": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/chat-channel-created.schema.json",
+    "title": "ChatChannelCreatedData",
+    "description": "Data of app.tunako.chat.channel.created. Consumers: the hub (indexes the channel name for the unified search, and makes the object appear in the audit journal of Home). A conversation (direct message or group) is never announced: it has no name, and who talks to whom is not a fact the platform needs.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "channelUrn",
+      "name",
+      "visibility",
+      "createdBy",
+      "refs"
+    ],
+    "properties": {
+      "channelUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "name": {
+        "type": "string"
+      },
+      "description": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The one-line purpose shown in the channel directory."
+      },
+      "visibility": {
+        "enum": [
+          "public",
+          "private"
+        ],
+        "description": "A private channel is visible to its members only."
+      },
+      "createdBy": {
+        "type": "string",
+        "description": "User id of the creator, who becomes the channel owner."
+      },
+      "driveFolderUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The Drive folder Chat created for the files of the channel. Null when Drive is not enabled."
+      },
+      "linkedProjectUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The Tasks project this channel announces tasks for. Null when none."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "chat-conversation-notified": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/chat-conversation-notified.schema.json",
+    "title": "ChatConversationNotifiedData",
+    "description": "Data of app.tunako.chat.conversation.notified: a new message reached a direct message or group (end to end encrypted). It carries NO content and no message URN, by design: the server never sees the plaintext, and an encrypted message has no object that can be cited. Consumer: the hub, which makes an unread item for each recipient (\"Nouveau message chiffré\", T-049) and wakes the push channel. The sender id and the conversation are what the platform already knows (it routes the ciphertext).",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "conversationUrn",
+      "senderId",
+      "recipientIds",
+      "seq",
+      "refs"
+    ],
+    "properties": {
+      "conversationUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "senderId": {
+        "type": "string"
+      },
+      "recipientIds": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The other participants, never the sender.",
+        "minItems": 1,
+        "maxItems": 7
+      },
+      "seq": {
+        "type": "integer",
+        "description": "The server sequence number of the message in the conversation.",
+        "minimum": 1
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
   "chat-message-created": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://tunako.dev/events/chat-message-created.schema.json",
     "title": "ChatMessageCreatedData",
-    "description": "Data of app.tunako.chat.message.created.",
+    "description": "Data of app.tunako.chat.message.created. Published for a message of a CHANNEL only (public, private, or a thread reply in one), whose text the server stores and reads. A direct message or a group is end to end encrypted: it never produces this event, and nothing about its content appears in any event (see `chat-conversation-notified`). Consumers: the hub (search, links, an inbox item per mention) and Tasks (a task comment is a message of the thread about the task, TSK-24).",
     "type": "object",
     "additionalProperties": false,
     "required": [
@@ -95,6 +348,18 @@ export const schemas = {
       },
       "refs": {
         "$ref": "refs.schema.json"
+      },
+      "attachments": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+        },
+        "description": "Drive files attached to the message (the message keeps only the reference, T-002)."
+      },
+      "everyone": {
+        "type": "boolean",
+        "description": "The text uses @canal: the hub makes an item for every member of the channel with notifications on mentions."
       }
     }
   },
@@ -1020,7 +1285,7 @@ export const schemas = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://tunako.dev/events/lifecycle-reported.schema.json",
     "title": "LifecycleReportedData",
-    "description": "Data of app.tunako.<app>.lifecycle.reported: an app tells People how its part of an arrival or a departure went (the onboarding and offboarding tracking board). Each app adds its own type when it implements this; today `id` and `drive`.",
+    "description": "Data of app.tunako.<app>.lifecycle.reported: an app tells People how its part of an arrival or a departure went (the onboarding and offboarding tracking board). Each app adds its own type when it implements this; `id`, `drive`, `chat`, `mail`, `notes` and `tasks` do.",
     "type": "object",
     "additionalProperties": false,
     "required": [
@@ -1060,7 +1325,595 @@ export const schemas = {
           "type": "string",
           "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
         },
-        "description": "What the app made for the person, by name: `personalSpace` and `welcomeFolder` and `hrFolder` for Drive. People keeps them on the record."
+        "description": "What the app made for the person, by name: `personalSpace`, `welcomeFolder` and `hrFolder` for Drive; `mailbox` for Mail; `personalSpace` for Notes; `arrivalProject` for Tasks. People keeps them on the record."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "mail-booking-created": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/mail-booking-created.schema.json",
+    "title": "MailBookingCreatedData",
+    "description": "Data of app.tunako.mail.booking.created: a client booked a slot on a public booking page (T-086). The subject is the calendar event Mail created for the host. Consumers: the CRM (adds the contact when the address is unknown and puts the appointment on its timeline) and the hub (an inbox item for the host). The guest name and address are personal data of somebody who is not a user: they are in the event because the CRM cannot create the contact without them, and the CRM must treat them as it treats any other contact.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "eventUrn",
+      "bookingPageId",
+      "bookingPageName",
+      "hostId",
+      "start",
+      "end",
+      "guestName",
+      "guestEmail",
+      "refs"
+    ],
+    "properties": {
+      "eventUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "bookingPageId": {
+        "type": "string"
+      },
+      "bookingPageName": {
+        "type": "string",
+        "description": "The type of appointment, \"Premier rendez-vous\"."
+      },
+      "hostId": {
+        "type": "string",
+        "description": "The user whose calendar got the event."
+      },
+      "start": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "end": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "timezone": {
+        "type": "string",
+        "description": "IANA time zone of the host, in which the page showed its slots."
+      },
+      "guestName": {
+        "type": "string"
+      },
+      "guestEmail": {
+        "type": "string"
+      },
+      "createCrmContact": {
+        "type": "boolean",
+        "description": "The page asks the CRM to create the contact when the address is unknown (an option of the page)."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "mail-event-changed": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/mail-event-changed.schema.json",
+    "title": "MailEventChangedData",
+    "description": "Data of app.tunako.mail.event.created, .updated and .cancelled: a calendar event that a person created or changed. Consumers: Notes (the meeting note made from the event, C-046, follows its title, time and invitees, and shows \"cancelled\") and Chat (the call room attached to the event, T-016, follows its time and is closed when the event is cancelled). The all-day events Mail writes for task due dates (O-011) and the absences it writes from leave are NOT published: Mail makes them from other apps' events, and publishing them would loop. Free/busy is never in an event.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "eventUrn",
+      "calendarUrn",
+      "title",
+      "start",
+      "end",
+      "allDay",
+      "organizerId",
+      "attendeeUserIds",
+      "refs"
+    ],
+    "properties": {
+      "eventUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "calendarUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "title": {
+        "type": "string"
+      },
+      "start": {
+        "type": "string",
+        "description": "Start. A date-time for a timed event, a plain date (YYYY-MM-DD) for an all-day one."
+      },
+      "end": {
+        "type": "string",
+        "description": "End, same form as `start` (exclusive for an all-day event, as in iCalendar)."
+      },
+      "allDay": {
+        "type": "boolean"
+      },
+      "timezone": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "IANA time zone the event was written in, `Europe/Paris`. Null for an all-day event."
+      },
+      "organizerId": {
+        "type": "string",
+        "description": "User id of the organizer."
+      },
+      "attendeeUserIds": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The invitees that are Tunako users. External invitees are not listed (their addresses stay in Mail)."
+      },
+      "externalAttendees": {
+        "type": "integer",
+        "description": "How many invitees are outside the organization.",
+        "minimum": 0
+      },
+      "callUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The Chat call room attached to the event, else null."
+      },
+      "kind": {
+        "enum": [
+          "event",
+          "booking"
+        ],
+        "description": "booking = made by a client from a booking page."
+      },
+      "changed": {
+        "type": "array",
+        "items": {
+          "enum": [
+            "title",
+            "time",
+            "attendees",
+            "call",
+            "location",
+            "description",
+            "recurrence"
+          ]
+        },
+        "description": "What changed, on `.updated`. Absent on `.created` and `.cancelled`."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "mail-mailbox-provisioned": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/mail-mailbox-provisioned.schema.json",
+    "title": "MailMailboxProvisionedData",
+    "description": "Data of app.tunako.mail.mailbox.provisioned: Mail created (or changed the addresses of) a mailbox in the mail server. Consumers: ID (declares the address and its aliases on the user, T-081) and the hub (links the user to the mailbox object). Published again with a new event id when an alias is added or removed. A shared mailbox has no `userId`.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "mailboxUrn",
+      "kind",
+      "address",
+      "aliases",
+      "refs"
+    ],
+    "properties": {
+      "mailboxUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "kind": {
+        "enum": [
+          "personal",
+          "shared"
+        ]
+      },
+      "userId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The owner of a personal mailbox. Null for a shared mailbox."
+      },
+      "employeeUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The People record the mailbox was provisioned for (arrival). Null for a shared mailbox or a mailbox made by hand."
+      },
+      "address": {
+        "type": "string",
+        "description": "The primary address, prenom.nom@domain."
+      },
+      "aliases": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Other addresses that deliver into this mailbox (not the lists, which have several recipients)."
+      },
+      "quotaBytes": {
+        "type": "integer",
+        "description": "The size limit in bytes. 25 GB unless the admin changed it.",
+        "minimum": 0
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "notes-comment-created": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/notes-comment-created.schema.json",
+    "title": "NotesCommentCreatedData",
+    "description": "Data of app.tunako.notes.comment.created. The subject is the page. Consumer: the hub (an inbox item for every user in `mentions`, and for the author of the comment this one answers). The text is a comment on a page the mentioned person may read; the hub checks the page `viewer` relation before it shows the item.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "pageUrn",
+      "commentId",
+      "authorId",
+      "text",
+      "mentions",
+      "refs"
+    ],
+    "properties": {
+      "pageUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "commentId": {
+        "type": "string"
+      },
+      "parentCommentId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The first comment of the thread this one answers, null for a new thread."
+      },
+      "authorId": {
+        "type": "string"
+      },
+      "text": {
+        "type": "string",
+        "maxLength": 4000
+      },
+      "mentions": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "User ids written <@id> in the text."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "notes-page-created": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/notes-page-created.schema.json",
+    "title": "NotesPageCreatedData",
+    "description": "Data of app.tunako.notes.page.created. Consumers: the hub (search index: title and the start of the text, filtered at query time by the page `viewer` relation, so a restricted space stays invisible, R-075) and Home. `textContent` is the Markdown of the page cut at 8192 characters.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "pageUrn",
+      "spaceUrn",
+      "title",
+      "kind",
+      "authorId",
+      "refs"
+    ],
+    "properties": {
+      "pageUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "spaceUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "parentUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The parent page, null at the root of the space."
+      },
+      "title": {
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "page",
+          "meeting",
+          "quick"
+        ],
+        "description": "meeting = a meeting note, quick = a quick capture in \"Mes notes\"."
+      },
+      "authorId": {
+        "type": "string"
+      },
+      "eventUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The Mail calendar event a meeting note was made from, else null."
+      },
+      "textContent": {
+        "type": "string",
+        "description": "The Markdown, first 8192 characters, for search indexing.",
+        "maxLength": 8192
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "notes-page-trash": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/notes-page-trash.schema.json",
+    "title": "NotesPageTrashData",
+    "description": "Data of app.tunako.notes.page.trashed and .restored. A trashed page and its sub-pages leave the search and the backlinks, the cards elsewhere turn into \"page deleted\" with a restore link (C-126 style) and come back on restore. Emptying the trash for good (30 days, or the admin setting) is the open `app.tunako.notes.page.deleted` event. Consumer: the hub (removes or restores the search document).",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "pageUrn",
+      "spaceUrn",
+      "title",
+      "actorId",
+      "refs"
+    ],
+    "properties": {
+      "pageUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "spaceUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "title": {
+        "type": "string"
+      },
+      "actorId": {
+        "type": "string"
+      },
+      "descendants": {
+        "type": "integer",
+        "description": "How many sub-pages went with it.",
+        "minimum": 0
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "notes-page-updated": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/notes-page-updated.schema.json",
+    "title": "NotesPageUpdatedData",
+    "description": "Data of app.tunako.notes.page.updated. Published at most once a minute per page, after the last edit of a collaborative session, so a session of typing is one event, not one per keystroke. Consumer: the hub (search index, and an inbox item for every user in `mentions`, C-040). A checkbox ticked on a line that carries a task URN is not carried by this event: Notes sets the status of the task through the API of Tasks with the token of the editor (C-039). `mentions` lists only the people mentioned since the previous event, so nobody is notified twice for the same `<@id>`.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "pageUrn",
+      "spaceUrn",
+      "title",
+      "changed",
+      "editorIds",
+      "refs"
+    ],
+    "properties": {
+      "pageUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "spaceUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "title": {
+        "type": "string"
+      },
+      "changed": {
+        "type": "array",
+        "items": {
+          "enum": [
+            "title",
+            "content",
+            "parent",
+            "space",
+            "owner"
+          ]
+        },
+        "minItems": 1
+      },
+      "editorIds": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Who edited since the previous event."
+      },
+      "version": {
+        "type": "integer",
+        "description": "The version number the edit produced (see the versions endpoints).",
+        "minimum": 1
+      },
+      "mentions": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "User ids newly mentioned with <@id>. Absent means none."
+      },
+      "textContent": {
+        "type": "string",
+        "description": "The Markdown, first 8192 characters, for search indexing. Absent when only the position changed.",
+        "maxLength": 8192
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "notes-space-created": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/notes-space-created.schema.json",
+    "title": "NotesSpaceCreatedData",
+    "description": "Data of app.tunako.notes.space.created: a space exists (a team space when its group is created, the company space at install, a personal space on arrival, or one made by hand). Consumer: Home (audit journal, \"Espace créé\").",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "spaceUrn",
+      "name",
+      "kind",
+      "restricted",
+      "refs"
+    ],
+    "properties": {
+      "spaceUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "name": {
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "team",
+          "company",
+          "personal"
+        ]
+      },
+      "restricted": {
+        "type": "boolean",
+        "description": "Invisible to people outside the groups that were given a right."
+      },
+      "ownerId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The owner. Null for a team space whose owner is not chosen yet."
+      },
+      "teamUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The ID group of a team space."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "notes-space-permissions-changed": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/notes-space-permissions-changed.schema.json",
+    "title": "NotesSpacePermissionsChangedData",
+    "description": "Data of app.tunako.notes.space.permissions.changed: the rights of a space, or its restricted flag, changed. Consumer: Home (audit journal, \"Droits modifiés\"). `grants` is the whole list after the change and `previousGrants` the list before, so the journal can show who gained what without asking Notes.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "spaceUrn",
+      "restricted",
+      "grants",
+      "previousGrants",
+      "refs"
+    ],
+    "properties": {
+      "spaceUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "restricted": {
+        "type": "boolean"
+      },
+      "grants": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "subjectType",
+            "subjectId",
+            "role"
+          ],
+          "properties": {
+            "subjectType": {
+              "enum": [
+                "user",
+                "team",
+                "organization"
+              ]
+            },
+            "subjectId": {
+              "type": "string",
+              "description": "A user id, an ID group id, or the organization slug."
+            },
+            "role": {
+              "enum": [
+                "reader",
+                "commenter",
+                "editor",
+                "admin"
+              ]
+            }
+          }
+        }
+      },
+      "previousGrants": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "subjectType",
+            "subjectId",
+            "role"
+          ],
+          "properties": {
+            "subjectType": {
+              "enum": [
+                "user",
+                "team",
+                "organization"
+              ]
+            },
+            "subjectId": {
+              "type": "string",
+              "description": "A user id, an ID group id, or the organization slug."
+            },
+            "role": {
+              "enum": [
+                "reader",
+                "commenter",
+                "editor",
+                "admin"
+              ]
+            }
+          }
+        }
       },
       "refs": {
         "$ref": "refs.schema.json"
@@ -1579,11 +2432,328 @@ export const schemas = {
       }
     }
   },
+  "tasks-handover-completed": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/tasks-handover-completed.schema.json",
+    "title": "TasksHandoverCompletedData",
+    "description": "Data of app.tunako.tasks.handover.completed: the open tasks of somebody were handed to somebody else, because they left (O-040, R-021), their account was disabled (O-042) or an admin did it by hand. One event per handover, with the list, so the new owner gets one message and not one per task (every task also has its own `tasks.task.assigned` with the same `reason`, for Mail). Consumers: Chat (a message with the list to `toUserId`, the manager) and the hub (inbox). `tasks` is cut at 200 items; `count` is the real number.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "fromUserId",
+      "toUserId",
+      "reason",
+      "count",
+      "tasks",
+      "refs"
+    ],
+    "properties": {
+      "fromUserId": {
+        "type": "string"
+      },
+      "toUserId": {
+        "type": "string"
+      },
+      "reason": {
+        "enum": [
+          "departure",
+          "disabled",
+          "admin"
+        ]
+      },
+      "count": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "tasks": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "taskUrn",
+            "title",
+            "projectUrn",
+            "dueOn"
+          ],
+          "properties": {
+            "taskUrn": {
+              "type": "string",
+              "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+            },
+            "title": {
+              "type": "string"
+            },
+            "projectUrn": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+            },
+            "dueOn": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Due date, null when none. A calendar day, YYYY-MM-DD, no time zone."
+            }
+          }
+        },
+        "maxItems": 200
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "tasks-project-created": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/tasks-project-created.schema.json",
+    "title": "TasksProjectCreatedData",
+    "description": "Data of app.tunako.tasks.project.created. Consumers: Home (audit journal \"création\", P-132), the hub (search index) and Notes (an arrival project, `purpose` arrival, becomes the \"Bienvenue\" checklist page of the company space, which displays and ticks the tasks of the project, NOT-042). A personal list is never published: it is private to its owner.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "projectUrn",
+      "name",
+      "kind",
+      "ownerId",
+      "refs"
+    ],
+    "properties": {
+      "projectUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "name": {
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "project",
+          "team"
+        ],
+        "description": "project = a board with sections; team = a shared list with no board (TSK-03)."
+      },
+      "ownerId": {
+        "type": "string"
+      },
+      "templateId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The template it was made from, else null."
+      },
+      "driveFolderUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The Drive folder made with the project (TSK-07)."
+      },
+      "chatChannelUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The Chat channel made with the project (TSK-08)."
+      },
+      "sourceUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The object the project was made for: the People employee record of an arrival or a departure checklist."
+      },
+      "purpose": {
+        "enum": [
+          "arrival",
+          "departure",
+          null
+        ],
+        "description": "arrival or departure for the checklist projects People asks for (R-004, O-038). Null for any other project."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "tasks-project-members-changed": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/tasks-project-members-changed.schema.json",
+    "title": "TasksProjectMembersChangedData",
+    "description": "Data of app.tunako.tasks.project.members.changed: who may see or edit a project changed (a person or an ID group added, removed or given another role). Consumer: Home (audit journal \"changement de droits\"). The rights themselves are OpenFGA tuples written by Tasks; this event is the trace, not the source of truth.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "projectUrn",
+      "grants",
+      "previousGrants",
+      "refs"
+    ],
+    "properties": {
+      "projectUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "grants": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "subjectType",
+            "subjectId",
+            "role"
+          ],
+          "properties": {
+            "subjectType": {
+              "enum": [
+                "user",
+                "team",
+                "organization"
+              ]
+            },
+            "subjectId": {
+              "type": "string",
+              "description": "A user id, an ID group id, or the organization slug."
+            },
+            "role": {
+              "enum": [
+                "owner",
+                "editor",
+                "reader"
+              ]
+            }
+          }
+        }
+      },
+      "previousGrants": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "subjectType",
+            "subjectId",
+            "role"
+          ],
+          "properties": {
+            "subjectType": {
+              "enum": [
+                "user",
+                "team",
+                "organization"
+              ]
+            },
+            "subjectId": {
+              "type": "string",
+              "description": "A user id, an ID group id, or the organization slug."
+            },
+            "role": {
+              "enum": [
+                "owner",
+                "editor",
+                "reader"
+              ]
+            }
+          }
+        }
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "tasks-task-assigned": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/tasks-task-assigned.schema.json",
+    "title": "TasksTaskAssignedData",
+    "description": "Data of app.tunako.tasks.task.assigned: the assignee of a task was set or changed, creation included (`reason` creation). Consumers: Chat (a message in the assignee's \"Tunako\" conversation with the task card and a \"Marquer comme fait\" button, O-003), Mail (the due date appears in the new assignee's calendar and leaves the previous one, O-011), the hub (inbox item and the tile badge, O-035). The hub already makes an item from `task.created`: it ignores `reason` creation.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "taskUrn",
+      "title",
+      "assigneeId",
+      "assignedBy",
+      "reason",
+      "refs"
+    ],
+    "properties": {
+      "taskUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "title": {
+        "type": "string"
+      },
+      "assigneeId": {
+        "type": "string",
+        "description": "The new assignee."
+      },
+      "previousAssigneeId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Null when the task had none."
+      },
+      "assignedBy": {
+        "type": "string",
+        "description": "User id, or `system` for an automatic assignment."
+      },
+      "reason": {
+        "enum": [
+          "creation",
+          "manual",
+          "departure",
+          "disabled",
+          "admin",
+          "template"
+        ],
+        "description": "template = a project made from a template (arrival checklist)."
+      },
+      "projectUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The project, null for a task with none."
+      },
+      "dueOn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "description": "The due date, null when none. A calendar day, YYYY-MM-DD, no time zone."
+      },
+      "sourceUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The object the task comes from, when there is one."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
   "tasks-task-completed": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://tunako.dev/events/tasks-task-completed.schema.json",
     "title": "TasksTaskCompletedData",
-    "description": "Data of app.tunako.tasks.task.completed.",
+    "description": "Data of app.tunako.tasks.task.completed. Consumers: Chat (a \"done\" line under the source message, and the green tick on it in V2, TSK-56), the hub (search state), CRM and Invoicerr (the linked opportunity or invoice task, O-017, via `sourceUrn`) and Mail (the due-date event is marked done). Reopening a task is `tasks.task.updated` with status todo. Fields added in phase 2 are optional.",
     "type": "object",
     "additionalProperties": false,
     "required": [
@@ -1609,6 +2779,35 @@ export const schemas = {
       },
       "refs": {
         "$ref": "refs.schema.json"
+      },
+      "assigneeId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "projectUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "dueOn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "description": "The due date the task had, YYYY-MM-DD."
+      },
+      "nextOccurrenceUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The next occurrence a recurring task created on completion."
       }
     }
   },
@@ -1616,7 +2815,7 @@ export const schemas = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://tunako.dev/events/tasks-task-created.schema.json",
     "title": "TasksTaskCreatedData",
-    "description": "Data of app.tunako.tasks.task.created.",
+    "description": "Data of app.tunako.tasks.task.created. `sourceUrn` is the object the task was made from (a chat message, a mail thread, a note page, a CRM opportunity...), the `source` of the REST resource. Consumers: the hub (search, inbox item for the assignee unless they created it) and Chat (when the source is a message, the task card is posted under it, O-001; when the project is linked to a channel, the new task is announced there, T-054). Every field added in phase 2 is optional, so an event published before it existed stays valid.",
     "type": "object",
     "additionalProperties": false,
     "required": [
@@ -1648,6 +2847,258 @@ export const schemas = {
         "type": "string",
         "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
         "description": "Due date, YYYY-MM-DD (a calendar day, no time zone). Absent when the task has none."
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      },
+      "projectUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The project or list the task is in. Null for a task with none."
+      },
+      "parentUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The parent task of a sub-task."
+      },
+      "priority": {
+        "enum": [
+          "low",
+          "normal",
+          "high",
+          "urgent"
+        ]
+      },
+      "dueTime": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^\\d{2}:\\d{2}$",
+        "description": "Time of day HH:mm in the organization time zone, null for a date without a time."
+      },
+      "watcherIds": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "recurrenceOf": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The task whose completion created this occurrence (TSK-17)."
+      },
+      "mentions": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "User ids written <@id> in the description. The hub makes an item for each who may view the task (O-010)."
+      }
+    }
+  },
+  "tasks-task-due-changed": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/tasks-task-due-changed.schema.json",
+    "title": "TasksTaskDueChangedData",
+    "description": "Data of app.tunako.tasks.task.due.changed: the due date or time of a task changed (set, moved or cleared). Consumers: Mail (the all-day event of the assignee follows, O-011 and T-060) and Chat (a channel linked to the task's project announces the new date, T-054).",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "taskUrn",
+      "title",
+      "assigneeId",
+      "previousDueOn",
+      "dueOn",
+      "changedBy",
+      "refs"
+    ],
+    "properties": {
+      "taskUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "title": {
+        "type": "string"
+      },
+      "assigneeId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Null when the task has no assignee."
+      },
+      "projectUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "previousDueOn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "description": "Before the change, null when there was none. A calendar day, YYYY-MM-DD, no time zone."
+      },
+      "dueOn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "description": "After the change, null when cleared. A calendar day, YYYY-MM-DD, no time zone."
+      },
+      "dueTime": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^\\d{2}:\\d{2}$",
+        "description": "Time of day HH:mm in the organization time zone, null for a date without a time."
+      },
+      "changedBy": {
+        "type": "string"
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "tasks-task-reminded": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/tasks-task-reminded.schema.json",
+    "title": "TasksTaskRemindedData",
+    "description": "Data of app.tunako.tasks.task.reminded: the reminder the assignee asked for before the due date fired (TSK-16). Consumers: the hub (a bell item and push) and Chat (a message in the \"Tunako\" conversation). Published once per task and due date.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "taskUrn",
+      "title",
+      "assigneeId",
+      "dueOn",
+      "minutesBefore",
+      "refs"
+    ],
+    "properties": {
+      "taskUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "title": {
+        "type": "string"
+      },
+      "assigneeId": {
+        "type": "string"
+      },
+      "dueOn": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "description": "The due date. A calendar day, YYYY-MM-DD, no time zone."
+      },
+      "dueTime": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^\\d{2}:\\d{2}$"
+      },
+      "minutesBefore": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "refs": {
+        "$ref": "refs.schema.json"
+      }
+    }
+  },
+  "tasks-task-updated": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://tunako.dev/events/tasks-task-updated.schema.json",
+    "title": "TasksTaskUpdatedData",
+    "description": "Data of app.tunako.tasks.task.updated: a title, status, assignee or project change that is not a creation, a completion or a due date change. Consumers: the hub (search document: title, state), Notes (a checkbox line carrying this task URN is checked or unchecked, O-026) and Mail (the title of the due-date event). Completing a task publishes `tasks.task.completed` AND this event with `status` done, so a consumer that only wants status changes reads one type.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "taskUrn",
+      "title",
+      "changed",
+      "status",
+      "refs"
+    ],
+    "properties": {
+      "taskUrn": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "title": {
+        "type": "string"
+      },
+      "changed": {
+        "type": "array",
+        "items": {
+          "enum": [
+            "title",
+            "status",
+            "assignee",
+            "project",
+            "priority",
+            "description"
+          ]
+        },
+        "minItems": 1
+      },
+      "status": {
+        "enum": [
+          "todo",
+          "in_progress",
+          "blocked",
+          "done"
+        ],
+        "description": "The four logical statuses. A project may rename them; events always carry the logical one."
+      },
+      "statusLabel": {
+        "type": "string",
+        "description": "The name the project gives to this status."
+      },
+      "assigneeId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "projectUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "sourceUrn": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+        "description": "The object the task comes from, when there is one."
+      },
+      "mentions": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "User ids newly written <@id> in the description by this change (O-010)."
       },
       "refs": {
         "$ref": "refs.schema.json"

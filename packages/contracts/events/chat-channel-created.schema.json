@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/chat-channel-created.schema.json",
+  "title": "ChatChannelCreatedData",
+  "description": "Data of app.tunako.chat.channel.created. Consumers: the hub (indexes the channel name for the unified search, and makes the object appear in the audit journal of Home). A conversation (direct message or group) is never announced: it has no name, and who talks to whom is not a fact the platform needs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["channelUrn", "name", "visibility", "createdBy", "refs"],
+  "properties": {
+    "channelUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": ["string", "null"],
+      "description": "The one-line purpose shown in the channel directory."
+    },
+    "visibility": {
+      "enum": ["public", "private"],
+      "description": "A private channel is visible to its members only."
+    },
+    "createdBy": {
+      "type": "string",
+      "description": "User id of the creator, who becomes the channel owner."
+    },
+    "driveFolderUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The Drive folder Chat created for the files of the channel. Null when Drive is not enabled."
+    },
+    "linkedProjectUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The Tasks project this channel announces tasks for. Null when none."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

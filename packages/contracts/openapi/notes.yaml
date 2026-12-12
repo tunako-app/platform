@@ -1,0 +1,1262 @@
+openapi: 3.1.0
+info:
+  title: Tunako Notes API
+  version: 2026.12.3
+  description: |
+    Wiki, meeting notes and quick notes. **A page is Markdown, and Markdown is what is stored**: Notes keeps
+    the text of each page in its own database, never a JSON tree of blocks, so an export is the pages as they
+    are (NOT-054) and nothing is locked into a format. The block editor is only a way of showing and typing
+    that Markdown. There are no databases (tables with views) in Notes: they live in the CRM and in Tasks.
+    Tasks and Drive are not copies here: a page holds references to them.
+
+    **The dialect** is CommonMark with GitHub tables and task lists, plus four conventions the other apps
+    rely on. (1) An internal link is a Markdown link whose target is the page URN,
+    `[Conditions de remise](urn:tunako:acme:notes:page:p42)`: it follows a rename or a move because the id
+    never changes, and the export turns it into a relative `.md` path. (2) A **card** is a URN alone in its
+    paragraph (`urn:tunako:acme:tasks:task:t7`, or `<urn:...>`): the web renders it through the owning app's
+    `describe`, so a Drive file, a task, a mail, an opportunity or an invoice shows live and to the people who
+    may see it. (3) A mention is `<@userId>`, as in Chat. (4) A callout is a blockquote that starts with
+    `> [!INFO]`, `> [!WARNING]` or `> [!NOTE]`. A checkbox line that contains a task URN
+    (`- [ ] Relancer Verdier urn:tunako:acme:tasks:task:t7`) is the same item as the task: ticking one ticks the
+    other, in both directions (NOT-032, O-026). Images and files are Drive references,
+    `![plan](urn:tunako:acme:drive:file:f1)`; Drive stores them, in a folder per space.
+
+    **Collaboration.** Several people edit one page through a Hocuspocus WebSocket, `GET /collab` (below),
+    authenticated with the user's token, merged by Yjs with no conflicts and usable offline. **The Yjs state is
+    only a session cache**: it is built from the page's Markdown when the first editor opens a page, and written
+    back to Markdown (and to a new version) after the last edit, so the Markdown is always the truth and a page
+    can be read, searched and exported with no Yjs. `PUT /api/pages/{id}/content` is the same write for clients
+    with no WebSocket (the API, an import, the phone in a tunnel): when a session is open, Notes applies it as one
+    Yjs transaction so the people editing see it merged instead of lost.
+
+    **Spaces and rights.** A space is one per team (created with the group, `app.tunako.id.team.created` of
+    origin people), one for the company, and one personal space ("Mes notes") per employee, made on arrival and
+    archived at departure. Rights are by **ID group**, four levels, each containing the one before: `reader`
+    reads and follows links, `commenter` also comments and mentions, `editor` also creates and edits pages,
+    `admin` also changes the rights, the owner and deletes the space. They are OpenFGA tuples on `space`
+    (`reader`, `commenter`, `editor`, `admin` to a user, an ID group or the organization, `owner` a user); a
+    page takes its space's (a right on a single page is V2). A **restricted** space is one where nobody
+    outside the groups named is allowed anything: Notes never writes `organization#member` on it, so the space,
+    its pages, its search hits, its backlinks and the links that point to it are invisible to others (R-075). A
+    space can also be created unrestricted with `organization#member` as reader, which is what "Ouvert" means in
+    the admin screen. Every list and every search here is filtered by the caller's rights; asking for a page
+    one may not see is 403, with no title, whether or not the page exists.
+
+    **Links with the other apps.** A meeting note is made from a Mail event (`POST /api/pages` with `eventUrn`):
+    Notes reads the event with the caller's token, fills title, date, invitees and agenda, and adds the page to
+    the event's links in Mail. Actions found in a note become Tasks tasks only when somebody validates them
+    (`/api/pages/{id}/actions`), with the page as `source`. A page is related to other objects (a CRM account, an
+    event, a project) with `PUT /api/pages/{id}/relations`, which is how the CRM shows "the notes of this account"
+    (`GET /api/pages?linkedTo=`). A page's summary goes to a Chat channel from the web, by posting the page URN
+    there: the card does the rest. An arrival project made by People in Tasks is shown as a checklist page of the
+    company space, whose lines are the project's tasks.
+
+    **Objects and cards.** URN types `notes:space` and `notes:page`, both answering `GET /api/refs/describe`:
+    a page card has the title, the first paragraph and the path, and only to people who may view it. A page that
+    is in the trash answers 200 with state `deleted` and a restore link for those who could view it.
+
+    **Events** (outbox): `app.tunako.notes.page.created | updated | trashed | restored`, `.comment.created`,
+    `.space.created`, `.space.permissions.changed`, `.lifecycle.reported` (arrival: the personal space exists;
+    departure: it is archived and the wiki pages are handed to the successor), and `.deleted` for a page emptied
+    from the trash. Consumed: `app.tunako.people.employee.joined | left`, `app.tunako.id.team.created | updated`,
+    `app.tunako.tasks.task.updated | completed` and `.project.created` (checkbox lines, the arrival checklist),
+    `app.tunako.mail.event.updated | cancelled` (the header of a meeting note). Nothing is consumed from Drive: a
+    card asks Drive again each time it is shown, so a deleted or blocked file shows as such.
+
+    **Without Drive**, pages work and attachments are blocked ("stockage indisponible"); without Tasks, Mail, CRM,
+    Chat or People the matching commands disappear and the cards turn into plain text. `GET /api/todo` is not
+    implemented (Home skips Notes there): "à lire" and read receipts are V2.
+servers:
+  - url: http://localhost:5109
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          {
+            description: Alive.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
+          }
+  /api/config:
+    get:
+      operationId: getNotesConfig
+      summary: What the web needs to know about Notes in this organization (any member)
+      description: Who may create spaces, the attachment size limit, whether Drive is there for attachments, the live-edit URL.
+      responses:
+        "200":
+          description: The configuration.
+          content: { application/json: { schema: { $ref: "#/components/schemas/NotesConfig" } } }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /collab:
+    get:
+      operationId: collab
+      summary: The live-editing WebSocket (Hocuspocus, Yjs)
+      description: |
+        Not a JSON endpoint: a WebSocket upgrade speaking the Hocuspocus protocol. The document name is the page
+        id. The user's access token goes in the provider's `token` parameter (browsers cannot set an
+        `Authorization` header on a WebSocket) and is checked on every connection, again when it is about to
+        expire. A caller who may view but not edit the page is connected read only (`readOnly` in Hocuspocus):
+        they see edits and presence but cannot write. A caller who may not view it is refused with close code 4403.
+        Awareness carries the user id and a colour, nothing else, for cursors and the "2 personnes modifient"
+        line. Notes loads the Markdown into a Yjs document when the first client connects and stores the result
+        as a new version after the last one leaves (and at least every five minutes while people type): the
+        Yjs state is a cache that can be thrown away. Offline edits made on a device are merged when it
+        reconnects (V2 for the mobile offline mode, NOT-055). A page in the trash, or in an archived personal
+        space, is refused (4410).
+      security: []
+      parameters:
+        - { name: Upgrade, in: header, required: true, schema: { const: websocket } }
+      responses:
+        "101": { description: "Switching protocols." }
+        "401":
+          {
+            description: "No or invalid token (sent in the first Hocuspocus message, answered with close code 4401).",
+          }
+        "403": { description: "The caller may not view the page (close code 4403)." }
+  /api/spaces:
+    get:
+      operationId: listSpaces
+      summary: The spaces the caller may view
+      description: |
+        Their personal space first, then the company space, then the team spaces by name; each with the caller's
+        right and the page count they may see. An admin sees every space with `all=true`, restricted ones included
+        by name and counts only (never pages).
+      parameters:
+        - {
+            name: all,
+            in: query,
+            schema: { type: boolean, default: false },
+            description: "Admin only: every space.",
+          }
+      responses:
+        "200":
+          description: Spaces.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Space" } } } }
+        "403": { description: "`all` without being an admin." }
+    post:
+      operationId: createSpace
+      summary: Create a team or company space (who may is an admin setting)
+      description: |
+        Normally a team space exists already, made with its group. `spaceCreation` in the admin settings says who
+        may make another: admins only, team leads and admins, or everybody. The creator becomes `owner`. The default
+        rights of the settings apply (the owning group, everybody) unless `restricted` is true, which gives
+        nothing to the organization. Personal spaces are made on arrival, not here. Emits
+        `app.tunako.notes.space.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SpaceCreate" }
+      responses:
+        "201":
+          description: The space.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Space" } } }
+        "400": { description: "A personal space, or an unknown group." }
+        "403": { description: "Not allowed to create spaces." }
+        "409": { description: "A space with this name exists." }
+  /api/spaces/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getSpace
+      summary: One space (viewer)
+      responses:
+        "200":
+          description: The space.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Space" } } }
+        "403": { description: "Not allowed. Same answer whether or not it exists." }
+    patch:
+      operationId: updateSpace
+      summary: Rename, change the owner or the home page of a space (space admin)
+      description: Changing `restricted` is done with the permissions, so that the rights and the flag always change together.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                description: '{ type: [string, "null"] }'
+                ownerId: { type: string }
+                homePageId: { type: [string, "null"] }
+      responses:
+        "200":
+          description: The space.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Space" } } }
+        "403": { description: "Not a space admin." }
+    delete:
+      operationId: deleteSpace
+      summary: Delete a team or company space and its pages (space admin)
+      description: |
+        Sends every page to the trash, where it stays for the trash delay. A personal space cannot be deleted,
+        it is archived at departure. Emits `app.tunako.notes.page.trashed` per page.
+      responses:
+        "204": { description: "In the trash." }
+        "400": { description: "A personal space." }
+        "403": { description: "Not a space admin." }
+  /api/spaces/{id}/permissions:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getSpacePermissions
+      summary: Who has which right on a space (viewer)
+      description: Groups and people with their level, the restricted flag, and the explanation of the four levels. Names of groups come from ID.
+      responses:
+        "200":
+          description: The grants.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Permissions" } } }
+        "403": { description: "Not allowed." }
+    put:
+      operationId: setSpacePermissions
+      summary: Replace the rights of a space (space admin)
+      description: |
+        The whole list at once, as in the share screen ("Enregistrer les droits"). Writes and deletes the
+        OpenFGA tuples. `role` `none` removes a group. With `restricted` true, a grant to
+        `organization` is refused (400): that is what restricted means. The owner and at least one admin are
+        always kept. Emits `app.tunako.notes.space.permissions.changed` with the list before and after.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Permissions" }
+      responses:
+        "200":
+          description: The rights as saved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Permissions" } } }
+        "400": { description: "`organization` on a restricted space, an unknown group, or no admin left." }
+        "403": { description: "Not a space admin." }
+  /api/spaces/{id}/pages:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listSpacePages
+      summary: The page tree of a space, without bodies (viewer)
+      description: |
+        Every page the caller may view as a flat list with `parentId` and `position`, which the web turns into
+        the tree and the breadcrumb. Trashed pages are not here. With `q`, only the pages whose title or text
+        match (a search inside the space).
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Pages.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/PageSummary" } } },
+            }
+        "403": { description: "Not allowed." }
+  /api/pages:
+    get:
+      operationId: listPages
+      summary: Pages across spaces, filtered by what they are linked to (viewer of each)
+      description: |
+        `linkedTo` is how the CRM lists the notes of an account, a project its notes, an event its meeting
+        note. `kind` and `authorId` narrow it. Only pages the caller may view appear.
+      parameters:
+        - { name: linkedTo, in: query, schema: { $ref: "#/components/schemas/Urn" } }
+        - { name: kind, in: query, schema: { enum: [page, meeting, quick] } }
+        - { name: authorId, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page of results, latest edit first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PageList" } } }
+    post:
+      operationId: createPage
+      summary: Create a page, a meeting note or a quick note (editor of the space)
+      description: |
+        `kind` page is an empty page or one made from a `templateId`. `meeting` with an `eventUrn` reads the event
+        in Mail (with the caller's token), fills the title, date, invitees (marked external when they are) and the
+        agenda from the event description, writes a link to the event, and adds the page to the event's links in
+        Mail ("Documents liés"). A meeting note without an event takes `meeting.participants` as given (the phone,
+        in a room). `quick` goes to the caller's "Mes notes" when no `spaceId` is given (NOT-036). Text, a photo
+        (a Drive reference) or a dictation transcript are the body: the capture itself is the client's job. Emits
+        `app.tunako.notes.page.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PageCreate" }
+      responses:
+        "201":
+          description: The page, with its Markdown.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Page" } } }
+        "400": { description: "Unknown template, a parent in another space, or a body over 1 MB." }
+        "403": { description: "Not an editor of the space, or the caller may not see the event." }
+        "404": { description: "Unknown space, parent or event." }
+  /api/pages/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getPage
+      summary: A page with its Markdown (viewer)
+      description: |
+        `can` says what the caller may do (comment, edit, admin), `version` is the version of the stored
+        Markdown, and `collab.active` whether somebody is editing live (the web connects to `/collab` then).
+        `If-None-Match` with the version gives 304.
+      responses:
+        "200":
+          description: The page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Page" } } }
+        "304": { description: "Not modified." }
+        "403": { description: "Not allowed. Same answer whether or not it exists." }
+    patch:
+      operationId: updatePage
+      summary: Rename, move or hand over a page (editor; admin to change owner)
+      description: |
+        Moving to another parent or space needs `editor` on both ends and keeps the id, so every link and
+        backlink survives. Dropping a page where it already is changes only `position`. Moving a page out of a
+        restricted space into an open one is refused unless the caller is admin of the source (400
+        `would-widen-access`). Emits `app.tunako.notes.page.updated`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: "{ type: string, minLength: 1, maxLength: 200 }"
+                icon: { type: [string, "null"] }
+                parentId: { type: [string, "null"] }
+                spaceId: { type: string }
+                position: { type: integer, minimum: 0 }
+                ownerId: { type: string, description: "The page's owner: space admin only." }
+      responses:
+        "200":
+          description: The page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Page" } } }
+        "400": { description: "A move into itself or a descendant, or `would-widen-access`." }
+        "403": { description: "Not allowed." }
+    delete:
+      operationId: trashPage
+      summary: Send a page and its sub-pages to the trash (editor)
+      description: |
+        Restorable for the trash delay (30 days by default, a setting): the page leaves the search and the
+        backlinks of everyone, and its cards elsewhere show "page supprimée". Emits `app.tunako.notes.page.trashed`;
+        when the delay ends, the page is gone for good and `app.tunako.notes.page.deleted` is published.
+      responses:
+        "204": { description: "In the trash." }
+        "403": { description: "Not an editor." }
+  /api/pages/{id}/content:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: putPageContent
+      summary: Replace the Markdown of a page, when not editing live (editor)
+      description: |
+        For clients with no WebSocket. `baseVersion` is the version the client started from: when it is not the
+        current one and nobody is editing live, the call is refused (409 `stale`, with the current version) so a
+        script never overwrites a colleague silently. When a live session is open the replacement is applied as a
+        Yjs transaction and `baseVersion` is ignored. Mentions and task checkboxes are read again from the new
+        text. Creates a version when more than five minutes passed since the last. Emits
+        `app.tunako.notes.page.updated` (coalesced).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [markdown]
+              properties:
+                markdown: { type: string, maxLength: 1048576 }
+                baseVersion: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The page, with its new version.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Page" } } }
+        "403": { description: "Not an editor." }
+        "409": { description: "`stale`." }
+        "413": { description: "Over 1 MB." }
+  /api/pages/{id}/restore:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: restorePage
+      summary: Take a page out of the trash (editor of its space; idempotent)
+      description: Back in the tree, with its sub-pages, its history and its attachments. When its parent is gone it returns to the root of the space. Emits `app.tunako.notes.page.restored`.
+      responses:
+        "200":
+          description: The page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Page" } } }
+        "403": { description: "Not an editor of its space." }
+        "404": { description: "Unknown, or emptied from the trash." }
+  /api/trash:
+    get:
+      operationId: listTrash
+      summary: Pages the caller may restore, with the days left
+      description: The pages deleted from spaces where the caller is editor, the personal ones they deleted, and, for an admin, any space's.
+      parameters:
+        - { name: spaceId, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/TrashPage" } } }
+  /api/pages/{id}/links:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getPageLinks
+      summary: The "Liens et rétroliens" panel (viewer)
+      description: |
+        `backlinks` are the pages that link to this one, only those the caller may view (a restricted space's
+        pages never appear to outsiders); `references` are the objects the page cites by URN (a task, a file, an
+        account, a mail thread) with their relation, and `relations` those set with `PUT .../relations`. Cards for
+        the tasks, files and threads that cite this page are in the hub's links (`GET /api/links` of the hub).
+      responses:
+        "200":
+          description: Links.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PageLinks" } } }
+        "403": { description: "Not allowed." }
+  /api/pages/{id}/relations:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setPageRelations
+      summary: Say what a page is about, for the other apps (editor)
+      description: |
+        The CRM account of a sales meeting note (NOT-034), the Tasks project of a project page, the Mail event of
+        a meeting. Replaces the list. The caller must be able to view each object. Emits `app.tunako.notes.page.updated`
+        with `refs` so the hub draws the edges.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              maxItems: 50
+              items:
+                type: object
+                additionalProperties: false
+                required: [urn, rel]
+                properties:
+                  urn: { $ref: "#/components/schemas/Urn" }
+                  rel: { enum: [account, project, event, source, other] }
+      responses:
+        "200":
+          description: The relations.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Relation" } } },
+            }
+        "403": { description: "Not an editor, or the caller may not view an object." }
+  /api/pages/{id}/comments:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listPageComments
+      summary: Comment threads of a page (viewer)
+      parameters:
+        - { name: resolved, in: query, schema: { type: boolean }, description: "Default: both." }
+      responses:
+        "200":
+          description: Threads, in the order of their anchors in the text.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/CommentThread" } } },
+            }
+        "403": { description: "Not allowed." }
+    post:
+      operationId: addPageComment
+      summary: Comment on a passage, or answer a thread (commenter)
+      description: |
+        `anchor` is a quote of the passage with a little context before and after; Notes finds it again as the
+        page changes and marks the thread orphaned when the passage is gone. An answer sets `threadId`
+        and no anchor. Mentions are written `<@userId>`; a mentioned person who cannot see the page is told so
+        in `unreachable` and is not notified (the author can give them access). Emits `app.tunako.notes.comment.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommentCreate" }
+      responses:
+        "201":
+          description: The comment.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Comment" } } }
+        "400": { description: "Neither an anchor nor a thread." }
+        "403": { description: "Not a commenter." }
+  /api/comments/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: editComment
+      summary: Edit one's own comment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties: { text: { type: string, minLength: 1, maxLength: 4000 } }
+      responses:
+        "200":
+          description: The comment.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Comment" } } }
+        "403": { description: "Not the author." }
+    delete:
+      operationId: deleteComment
+      summary: Delete a comment (its author, a space admin)
+      description: Deleting the first comment of a thread deletes the thread.
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not allowed." }
+  /api/comments/{id}/resolved:
+    parameters:
+      - {
+          name: id,
+          in: path,
+          required: true,
+          schema: { type: string },
+          description: "A comment id; the thread is the one it belongs to.",
+        }
+    put:
+      operationId: resolveThread
+      summary: Resolve or reopen a thread (commenter)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [resolved]
+              properties: { resolved: { type: boolean } }
+      responses:
+        "200":
+          description: The thread.
+          content: { application/json: { schema: { $ref: "#/components/schemas/CommentThread" } } }
+        "403": { description: "Not a commenter." }
+  /api/pages/{id}/versions:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listPageVersions
+      summary: The history of a page (viewer)
+      description: |
+        Dated versions with their authors and a one-line summary, latest first, kept for the retention of the
+        settings (12 months by default). A version is made after a live session ends, on a restore, and at
+        least every five minutes of continuous edits.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/VersionPage" } } }
+        "403": { description: "Not allowed." }
+  /api/pages/{id}/versions/{version}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      operationId: getPageVersion
+      summary: One version's Markdown (viewer)
+      responses:
+        "200":
+          description: The version.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PageVersion" } } }
+        "403": { description: "Not allowed." }
+        "404": { description: "Unknown or pruned." }
+  /api/pages/{id}/versions/{version}/diff:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      operationId: diffPageVersions
+      summary: Compare two versions (viewer)
+      description: Line by line, for the side-by-side and inline views. `against` defaults to the current version.
+      parameters:
+        - { name: against, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The changes.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Diff" } } }
+        "403": { description: "Not allowed." }
+        "404": { description: "Unknown or pruned." }
+  /api/pages/{id}/versions/{version}/restore:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    post:
+      operationId: restorePageVersion
+      summary: Make an old version the current one (editor)
+      description: Adds a new version with that text; nothing is lost. People editing live see it merged.
+      responses:
+        "200":
+          description: The page.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Page" } } }
+        "403": { description: "Not an editor." }
+        "404": { description: "Unknown or pruned." }
+  /api/pages/{id}/actions:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listPageActions
+      summary: Actions found in a note, to send to Tasks (viewer)
+      description: |
+        The panel "Actions détectées". Notes finds them without any AI: a `/task` line, a task-list item
+        (`- [ ]`) without a task URN, a line under a heading "Actions" or "À faire", and a sentence "X doit ..." where X
+        is a name of an invitee. Each has the text, a suggested assignee (an invitee whose name is in the line) and
+        a suggested date (a date or "jeudi 17 décembre" read from the line). Nothing is created in Tasks until the
+        user validates (a click on "Envoyer vers Tasks"). A sent action shows its task and its status, kept up to
+        date from `app.tunako.tasks.task.updated`. AI detection is V2 and adds to this list, it does not replace it.
+      responses:
+        "200":
+          description: Actions.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/ActionItem" } } },
+            }
+        "403": { description: "Not allowed." }
+  /api/pages/{id}/actions/{actionId}/send:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: actionId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: sendAction
+      summary: Make a Tasks task from an action (editor; idempotent)
+      description: |
+        Calls Tasks `POST /api/tasks` with the caller's token: `source` is the page (`app` notes), `externalKey` the
+        action id so a retry makes one task, the assignee and date as chosen, the project given or the project the
+        page is related to. Notes then writes the task URN on the line in the Markdown, which turns it into the
+        two-way checkbox of NOT-032. 409 when Tasks is not enabled (the button is not shown then).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: '{ type: string, description: "Default: the detected text." }'
+                assigneeId: { type: string }
+                dueOn: { type: string, format: date }
+                projectUrn: { $ref: "#/components/schemas/Urn" }
+      responses:
+        "200":
+          description: The action, now sent.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ActionItem" } } }
+        "403": { description: "Not an editor." }
+        "404": { description: "Unknown action." }
+        "409": { description: "Tasks is not enabled." }
+  /api/pages/{id}/actions/{actionId}/ignore:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: actionId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: ignoreAction
+      summary: Dismiss a detected action (editor; idempotent)
+      responses:
+        "200":
+          description: The action, now ignored.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ActionItem" } } }
+        "403": { description: "Not an editor." }
+  /api/me/recents:
+    get:
+      operationId: listRecents
+      summary: The pages the caller opened or edited lately
+      description: What the home screen and the phone's first screen show. Favourites and "À lire" are V2.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        "200":
+          description: Pages, latest first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/PageSummary" } } },
+            }
+  /api/templates:
+    get:
+      operationId: listTemplates
+      summary: The note templates (any member)
+      description: Meeting, one to one, retrospective, client meeting, incident, and the ones the admin added. A template is Markdown with `{{title}}`, `{{date}}`, `{{participants}}` and `{{agenda}}` placeholders.
+      responses:
+        "200":
+          description: Active templates.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Template" } } },
+            }
+  /api/search:
+    get:
+      operationId: searchPages
+      summary: Search the pages the caller may view
+      description: |
+        Titles and text, with `spaceId`, `authorId` and date filters. Rights are checked on every hit, so a
+        restricted space gives nothing to an outsider and trashed pages never appear. Home's federated search
+        calls it too (O-087); the hub also indexes pages from `notes.page.*` events for the unified bar, and
+        the answers agree because both check `page:<id>#viewer`.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: spaceId, in: query, schema: { type: string } }
+        - { name: authorId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: Hits, best first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/SearchHit" } } },
+            }
+  /api/exports:
+    post:
+      operationId: startExport
+      summary: Export a space, or all of Notes, as Markdown to Drive
+      description: |
+        A ZIP of one `.md` file per page, laid out like the space's tree, internal links turned into relative
+        paths, attachments copied from Drive into `pieces-jointes/`. Only pages the caller may view are in it; a
+        whole-Notes export (`scope` all) is for admins and still skips what is nobody's to read (it cannot open a
+        personal space). The ZIP lands in the caller's Drive under "Exports". Needs Drive; without it the export
+        is returned for download in the job (`downloadUrl`) for one day.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                spaceId: { type: string }
+                all: { type: boolean, default: false }
+      responses:
+        "202":
+          description: Started.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExportJob" } } }
+        "400": { description: "Neither `spaceId` nor `all`, or both." }
+        "403": { description: "`all` without being an admin, or no right to read the space." }
+  /api/exports/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getExport
+      summary: One export (who started it, or an admin)
+      responses:
+        "200":
+          description: The export.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExportJob" } } }
+        "403": { description: "Not allowed." }
+        "404": { description: "Unknown." }
+  /api/admin/settings:
+    get:
+      operationId: getNotesAdminSettings
+      summary: The Notes settings (admin)
+      responses:
+        "200":
+          description: The settings.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setNotesAdminSettings
+      summary: Change the Notes settings (admin)
+      description: |
+        Who may create spaces, the default rights given to new spaces (they do not change existing ones), the
+        retention of the trash, of versions and of archived pages, and the largest attachment. A shorter
+        retention deletes older versions and trashed pages at the next night's purge. Publishing pages on the
+        web, the review delay and the AI actions are V2 and are not settings yet. Journaled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminSettings" }
+      responses:
+        "200":
+          description: The settings as saved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "400": { description: "An invalid duration or size." }
+        "403": { description: "Not an admin." }
+  /api/admin/templates:
+    post:
+      operationId: createTemplate
+      summary: Add a company template (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TemplateInput" }
+      responses:
+        "201":
+          description: The template.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Template" } } }
+        "403": { description: "Not an admin." }
+  /api/admin/templates/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: updateTemplate
+      summary: Change a template, or switch it off (admin)
+      description: A built-in template can be changed and switched off, not deleted. Pages already made from it do not change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TemplateInput" }
+      responses:
+        "200":
+          description: The template.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Template" } } }
+        "403": { description: "Not an admin." }
+    delete:
+      operationId: deleteTemplate
+      summary: Delete a company template (admin)
+      responses:
+        "204": { description: "Deleted." }
+        "400": { description: "A built-in template." }
+        "403": { description: "Not an admin." }
+  /api/admin/audit:
+    get:
+      operationId: listNotesAudit
+      summary: The Notes journal (admin)
+      description: |
+        Space created, rights changed (who, which group, which level), page created, modified, shared, deleted,
+        exported, template changed, settings changed. Never the text of a page. Home's unified journal is built
+        from the events and carries the same facts; this one adds the exports and the settings.
+      parameters:
+        - { name: type, in: query, schema: { type: string } }
+        - { name: actorId, in: query, schema: { type: string } }
+        - { name: spaceId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Entries, latest first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AuditPage" } } }
+        "403": { description: "Not an admin." }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Health:
+      type: object
+      properties: { status: { const: ok }, app: { type: string } }
+    Urn:
+      type: string
+      pattern: "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    NotesConfig:
+      type: object
+      required: [canCreateSpace, driveAvailable, maxAttachmentBytes, trashDays]
+      properties:
+        canCreateSpace: { type: boolean, description: "Under the admin rule, for the caller." }
+        driveAvailable:
+          { type: boolean, description: 'False: attachments are blocked, "stockage indisponible".' }
+        maxAttachmentBytes: { type: integer }
+        trashDays: { type: integer }
+        collabUrl: { type: string, description: "The `/collab` WebSocket, `wss://`." }
+        tasksAvailable: { type: boolean }
+        mailAvailable: { type: boolean }
+    Space:
+      type: object
+      required: [id, urn, name, kind, restricted, role, createdAt]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string }
+        description: { type: [string, "null"] }
+        kind: { enum: [team, company, personal] }
+        restricted: { type: boolean }
+        ownerId: { type: [string, "null"] }
+        teamId: { type: [string, "null"], description: "The ID group of a team space." }
+        homePageId: { type: [string, "null"] }
+        role: { enum: [admin, editor, commenter, reader], description: "The caller's level." }
+        pageCount: { type: integer, minimum: 0, description: "Pages the caller may view." }
+        archived: { type: boolean, description: "The space of somebody who left: read only." }
+        attachmentsFolderUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "The Drive folder of its attachments. Null without Drive.",
+          }
+        createdAt: { type: string, format: date-time }
+    SpaceCreate:
+      type: object
+      additionalProperties: false
+      required: [name, kind]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: string }
+        kind: { enum: [team, company] }
+        teamId: { type: string, description: "The ID group of a team space." }
+        restricted: { type: boolean, default: false }
+    Grant:
+      type: object
+      required: [subjectType, subjectId, role]
+      properties:
+        subjectType: { enum: [user, team, organization] }
+        subjectId: { type: string }
+        name: { type: string, readOnly: true }
+        memberCount: { type: integer, readOnly: true }
+        role: { enum: [none, reader, commenter, editor, admin] }
+    Permissions:
+      type: object
+      required: [restricted, grants]
+      properties:
+        restricted: { type: boolean }
+        grants: { type: array, items: { $ref: "#/components/schemas/Grant" } }
+    PageSummary:
+      type: object
+      required: [id, urn, spaceId, title, kind, position, updatedAt]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        spaceId: { type: string }
+        parentId: { type: [string, "null"] }
+        title: { type: string }
+        icon: { type: [string, "null"] }
+        kind: { enum: [page, meeting, quick] }
+        position: { type: integer }
+        excerpt: { type: string, maxLength: 200 }
+        authorId: { type: string }
+        lastEditorId: { type: string }
+        updatedAt: { type: string, format: date-time }
+    PageList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/PageSummary" } }
+        nextCursor: { type: [string, "null"] }
+    MeetingInfo:
+      type: object
+      properties:
+        eventUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        startsAt: { type: [string, "null"], format: date-time }
+        endsAt: { type: [string, "null"], format: date-time }
+        cancelled: { type: boolean, description: "The event was cancelled in Mail." }
+        participants:
+          type: array
+          items:
+            type: object
+            required: [name]
+            properties:
+              userId: { type: [string, "null"] }
+              name: { type: string }
+              email: { type: [string, "null"] }
+              external: { type: boolean }
+    Page:
+      allOf:
+        - { $ref: "#/components/schemas/PageSummary" }
+        - type: object
+          required: [markdown, version, can]
+          properties:
+            markdown: { type: string }
+            version: { type: integer, minimum: 1 }
+            path:
+              {
+                type: array,
+                items:
+                  {
+                    type: object,
+                    required: [id, title],
+                    properties: { id: { type: string }, title: { type: string } },
+                  },
+                description: "The breadcrumb, root first, the space excluded.",
+              }
+            meeting: { oneOf: [{ $ref: "#/components/schemas/MeetingInfo" }, { type: "null" }] }
+            can:
+              type: object
+              required: [comment, edit, admin]
+              properties:
+                comment: { type: boolean }
+                edit: { type: boolean }
+                admin: { type: boolean }
+            collab:
+              type: object
+              properties:
+                active: { type: boolean }
+                editorIds: { type: array, items: { type: string } }
+            deletedAt: { type: [string, "null"], format: date-time }
+    PageCreate:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind: { enum: [page, meeting, quick], default: page }
+        spaceId:
+          { type: string, description: "Required except for `quick` (then: the caller's personal space)." }
+        parentId: { type: [string, "null"] }
+        title: { type: string, maxLength: 200 }
+        markdown: { type: string, maxLength: 1048576 }
+        templateId: { type: string }
+        eventUrn: { $ref: "#/components/schemas/Urn" }
+        meeting: { $ref: "#/components/schemas/MeetingInfo" }
+    Relation:
+      type: object
+      required: [urn, rel]
+      properties:
+        urn: { $ref: "#/components/schemas/Urn" }
+        rel: { enum: [account, project, event, source, other] }
+    PageLinks:
+      type: object
+      required: [backlinks, references, relations]
+      properties:
+        backlinks: { type: array, items: { $ref: "#/components/schemas/PageSummary" } }
+        references:
+          type: array
+          items:
+            type: object
+            required: [urn]
+            properties:
+              urn: { $ref: "#/components/schemas/Urn" }
+              rel: { enum: [mention, card, attachment, task] }
+        relations: { type: array, items: { $ref: "#/components/schemas/Relation" } }
+    Comment:
+      type: object
+      required: [id, threadId, pageId, authorId, text, createdAt]
+      properties:
+        id: { type: string }
+        threadId: { type: string }
+        pageId: { type: string }
+        authorId: { type: string }
+        former: { type: boolean }
+        text: { type: string }
+        mentions: { type: array, items: { type: string } }
+        unreachable:
+          {
+            type: array,
+            items: { type: string },
+            description: "Mentioned people who cannot see the page, not notified.",
+          }
+        editedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+    CommentCreate:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 4000 }
+        threadId: { type: string }
+        anchor:
+          type: object
+          additionalProperties: false
+          required: [quote]
+          properties:
+            quote: { type: string, maxLength: 500 }
+            prefix: { type: string, maxLength: 80 }
+            suffix: { type: string, maxLength: 80 }
+    CommentThread:
+      type: object
+      required: [id, pageId, resolved, orphaned, comments]
+      properties:
+        id: { type: string }
+        pageId: { type: string }
+        anchor:
+          {
+            type: object,
+            properties: { quote: { type: string }, prefix: { type: string }, suffix: { type: string } },
+          }
+        resolved: { type: boolean }
+        orphaned: { type: boolean, description: "The passage was deleted." }
+        comments: { type: array, items: { $ref: "#/components/schemas/Comment" } }
+    VersionPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [version, createdAt, authorIds]
+            properties:
+              version: { type: integer }
+              createdAt: { type: string, format: date-time }
+              authorIds: { type: array, items: { type: string } }
+              summary: { type: [string, "null"] }
+              current: { type: boolean }
+        nextCursor: { type: [string, "null"] }
+    PageVersion:
+      type: object
+      required: [version, title, markdown, createdAt, authorIds]
+      properties:
+        version: { type: integer }
+        title: { type: string }
+        markdown: { type: string }
+        createdAt: { type: string, format: date-time }
+        authorIds: { type: array, items: { type: string } }
+    Diff:
+      type: object
+      required: [from, to, hunks]
+      properties:
+        from: { type: integer }
+        to: { type: integer }
+        hunks:
+          type: array
+          items:
+            type: object
+            required: [op, text]
+            properties:
+              op: { enum: [equal, add, remove] }
+              text: { type: string }
+              fromLine: { type: integer }
+              toLine: { type: integer }
+    ActionItem:
+      type: object
+      required: [id, text, status]
+      properties:
+        id: { type: string, description: "Stable for the same line, so a retry is the same action." }
+        text: { type: string }
+        line: { type: integer, description: "Line of the Markdown." }
+        status: { enum: [proposed, sent, ignored] }
+        suggestedAssigneeId: { type: [string, "null"] }
+        suggestedDueOn: { type: [string, "null"], format: date }
+        taskUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        taskStatus: { enum: [todo, in_progress, blocked, done, null] }
+        taskDueOn: { type: [string, "null"], format: date }
+        taskAssigneeId: { type: [string, "null"] }
+    TrashPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [page, deletedBy, deletedAt, daysLeft]
+            properties:
+              page: { $ref: "#/components/schemas/PageSummary" }
+              spaceName: { type: string }
+              deletedBy: { type: string }
+              deletedAt: { type: string, format: date-time }
+              daysLeft: { type: integer, minimum: 0 }
+        nextCursor: { type: [string, "null"] }
+    TemplateInput:
+      type: object
+      required: [name, kind, markdown]
+      properties:
+        name: { type: string }
+        kind: { enum: [meeting, one-to-one, retrospective, client-meeting, incident, custom] }
+        description: { type: string }
+        markdown: { type: string, maxLength: 65536 }
+        active: { type: boolean, default: true }
+    Template:
+      allOf:
+        - { $ref: "#/components/schemas/TemplateInput" }
+        - type: object
+          required: [id, builtin, usedCount]
+          properties:
+            id: { type: string }
+            builtin: { type: boolean }
+            usedCount: { type: integer }
+    SearchHit:
+      type: object
+      required: [pageId, urn, title, spaceId, spaceName]
+      properties:
+        pageId: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        title: { type: string }
+        spaceId: { type: string }
+        spaceName: { type: string }
+        excerpt: { type: string, maxLength: 280, description: "Matches between `<mark>` tags." }
+        updatedAt: { type: string, format: date-time }
+    ExportJob:
+      type: object
+      required: [id, status, createdAt]
+      properties:
+        id: { type: string }
+        status: { enum: [running, done, failed] }
+        createdAt: { type: string, format: date-time }
+        spaceId: { type: [string, "null"] }
+        pageCount: { type: integer }
+        attachmentCount: { type: integer }
+        fileUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "The ZIP in Drive.",
+          }
+        downloadUrl: { type: [string, "null"], format: uri, description: "Without Drive: valid one day." }
+    AdminSettings:
+      type: object
+      required: [spaceCreation, defaultRights, retention, maxAttachmentBytes]
+      properties:
+        spaceCreation:
+          {
+            enum: [admins, leads, everyone],
+            description: "Who may make a space. The personal spaces are always made on arrival.",
+          }
+        defaultRights:
+          type: object
+          description: What a new space gives, as a level (`none`, `reader`, `commenter`, `editor`, `admin`). Existing spaces keep theirs, and a restricted space gives nothing to everyone.
+          required: [teamOwnerGroup, teamEveryone, companyEveryone]
+          properties:
+            teamOwnerGroup: { enum: [none, reader, commenter, editor, admin], default: editor }
+            teamEveryone: { enum: [none, reader, commenter, editor, admin], default: reader }
+            companyEveryone: { enum: [none, reader, commenter, editor, admin], default: reader }
+        retention:
+          type: object
+          required: [trashDays, versionMonths, archivedPages]
+          properties:
+            trashDays: { type: integer, minimum: 1, default: 30 }
+            versionMonths:
+              { type: [integer, "null"], minimum: 1, default: 12, description: "Null: kept forever." }
+            archivedPages: { enum: [space, 5y, 10y], default: space }
+        maxAttachmentBytes:
+          {
+            type: integer,
+            minimum: 1,
+            description: "Per file added to a page. Drive's own ceiling stays above it.",
+          }
+        departure:
+          type: object
+          description: What happens to a leaver's pages when People records a departure. Nothing is deleted.
+          properties:
+            archivePersonalNotes:
+              {
+                type: boolean,
+                default: true,
+                description: "Their personal space becomes read only (NOT-056).",
+              }
+            reassignWikiPagesToManager:
+              {
+                type: boolean,
+                default: true,
+                description: "The pages they own in team and company spaces go to `successors.notes` of the event, else their manager.",
+              }
+    AuditPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, at, type, actorId]
+            properties:
+              id: { type: string }
+              at: { type: string, format: date-time }
+              type:
+                {
+                  type: string,
+                  examples:
+                    [
+                      space.created,
+                      permissions.changed,
+                      page.deleted,
+                      export.started,
+                      template.changed,
+                      settings.changed,
+                    ],
+                }
+              actorId: { type: string }
+              subject: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+              detail: { type: object, additionalProperties: true, description: "Never the text of a page." }
+        nextCursor: { type: [string, "null"] }

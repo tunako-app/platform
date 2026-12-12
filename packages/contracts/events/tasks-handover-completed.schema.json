@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/tasks-handover-completed.schema.json",
+  "title": "TasksHandoverCompletedData",
+  "description": "Data of app.tunako.tasks.handover.completed: the open tasks of somebody were handed to somebody else, because they left (O-040, R-021), their account was disabled (O-042) or an admin did it by hand. One event per handover, with the list, so the new owner gets one message and not one per task (every task also has its own `tasks.task.assigned` with the same `reason`, for Mail). Consumers: Chat (a message with the list to `toUserId`, the manager) and the hub (inbox). `tasks` is cut at 200 items; `count` is the real number.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fromUserId", "toUserId", "reason", "count", "tasks", "refs"],
+  "properties": {
+    "fromUserId": {
+      "type": "string"
+    },
+    "toUserId": {
+      "type": "string"
+    },
+    "reason": {
+      "enum": ["departure", "disabled", "admin"]
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["taskUrn", "title", "projectUrn", "dueOn"],
+        "properties": {
+          "taskUrn": {
+            "type": "string",
+            "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "projectUrn": {
+            "type": ["string", "null"],
+            "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+          },
+          "dueOn": {
+            "type": ["string", "null"],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Due date, null when none. A calendar day, YYYY-MM-DD, no time zone."
+          }
+        }
+      },
+      "maxItems": 200
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

@@ -45,14 +45,15 @@ This writes `stack/.env` (see `stack/.env.example`): `TUNAKO_APPS`, which every 
 Disabling an app disables every app that **requires** it. Enabling an app enables what it requires. **Uses** never cascades: the app stays, only the feature that links to the missing app disappears. Events of a disabled app wait in the stream, and its consumers catch up when it is enabled again.
 
 <!-- apps-table:start -->
+
 | App | Family | Requires | Uses |
 | --- | --- | --- | --- |
 | Chat | talk | - | `drive`, `tasks`, `ai`, `crm`, `mail`, `notes`, `people` |
-| Mail | talk | `drive` | `crm`, `people`, `chat`, `expenses`, `ai` |
+| Mail | talk | `drive` | `crm`, `people`, `chat`, `expenses`, `ai`, `tasks` |
 | CRM | talk | - | `chat`, `mail`, `tasks`, `ai`, `docs`, `sign` |
 | AI | talk | - | `drive`, `docs` |
 | Docs | create | `drive` | `chat`, `crm`, `sign`, `ai`, `people`, `mail` |
-| Notes | create | - | `drive`, `chat`, `ai`, `tasks`, `people` |
+| Notes | create | - | `drive`, `chat`, `ai`, `tasks`, `people`, `mail` |
 | Drive | create | - | `chat`, `mail`, `ai`, `tasks`, `sign`, `devices`, `people` |
 | Tasks | organise | - | `chat`, `mail`, `crm`, `ai`, `drive`, `notes`, `forms`, `people` |
 | Forms | organise | - | `docs`, `chat`, `mail`, `crm`, `tasks`, `people` |
@@ -63,6 +64,7 @@ Disabling an app disables every app that **requires** it. Enabling an app enable
 | ID | run | - | - |
 | Sign | run | `drive` | `crm`, `mail`, `tasks` |
 | Devices | run | `vault`, `id` | `chat`, `people`, `tasks` |
+
 <!-- apps-table:end -->
 
 (Generated from `packages/contracts/src/apps.ts` by `node scripts/readme-table.mjs`; CI fails if it drifts.)

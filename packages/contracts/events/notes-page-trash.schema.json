@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/notes-page-trash.schema.json",
+  "title": "NotesPageTrashData",
+  "description": "Data of app.tunako.notes.page.trashed and .restored. A trashed page and its sub-pages leave the search and the backlinks, the cards elsewhere turn into \"page deleted\" with a restore link (C-126 style) and come back on restore. Emptying the trash for good (30 days, or the admin setting) is the open `app.tunako.notes.page.deleted` event. Consumer: the hub (removes or restores the search document).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["pageUrn", "spaceUrn", "title", "actorId", "refs"],
+  "properties": {
+    "pageUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "spaceUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "actorId": {
+      "type": "string"
+    },
+    "descendants": {
+      "type": "integer",
+      "description": "How many sub-pages went with it.",
+      "minimum": 0
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/mail-booking-created.schema.json",
+  "title": "MailBookingCreatedData",
+  "description": "Data of app.tunako.mail.booking.created: a client booked a slot on a public booking page (T-086). The subject is the calendar event Mail created for the host. Consumers: the CRM (adds the contact when the address is unknown and puts the appointment on its timeline) and the hub (an inbox item for the host). The guest name and address are personal data of somebody who is not a user: they are in the event because the CRM cannot create the contact without them, and the CRM must treat them as it treats any other contact.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eventUrn",
+    "bookingPageId",
+    "bookingPageName",
+    "hostId",
+    "start",
+    "end",
+    "guestName",
+    "guestEmail",
+    "refs"
+  ],
+  "properties": {
+    "eventUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "bookingPageId": {
+      "type": "string"
+    },
+    "bookingPageName": {
+      "type": "string",
+      "description": "The type of appointment, \"Premier rendez-vous\"."
+    },
+    "hostId": {
+      "type": "string",
+      "description": "The user whose calendar got the event."
+    },
+    "start": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "end": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "timezone": {
+      "type": "string",
+      "description": "IANA time zone of the host, in which the page showed its slots."
+    },
+    "guestName": {
+      "type": "string"
+    },
+    "guestEmail": {
+      "type": "string"
+    },
+    "createCrmContact": {
+      "type": "boolean",
+      "description": "The page asks the CRM to create the contact when the address is unknown (an option of the page)."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

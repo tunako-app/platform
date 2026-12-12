@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/notes-page-created.schema.json",
+  "title": "NotesPageCreatedData",
+  "description": "Data of app.tunako.notes.page.created. Consumers: the hub (search index: title and the start of the text, filtered at query time by the page `viewer` relation, so a restricted space stays invisible, R-075) and Home. `textContent` is the Markdown of the page cut at 8192 characters.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["pageUrn", "spaceUrn", "title", "kind", "authorId", "refs"],
+  "properties": {
+    "pageUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "spaceUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "parentUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The parent page, null at the root of the space."
+    },
+    "title": {
+      "type": "string"
+    },
+    "kind": {
+      "enum": ["page", "meeting", "quick"],
+      "description": "meeting = a meeting note, quick = a quick capture in \"Mes notes\"."
+    },
+    "authorId": {
+      "type": "string"
+    },
+    "eventUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The Mail calendar event a meeting note was made from, else null."
+    },
+    "textContent": {
+      "type": "string",
+      "description": "The Markdown, first 8192 characters, for search indexing.",
+      "maxLength": 8192
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

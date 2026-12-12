@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/tasks-task-updated.schema.json",
+  "title": "TasksTaskUpdatedData",
+  "description": "Data of app.tunako.tasks.task.updated: a title, status, assignee or project change that is not a creation, a completion or a due date change. Consumers: the hub (search document: title, state), Notes (a checkbox line carrying this task URN is checked or unchecked, O-026) and Mail (the title of the due-date event). Completing a task publishes `tasks.task.completed` AND this event with `status` done, so a consumer that only wants status changes reads one type.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["taskUrn", "title", "changed", "status", "refs"],
+  "properties": {
+    "taskUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "changed": {
+      "type": "array",
+      "items": {
+        "enum": ["title", "status", "assignee", "project", "priority", "description"]
+      },
+      "minItems": 1
+    },
+    "status": {
+      "enum": ["todo", "in_progress", "blocked", "done"],
+      "description": "The four logical statuses. A project may rename them; events always carry the logical one."
+    },
+    "statusLabel": {
+      "type": "string",
+      "description": "The name the project gives to this status."
+    },
+    "assigneeId": {
+      "type": ["string", "null"]
+    },
+    "projectUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "sourceUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The object the task comes from, when there is one."
+    },
+    "mentions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "User ids newly written <@id> in the description by this change (O-010)."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

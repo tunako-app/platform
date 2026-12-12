@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/notes-comment-created.schema.json",
+  "title": "NotesCommentCreatedData",
+  "description": "Data of app.tunako.notes.comment.created. The subject is the page. Consumer: the hub (an inbox item for every user in `mentions`, and for the author of the comment this one answers). The text is a comment on a page the mentioned person may read; the hub checks the page `viewer` relation before it shows the item.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["pageUrn", "commentId", "authorId", "text", "mentions", "refs"],
+  "properties": {
+    "pageUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "commentId": {
+      "type": "string"
+    },
+    "parentCommentId": {
+      "type": ["string", "null"],
+      "description": "The first comment of the thread this one answers, null for a new thread."
+    },
+    "authorId": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 4000
+    },
+    "mentions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "User ids written <@id> in the text."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

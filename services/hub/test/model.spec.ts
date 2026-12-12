@@ -127,3 +127,149 @@ describe('the authorization model', () => {
     expect(await can('ivan', 'viewer', 'folder:hr-bob')).toBe(false);
   });
 });
+
+// Phase 2: Chat, Tasks, Notes and Mail relations, the audiences Drive shares with, and the leaks that must
+// stay shut (a guest in Drive, an admin in a mailbox, a private list, a restricted space).
+describe('the authorization model, phase 2', () => {
+  let fga: OpenFgaClient;
+  const can = async (user: string, relation: string, object: string) =>
+    (await fga.check({ user: `user:${user}`, relation, object })).allowed === true;
+
+  beforeAll(async () => {
+    const admin = new OpenFgaClient({ apiUrl: URL });
+    const { id } = await admin.createStore({ name: `model-test-p2-${randomBytes(4).toString('hex')}` });
+    fga = new OpenFgaClient({ apiUrl: URL, storeId: id });
+    await fga.writeAuthorizationModel(MODEL);
+    const t = (user: string, relation: string, object: string) => ({ user, relation, object });
+    await fga.write({
+      writes: [
+        t('user:alice', 'member', 'organization:acme'),
+        t('user:bob', 'member', 'organization:acme'),
+        t('user:carol', 'member', 'organization:acme'),
+        t('user:root', 'admin', 'organization:acme'),
+        t('user:alice', 'member', 'team:sales'),
+        // Chat: a public channel, a private one with a guest, a conversation, calls, the channel's Drive folder
+        t('organization:acme', 'org', 'channel:general'),
+        t('user:alice', 'owner', 'channel:priv'),
+        t('user:alice', 'roster', 'channel:priv'),
+        t('user:gus', 'guest', 'channel:priv'),
+        t('channel:priv', 'channel', 'message:m1'),
+        t('user:alice', 'participant', 'conversation:d1'),
+        t('user:bob', 'participant', 'conversation:d1'),
+        t('channel:priv', 'channel', 'call:c1'),
+        t('user:bob', 'host', 'call:c1'),
+        t('conversation:d1', 'conversation', 'call:c2'),
+        t('channel:priv#roster', 'editor', 'folder:channel-files'),
+        t('channel:priv#reader', 'reader', 'folder:channel-files'),
+        // Tasks: a project given to a group, a personal list, a task with no project
+        t('team:sales#member', 'editor', 'project:p1'),
+        t('user:bob', 'owner', 'project:p1'),
+        t('project:p1', 'project', 'task:t1'),
+        t('user:carol', 'assignee', 'task:t1'),
+        t('user:carol', 'owner', 'project:mine'),
+        t('project:mine', 'project', 'task:t2'),
+        t('user:alice', 'creator', 'task:t3'),
+        t('project:p1#can_edit', 'editor', 'folder:project-files'),
+        // Notes: a team space, the company space, a personal space
+        t('team:sales#member', 'editor', 'space:team'),
+        t('user:bob', 'owner', 'space:team'),
+        t('organization:acme#member', 'reader', 'space:company'),
+        t('user:carol', 'owner', 'space:personal'),
+        t('space:team', 'space', 'page:p1'),
+        t('space:company', 'space', 'page:p0'),
+        t('space:personal', 'space', 'page:p2'),
+        t('space:team#can_edit', 'editor', 'folder:space-files'),
+        // Mail: a personal mailbox, a shared one, a thread made citable, a calendar and its event
+        t('user:alice', 'owner', 'mailbox:alice'),
+        t('user:bob', 'manager', 'mailbox:support'),
+        t('team:sales#member', 'member', 'mailbox:support'),
+        t('mailbox:support', 'mailbox', 'mailthread:th1'),
+        t('mailbox:support#viewer', 'reader', 'folder:mail-files'),
+        t('user:alice', 'owner', 'calendar:alice'),
+        t('calendar:alice', 'calendar', 'event:e1'),
+        t('user:bob', 'attendee', 'event:e1'),
+        t('organization:acme#member', 'reader', 'calendar:company'),
+        t('user:alice', 'owner', 'addressbook:ab'),
+      ],
+    });
+  });
+
+  afterAll(async () => {
+    await fga.deleteStore();
+  });
+
+  it('lets everybody read a public channel but only its roster post, and keeps a private one private', async () => {
+    expect(await can('carol', 'member', 'channel:general')).toBe(true);
+    expect(await can('carol', 'poster', 'channel:general')).toBe(false);
+    expect(await can('alice', 'poster', 'channel:priv')).toBe(true);
+    expect(await can('carol', 'member', 'channel:priv')).toBe(false);
+    expect(await can('alice', 'viewer', 'message:m1')).toBe(true);
+    expect(await can('carol', 'viewer', 'message:m1')).toBe(false);
+  });
+
+  it('gives a guest one channel and its messages, and no Drive', async () => {
+    expect(await can('gus', 'member', 'channel:priv')).toBe(true);
+    expect(await can('gus', 'poster', 'channel:priv')).toBe(true);
+    expect(await can('gus', 'viewer', 'message:m1')).toBe(true);
+    expect(await can('gus', 'member', 'channel:general')).toBe(false);
+    expect(await can('alice', 'can_edit', 'folder:channel-files')).toBe(true);
+    expect(await can('gus', 'viewer', 'folder:channel-files')).toBe(false);
+  });
+
+  it('shows a conversation and its calls to the participants only', async () => {
+    expect(await can('bob', 'viewer', 'conversation:d1')).toBe(true);
+    expect(await can('carol', 'viewer', 'conversation:d1')).toBe(false);
+    expect(await can('alice', 'viewer', 'call:c2')).toBe(true);
+    expect(await can('carol', 'viewer', 'call:c2')).toBe(false);
+    expect(await can('bob', 'viewer', 'call:c1')).toBe(true);
+    expect(await can('alice', 'viewer', 'call:c1')).toBe(true);
+    expect(await can('carol', 'viewer', 'call:c1')).toBe(false);
+  });
+
+  it('sees a task through its project, its people, and nothing else', async () => {
+    expect(await can('alice', 'can_edit', 'task:t1')).toBe(true);
+    expect(await can('carol', 'viewer', 'task:t1')).toBe(true);
+    expect(await can('carol', 'can_edit', 'task:t1')).toBe(true);
+    expect(await can('carol', 'viewer', 'task:t2')).toBe(true);
+    expect(await can('alice', 'viewer', 'task:t2')).toBe(false);
+    expect(await can('alice', 'viewer', 'task:t3')).toBe(true);
+    expect(await can('bob', 'viewer', 'task:t3')).toBe(false);
+    expect(await can('alice', 'can_edit', 'folder:project-files')).toBe(true);
+    expect(await can('carol', 'viewer', 'folder:project-files')).toBe(false);
+  });
+
+  it('gives a space four levels by group, and a page takes its space', async () => {
+    expect(await can('alice', 'can_edit', 'page:p1')).toBe(true);
+    expect(await can('alice', 'can_admin', 'page:p1')).toBe(false);
+    expect(await can('bob', 'can_admin', 'page:p1')).toBe(true);
+    expect(await can('carol', 'viewer', 'page:p1')).toBe(false);
+    expect(await can('carol', 'viewer', 'page:p0')).toBe(true);
+    expect(await can('carol', 'can_comment', 'page:p0')).toBe(false);
+    expect(await can('carol', 'can_edit', 'page:p2')).toBe(true);
+    expect(await can('alice', 'viewer', 'page:p2')).toBe(false);
+    expect(await can('alice', 'can_edit', 'folder:space-files')).toBe(true);
+    expect(await can('carol', 'viewer', 'folder:space-files')).toBe(false);
+  });
+
+  it('opens a mailbox to its owner, its managers and members, an admin excluded', async () => {
+    expect(await can('alice', 'viewer', 'mailbox:alice')).toBe(true);
+    expect(await can('bob', 'viewer', 'mailbox:alice')).toBe(false);
+    expect(await can('root', 'viewer', 'mailbox:alice')).toBe(false);
+    expect(await can('bob', 'viewer', 'mailthread:th1')).toBe(true);
+    expect(await can('alice', 'viewer', 'mailthread:th1')).toBe(true);
+    expect(await can('carol', 'viewer', 'mailthread:th1')).toBe(false);
+    expect(await can('alice', 'viewer', 'folder:mail-files')).toBe(true);
+    expect(await can('carol', 'viewer', 'folder:mail-files')).toBe(false);
+  });
+
+  it('shows an event to its calendar, its organizer and its invitees', async () => {
+    expect(await can('alice', 'can_edit', 'event:e1')).toBe(true);
+    expect(await can('bob', 'viewer', 'event:e1')).toBe(true);
+    expect(await can('bob', 'can_edit', 'event:e1')).toBe(false);
+    expect(await can('carol', 'viewer', 'event:e1')).toBe(false);
+    expect(await can('carol', 'viewer', 'calendar:company')).toBe(true);
+    expect(await can('carol', 'can_edit', 'calendar:company')).toBe(false);
+    expect(await can('alice', 'can_edit', 'addressbook:ab')).toBe(true);
+    expect(await can('bob', 'viewer', 'addressbook:ab')).toBe(false);
+  });
+});

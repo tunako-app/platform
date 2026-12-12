@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/notes-page-updated.schema.json",
+  "title": "NotesPageUpdatedData",
+  "description": "Data of app.tunako.notes.page.updated. Published at most once a minute per page, after the last edit of a collaborative session, so a session of typing is one event, not one per keystroke. Consumer: the hub (search index, and an inbox item for every user in `mentions`, C-040). A checkbox ticked on a line that carries a task URN is not carried by this event: Notes sets the status of the task through the API of Tasks with the token of the editor (C-039). `mentions` lists only the people mentioned since the previous event, so nobody is notified twice for the same `<@id>`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["pageUrn", "spaceUrn", "title", "changed", "editorIds", "refs"],
+  "properties": {
+    "pageUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "spaceUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "changed": {
+      "type": "array",
+      "items": {
+        "enum": ["title", "content", "parent", "space", "owner"]
+      },
+      "minItems": 1
+    },
+    "editorIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Who edited since the previous event."
+    },
+    "version": {
+      "type": "integer",
+      "description": "The version number the edit produced (see the versions endpoints).",
+      "minimum": 1
+    },
+    "mentions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "User ids newly mentioned with <@id>. Absent means none."
+    },
+    "textContent": {
+      "type": "string",
+      "description": "The Markdown, first 8192 characters, for search indexing. Absent when only the position changed.",
+      "maxLength": 8192
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

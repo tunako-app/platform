@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/tasks-task-assigned.schema.json",
+  "title": "TasksTaskAssignedData",
+  "description": "Data of app.tunako.tasks.task.assigned: the assignee of a task was set or changed, creation included (`reason` creation). Consumers: Chat (a message in the assignee's \"Tunako\" conversation with the task card and a \"Marquer comme fait\" button, O-003), Mail (the due date appears in the new assignee's calendar and leaves the previous one, O-011), the hub (inbox item and the tile badge, O-035). The hub already makes an item from `task.created`: it ignores `reason` creation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["taskUrn", "title", "assigneeId", "assignedBy", "reason", "refs"],
+  "properties": {
+    "taskUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "assigneeId": {
+      "type": "string",
+      "description": "The new assignee."
+    },
+    "previousAssigneeId": {
+      "type": ["string", "null"],
+      "description": "Null when the task had none."
+    },
+    "assignedBy": {
+      "type": "string",
+      "description": "User id, or `system` for an automatic assignment."
+    },
+    "reason": {
+      "enum": ["creation", "manual", "departure", "disabled", "admin", "template"],
+      "description": "template = a project made from a template (arrival checklist)."
+    },
+    "projectUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The project, null for a task with none."
+    },
+    "dueOn": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "The due date, null when none. A calendar day, YYYY-MM-DD, no time zone."
+    },
+    "sourceUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The object the task comes from, when there is one."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

@@ -1,6 +1,6 @@
 {
   "name": "@tunako/ui",
-  "version": "2026.12.3",
+  "version": "2026.12.4",
   "description": "The Recif design system of Tunako: colour and type tokens, self-hosted fonts, logo marks, base CSS classes.",
   "license": "MIT",
   "type": "module",

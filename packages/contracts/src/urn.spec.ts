@@ -7,6 +7,8 @@ const ctx = {
     chat: 'http://localhost:4101',
     tasks: 'http://localhost:4102',
     drive: 'http://localhost:4103',
+    mail: 'http://localhost:4105',
+    notes: 'http://localhost:4109',
   },
 };
 const FILE = 'urn:tunako:acme:drive:file:5f0c9a1e-77d2-4b8e-9c01-aaaaaaaaaaaa';
@@ -54,6 +56,19 @@ describe('urn', () => {
       relation: 'viewer',
     });
     expect(fgaObjectOf('urn:tunako:acme:id:team:t1')).toEqual({ object: 'team:t1', relation: 'member' });
+    // Phase 2: a conversation and a call are viewed through participation and the room, a page through its
+    // space, a task through its project, a mail thread through its mailbox.
+    for (const [urn, object] of [
+      ['urn:tunako:acme:chat:conversation:d1', 'conversation:d1'],
+      ['urn:tunako:acme:chat:call:c1', 'call:c1'],
+      ['urn:tunako:acme:notes:page:p1', 'page:p1'],
+      ['urn:tunako:acme:notes:space:s1', 'space:s1'],
+      ['urn:tunako:acme:tasks:project:pr1', 'project:pr1'],
+      ['urn:tunako:acme:mail:mailthread:th1', 'mailthread:th1'],
+      ['urn:tunako:acme:mail:event:e1', 'event:e1'],
+    ] as const) {
+      expect(fgaObjectOf(urn)).toEqual({ object, relation: 'viewer' });
+    }
     // A user is a subject, not a viewable object.
     expect(fgaObjectOf('urn:tunako:acme:id:user:alice')).toBeNull();
     expect(fgaObjectOf('nope')).toBeNull();
@@ -72,6 +87,16 @@ describe('urn', () => {
       expect(urlToUrn('http://localhost:4102/tasks/t-9/', ctx)).toBe('urn:tunako:acme:tasks:task:t-9');
       expect(urlToUrn('http://localhost:4101/channels/general', ctx)).toBe(
         'urn:tunako:acme:chat:channel:general',
+      );
+    });
+    it('converts the phase 2 pretty URLs', () => {
+      expect(urlToUrn('http://localhost:4109/pages/p42', ctx)).toBe('urn:tunako:acme:notes:page:p42');
+      expect(urlToUrn('http://localhost:4109/spaces/s1', ctx)).toBe('urn:tunako:acme:notes:space:s1');
+      expect(urlToUrn('http://localhost:4102/projects/pr1', ctx)).toBe('urn:tunako:acme:tasks:project:pr1');
+      expect(urlToUrn('http://localhost:4105/threads/th1', ctx)).toBe('urn:tunako:acme:mail:mailthread:th1');
+      expect(urlToUrn('http://localhost:4105/events/e1', ctx)).toBe('urn:tunako:acme:mail:event:e1');
+      expect(urlToUrn('http://localhost:4101/conversations/d1', ctx)).toBe(
+        'urn:tunako:acme:chat:conversation:d1',
       );
     });
     it('returns null for unknown origins and unknown paths', () => {
