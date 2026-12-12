@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/id-session-revoked.schema.json",
+  "title": "IdSessionRevokedData",
+  "description": "Data of app.tunako.id.session.revoked: a session (or every session) of a person ended before its access token expired. Every service refuses the access tokens of that user (or that `sid`) issued before `revokedAt`. `id.user.disabled` and `id.user.compromised` mean the same for all sessions and need no companion event: their envelope `time` is the revocation time.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["userUrn", "userId", "sid", "revokedAt", "refs"],
+  "properties": {
+    "userUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "userId": {
+      "type": "string"
+    },
+    "sid": {
+      "type": ["string", "null"],
+      "description": "The `sid` claim of the revoked session, or null when every session of the user is revoked (sign out everywhere)."
+    },
+    "revokedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When ID revoked it. A token whose `iat` is not after this instant is refused."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

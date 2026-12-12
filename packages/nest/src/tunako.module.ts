@@ -11,6 +11,7 @@ import { Db } from './db';
 import { Fga } from './fga';
 import { Nats } from './nats';
 import { Outbox } from './outbox';
+import { Revocations } from './revocations';
 
 export interface TunakoModuleOptions {
   app: AppName;
@@ -30,7 +31,7 @@ export interface TunakoModuleOptions {
 
 /**
  * `TunakoModule.forRoot({ app, migrationsDir, cards? })`: global module giving a service the
- * AuthGuard (APP_GUARD), `Apps`, `Db`, `Nats`, `Outbox` (+ relay), `Events`, `Fga`, GET /api/health and
+ * AuthGuard (APP_GUARD), `Apps`, `Db`, `Nats`, `Outbox` (+ relay), `Events`, `Fga`, `Revocations`, GET /api/health and
  * GET /config.json, and the card endpoint when `cards` is given.
  */
 @Global()
@@ -53,6 +54,7 @@ export class TunakoModule {
       Outbox,
       Events,
       Fga,
+      Revocations,
       ...(opts.cards ? [{ provide: CARD_PROVIDER, useClass: opts.cards }] : []),
     ];
     return {
@@ -60,7 +62,7 @@ export class TunakoModule {
       global: true,
       controllers: [HealthController, ...(opts.cards ? [RefsController] : [])],
       providers,
-      exports: [TUNAKO_CONFIG, Apps, Db, Nats, Outbox, Events, Fga],
+      exports: [TUNAKO_CONFIG, Apps, Db, Nats, Outbox, Events, Fga, Revocations],
     };
   }
 }

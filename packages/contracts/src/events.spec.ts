@@ -352,6 +352,12 @@ describe('the completing revision: the rest of the MVP', () => {
         notMeUrl: 'https://id.example/not-me/abc',
       }),
       valid('app.tunako.id.user.compromised', USER, { userUrn: USER, userId: 'alice', declaredBy: 'root' }),
+      valid('app.tunako.id.session.revoked', USER, {
+        userUrn: USER,
+        userId: 'alice',
+        sid: null,
+        revokedAt: '2026-01-01T10:00:00.000Z',
+      }),
       valid('app.tunako.id.team.approles.changed', TEAM, {
         teamUrn: TEAM,
         appRoles: [{ app: 'expenses', role: 'approver' }],

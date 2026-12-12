@@ -16,6 +16,7 @@ import type { DriveFolderCreatedData } from './generated/drive-folder-created.js
 import type { DriveItemTrashData } from './generated/drive-item-trash.js';
 import type { DriveLinkCreatedData } from './generated/drive-link-created.js';
 import type { IdSecurityNoticeData } from './generated/id-security-notice.js';
+import type { IdSessionRevokedData } from './generated/id-session-revoked.js';
 import type { IdTeamAppRolesChangedData } from './generated/id-team-app-roles-changed.js';
 import type { IdTeamCreatedData } from './generated/id-team-created.js';
 import type { IdTeamMemberAddedData } from './generated/id-team-member-added.js';
@@ -63,6 +64,7 @@ export type {
   DriveItemTrashData,
   DriveLinkCreatedData,
   IdSecurityNoticeData,
+  IdSessionRevokedData,
   IdTeamAppRolesChangedData,
   IdTeamCreatedData,
   IdTeamMemberAddedData,
@@ -136,6 +138,7 @@ export interface EventDataByType {
   'app.tunako.drive.file.text.extracted': DriveFileTextExtractedData;
   'app.tunako.id.security.notice': IdSecurityNoticeData;
   'app.tunako.id.user.compromised': IdUserCompromisedData;
+  'app.tunako.id.session.revoked': IdSessionRevokedData;
   'app.tunako.id.team.approles.changed': IdTeamAppRolesChangedData;
   'app.tunako.vault.rotation.requested': VaultRotationRequestedData;
   'app.tunako.vault.secret.rotated': VaultSecretRotatedData;
@@ -187,6 +190,7 @@ export const EVENT_TYPES = Object.keys({
   'app.tunako.drive.file.text.extracted': 0,
   'app.tunako.id.security.notice': 0,
   'app.tunako.id.user.compromised': 0,
+  'app.tunako.id.session.revoked': 0,
   'app.tunako.id.team.approles.changed': 0,
   'app.tunako.vault.rotation.requested': 0,
   'app.tunako.vault.secret.rotated': 0,
@@ -283,6 +287,7 @@ const DATA_SCHEMA_BY_TYPE: Record<EventType, keyof typeof schemas> = {
   'app.tunako.drive.file.text.extracted': 'drive-file-text-extracted',
   'app.tunako.id.security.notice': 'id-security-notice',
   'app.tunako.id.user.compromised': 'id-user-compromised',
+  'app.tunako.id.session.revoked': 'id-session-revoked',
   'app.tunako.id.team.approles.changed': 'id-team-app-roles-changed',
   'app.tunako.vault.rotation.requested': 'vault-rotation-requested',
   'app.tunako.vault.secret.rotated': 'vault-secret-rotated',

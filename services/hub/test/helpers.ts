@@ -109,9 +109,10 @@ export async function startHub(env: Record<string, string> = {}, config: Partial
     nats,
     fga,
     meili,
-    /** A bearer token for `userId`. */
-    token: (userId: string) =>
+    /** A bearer token for `userId`, issued at `iat` (epoch seconds, default now). */
+    token: (userId: string, iat = Math.floor(Date.now() / 1000)) =>
       new SignJWT({ name: userId, org: 'acme' })
+        .setIssuedAt(iat)
         .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
         .setIssuer(cfg.oidcIssuer)
         .setAudience(cfg.oidcResource)

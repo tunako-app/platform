@@ -6,6 +6,15 @@ export interface AuthUser {
   id: string;
   name: string;
   org: string;
+  /** Claims below are set only when the token carries them. */
+  /** `role` claim (`admin`, ...). */
+  role?: string;
+  /** `sid` claim: the ID session the token belongs to. */
+  sid?: string;
+  /** `kind` claim: what sort of token ID issued. */
+  kind?: string;
+  /** `step_up` claim: the purpose a step-up token was issued for. Services refuse it unless they expect it. */
+  step_up?: string;
 }
 
 export const IS_PUBLIC = 'tunako:isPublic';

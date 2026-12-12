@@ -24,3 +24,40 @@ describe('the built package', () => {
     expect(JSON.parse(readFileSync(resolve('tokens.json'), 'utf8')).name).toBe('Tunako');
   });
 });
+
+describe('the marks', () => {
+  const apps = [
+    'chat',
+    'mail',
+    'crm',
+    'ai',
+    'docs',
+    'notes',
+    'drive',
+    'tasks',
+    'forms',
+    'home',
+    'expenses',
+    'people',
+    'vault',
+    'id',
+    'sign',
+    'devices',
+  ];
+  const kinds = ['mark', 'mark-dark', 'mark-ink', 'icon'];
+
+  it('ships the four variants of the Tunako mark and of the sixteen apps as files', () => {
+    for (const name of ['tunako', ...apps]) {
+      for (const kind of kinds) {
+        const file = resolve(`marks/${name}-${kind}.svg`);
+        expect(readFileSync(file, 'utf8'), `${name}-${kind}`).toContain('<svg');
+      }
+    }
+  });
+
+  it('exports the same SVG, byte for byte, as a string', async () => {
+    const { marks } = await import('@tunako/ui/marks');
+    expect(Object.keys(marks)).toHaveLength(68);
+    expect(marks['drive-mark']).toBe(readFileSync(resolve('marks/drive-mark.svg'), 'utf8').trim());
+  });
+});

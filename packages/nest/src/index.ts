@@ -18,5 +18,6 @@ export { type BuildEventInput, buildEvent, subjectForType } from './events';
 export { Fga, type Tuple } from './fga';
 export { Nats } from './nats';
 export { Outbox } from './outbox';
+export { Revocations } from './revocations';
 export { TunakoModule, type TunakoModuleOptions } from './tunako.module';
 export { type AuthUser, CurrentUser, IS_PUBLIC, Public } from './user';

@@ -176,6 +176,10 @@ channels:
     address: tunako.id.user.compromised
     messages:
       idUserCompromised: { $ref: "#/components/messages/idUserCompromised" }
+  idSessionRevoked:
+    address: tunako.id.session.revoked
+    messages:
+      idSessionRevoked: { $ref: "#/components/messages/idSessionRevoked" }
   idTeamApprolesChanged:
     address: tunako.id.team.approles.changed
     messages:
@@ -382,6 +386,10 @@ operations:
     action: send
     channel: { $ref: "#/channels/idUserCompromised" }
     summary: ID publishes a compromised account (outbox); Vault and Devices react.
+  idPublishesSessionRevoked:
+    action: send
+    channel: { $ref: "#/channels/idSessionRevoked" }
+    summary: ID publishes a revoked session, or every session of a user (outbox); every service refuses the older tokens.
   idPublishesTeamApprolesChanged:
     action: send
     channel: { $ref: "#/channels/idTeamApprolesChanged" }
@@ -779,6 +787,15 @@ components:
           - properties:
               type: { const: app.tunako.id.user.compromised }
               data: { $ref: "events/id-user-compromised.schema.json" }
+    idSessionRevoked:
+      name: app.tunako.id.session.revoked
+      title: A session was revoked
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.session.revoked }
+              data: { $ref: "events/id-session-revoked.schema.json" }
     idTeamApprolesChanged:
       name: app.tunako.id.team.approles.changed
       title: The app roles of a group changed

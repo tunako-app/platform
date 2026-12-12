@@ -60,6 +60,7 @@ function sessionOf(
       name: text(profile.name) ?? id,
       email: text(profile.email),
       org: text(profile.org) ?? config.org,
+      role: text(profile.role),
       signOut: () => manager.signoutRedirect({ post_logout_redirect_uri: `${window.location.origin}/` }),
     },
     async getToken() {

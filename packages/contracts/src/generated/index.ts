@@ -16,6 +16,7 @@ export * from './drive-item-trash.js';
 export * from './drive-link-created.js';
 export * from './envelope.js';
 export * from './id-security-notice.js';
+export * from './id-session-revoked.js';
 export * from './id-team-app-roles-changed.js';
 export * from './id-team-created.js';
 export * from './id-team-member-added.js';
