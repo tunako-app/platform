@@ -57,3 +57,13 @@ export function stubFetch(routes: Record<string, unknown | (() => Response)>) {
 }
 
 export { json };
+
+/** jsdom has no layout: say whether the window is narrower than 640 px. */
+export function stubWidth(narrow: boolean) {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: narrow,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}

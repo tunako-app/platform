@@ -1,0 +1,103 @@
+openapi: 3.1.0
+info:
+  title: Tunako "To do" widget contract
+  version: 2026.12.3
+  description: |
+    The small contract every app can serve so that Home shows what waits for the person in one block
+    ("À faire"): a leave to approve, a task, a document to sign, an invoice to check, a form to fill.
+
+    An app implements `GET /api/todo` on its own URL. It answers for the caller only (the bearer token
+    names them) and lists only what the caller may see and has to act on, so a person with nothing to
+    do, or no right in that app, gets an empty list. An app that is not enabled in the organization is
+    not called. An app that does not implement it simply answers 404 and Home skips it.
+
+    Home aggregates: its own `GET /api/todo` (see `home.yaml`) calls every enabled app with the user's
+    token, merges and sorts the items, and reports the apps that did not answer. The web never calls the
+    apps' `/api/todo` itself.
+
+    An item points at an object by URN (the card opens it) and may carry quick actions. An action is a
+    plain HTTP call that Home's web page makes, with the user's token, on the URL of the app that served
+    the item, so "Approve" in Home is the same call as the app's own button and applies the same rules.
+servers:
+  - url: http://localhost:5113
+    description: Any app implements this path on its own URL (People shown).
+security:
+  - bearer: []
+paths:
+  /api/todo:
+    get:
+      operationId: getTodo
+      summary: What waits for the caller in this app
+      parameters:
+        - name: limit
+          in: query
+          description: At most this many items, most urgent first. Default 20, at most 100.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: The items and the total, which may be more than the items returned.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TodoList" }
+        "401": { description: Missing or invalid token. }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    TodoList:
+      type: object
+      required: [count, items]
+      properties:
+        count: { type: integer, minimum: 0, description: "How many things wait, the badge counter." }
+        items: { type: array, items: { $ref: "#/components/schemas/TodoItem" } }
+    TodoItem:
+      type: object
+      required: [urn, title, due, actions]
+      properties:
+        urn:
+          {
+            type: string,
+            description: "The object to open (a leave request, a task...).",
+            examples: ["urn:tunako:acme:people:leave:7c1e"],
+          }
+        title:
+          {
+            type: string,
+            description: "What to do, in the user's language.",
+            examples: [Approve Alice Martin's leave, 12 to 16 January],
+          }
+        due:
+          {
+            type: [string, "null"],
+            format: date-time,
+            description: When it is due. Null when there is no date.,
+          }
+        actions:
+          type: array
+          description: Quick actions in display order. Empty means "just open the object".
+          items: { $ref: "#/components/schemas/TodoAction" }
+    TodoAction:
+      type: object
+      required: [id, label, method, path]
+      properties:
+        id:
+          {
+            type: string,
+            description: "Stable name: `approve`, `refuse`, `done`, `open`...",
+            examples: [approve],
+          }
+        label: { type: string, description: "Button text, in the user's language.", examples: [Approve] }
+        method: { enum: [POST, PUT, PATCH, DELETE] }
+        path:
+          {
+            type: string,
+            description: "Path on the app that served the item, with no host.",
+            examples: [/api/leave-requests/7c1e/approve],
+          }
+        body:
+          {
+            type: object,
+            additionalProperties: true,
+            description: "JSON body to send, when the call needs one.",
+          }
+        style: { enum: [primary, neutral, danger], default: neutral }

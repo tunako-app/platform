@@ -26,6 +26,10 @@ export interface TunakoConfig {
   oidcJwksUrl: string;
   /** The single audience of every access token. */
   oidcResource: string;
+  /** The longest an access token can live (env TOKEN_MAX_AGE_SECONDS): older revocations are purged. */
+  tokenMaxAgeSeconds: number;
+  /** How often the revocation memory merges the table, for events another replica handled. */
+  revocationRefreshMs: number;
   /** Browser-facing base URL of each app and of the hub. */
   appUrls: Record<AppName, string>;
   /** The apps that run (env TUNAKO_APPS resolved: requirements added, `id` always there). */
@@ -95,6 +99,8 @@ export function loadConfig(opts: ConfigOptions, env: NodeJS.ProcessEnv = process
     oidcIssuer: issuer,
     oidcJwksUrl: env.OIDC_JWKS_URL ?? `${issuer}/jwks`,
     oidcResource: env.OIDC_RESOURCE ?? 'urn:tunako:api',
+    tokenMaxAgeSeconds: Number(env.TOKEN_MAX_AGE_SECONDS ?? 86_400),
+    revocationRefreshMs: Number(env.REVOCATION_REFRESH_MS ?? 5000),
     appUrls,
     enabledApps: apps.enabled,
     addedApps: apps.added,

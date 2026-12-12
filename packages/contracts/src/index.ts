@@ -1,50 +1,94 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormatsModule from 'ajv-formats';
+import type { BackupReportedData } from './generated/backup-reported.js';
 import type { ChatMessageCreatedData } from './generated/chat-message-created.js';
 import type { DeletedData } from './generated/deleted.js';
+import type { DevicesEquipmentReturnedData } from './generated/devices-equipment-returned.js';
 import type { DriveFileCreatedData } from './generated/drive-file-created.js';
 import type { DriveFileMovedData } from './generated/drive-file-moved.js';
+import type { DriveFileQuarantinedData } from './generated/drive-file-quarantined.js';
 import type { DriveFileSharedData } from './generated/drive-file-shared.js';
+import type { DriveFileTextExtractedData } from './generated/drive-file-text-extracted.js';
 import type { DriveFileUpdatedData } from './generated/drive-file-updated.js';
+import type { DriveFileVersionAddedData } from './generated/drive-file-version-added.js';
+import type { DriveFolderArchiveData } from './generated/drive-folder-archive.js';
 import type { DriveFolderCreatedData } from './generated/drive-folder-created.js';
+import type { DriveItemTrashData } from './generated/drive-item-trash.js';
+import type { DriveLinkCreatedData } from './generated/drive-link-created.js';
+import type { IdSecurityNoticeData } from './generated/id-security-notice.js';
+import type { IdSessionRevokedData } from './generated/id-session-revoked.js';
+import type { IdTeamAppRolesChangedData } from './generated/id-team-app-roles-changed.js';
 import type { IdTeamCreatedData } from './generated/id-team-created.js';
 import type { IdTeamMemberAddedData } from './generated/id-team-member-added.js';
 import type { IdTeamMemberRemovedData } from './generated/id-team-member-removed.js';
+import type { IdTeamUpdatedData } from './generated/id-team-updated.js';
+import type { IdUserCompromisedData } from './generated/id-user-compromised.js';
 import type { IdUserCreatedData } from './generated/id-user-created.js';
 import type { IdUserDisabledData } from './generated/id-user-disabled.js';
 import type { IdUserEnabledData } from './generated/id-user-enabled.js';
 import type { IdUserUpdatedData } from './generated/id-user-updated.js';
+import type { LifecycleReportedData } from './generated/lifecycle-reported.js';
 import type { PeopleEmployeeJoinedData } from './generated/people-employee-joined.js';
 import type { PeopleEmployeeLeftData } from './generated/people-employee-left.js';
+import type { PeopleEmployeeTeamChangedData } from './generated/people-employee-team-changed.js';
 import type { PeopleEmployeeUpdatedData } from './generated/people-employee-updated.js';
+import type { PeopleLeaveData } from './generated/people-leave.js';
+import type { PeopleTeamCreatedData } from './generated/people-team-created.js';
+import type { PeopleTeamUpdatedData } from './generated/people-team-updated.js';
+import type { PrivacyReportedData } from './generated/privacy-reported.js';
+import type { PrivacyRequestedData } from './generated/privacy-requested.js';
 import { schemas } from './generated/schemas.js';
 import type { TasksTaskCompletedData } from './generated/tasks-task-completed.js';
 import type { TasksTaskCreatedData } from './generated/tasks-task-created.js';
+import type { VaultRotationRequestedData } from './generated/vault-rotation-requested.js';
+import type { VaultSecretRotatedData } from './generated/vault-secret-rotated.js';
 import { parseUrn } from './urn.js';
 
 export * from './apps.js';
 export * from './urn.js';
 export * from './wire.js';
 export type {
+  BackupReportedData,
   ChatMessageCreatedData,
   DeletedData,
+  DevicesEquipmentReturnedData,
   DriveFileCreatedData,
   DriveFileMovedData,
+  DriveFileQuarantinedData,
   DriveFileSharedData,
+  DriveFileTextExtractedData,
   DriveFileUpdatedData,
+  DriveFileVersionAddedData,
+  DriveFolderArchiveData,
   DriveFolderCreatedData,
+  DriveItemTrashData,
+  DriveLinkCreatedData,
+  IdSecurityNoticeData,
+  IdSessionRevokedData,
+  IdTeamAppRolesChangedData,
   IdTeamCreatedData,
   IdTeamMemberAddedData,
   IdTeamMemberRemovedData,
+  IdTeamUpdatedData,
+  IdUserCompromisedData,
   IdUserCreatedData,
   IdUserDisabledData,
   IdUserEnabledData,
   IdUserUpdatedData,
+  LifecycleReportedData,
   PeopleEmployeeJoinedData,
   PeopleEmployeeLeftData,
+  PeopleEmployeeTeamChangedData,
   PeopleEmployeeUpdatedData,
+  PeopleLeaveData,
+  PeopleTeamCreatedData,
+  PeopleTeamUpdatedData,
+  PrivacyReportedData,
+  PrivacyRequestedData,
   TasksTaskCompletedData,
   TasksTaskCreatedData,
+  VaultRotationRequestedData,
+  VaultSecretRotatedData,
 };
 export { schemas };
 
@@ -76,6 +120,37 @@ export interface EventDataByType {
   'app.tunako.drive.folder.created': DriveFolderCreatedData;
   'app.tunako.drive.file.updated': DriveFileUpdatedData;
   'app.tunako.drive.file.moved': DriveFileMovedData;
+  'app.tunako.id.team.updated': IdTeamUpdatedData;
+  'app.tunako.people.team.created': PeopleTeamCreatedData;
+  'app.tunako.people.team.updated': PeopleTeamUpdatedData;
+  'app.tunako.people.employee.team.changed': PeopleEmployeeTeamChangedData;
+  'app.tunako.people.leave.approved': PeopleLeaveData;
+  'app.tunako.people.leave.refused': PeopleLeaveData;
+  'app.tunako.people.leave.cancelled': PeopleLeaveData;
+  'app.tunako.id.lifecycle.reported': LifecycleReportedData;
+  'app.tunako.drive.lifecycle.reported': LifecycleReportedData;
+  'app.tunako.drive.file.version.added': DriveFileVersionAddedData;
+  'app.tunako.drive.file.trashed': DriveItemTrashData;
+  'app.tunako.drive.file.restored': DriveItemTrashData;
+  'app.tunako.drive.folder.trashed': DriveItemTrashData;
+  'app.tunako.drive.folder.restored': DriveItemTrashData;
+  'app.tunako.drive.link.created': DriveLinkCreatedData;
+  'app.tunako.drive.file.text.extracted': DriveFileTextExtractedData;
+  'app.tunako.id.security.notice': IdSecurityNoticeData;
+  'app.tunako.id.user.compromised': IdUserCompromisedData;
+  'app.tunako.id.session.revoked': IdSessionRevokedData;
+  'app.tunako.id.team.approles.changed': IdTeamAppRolesChangedData;
+  'app.tunako.vault.rotation.requested': VaultRotationRequestedData;
+  'app.tunako.vault.secret.rotated': VaultSecretRotatedData;
+  'app.tunako.devices.equipment.returned': DevicesEquipmentReturnedData;
+  'app.tunako.drive.file.quarantined': DriveFileQuarantinedData;
+  'app.tunako.drive.folder.archived': DriveFolderArchiveData;
+  'app.tunako.drive.folder.unarchived': DriveFolderArchiveData;
+  'app.tunako.drive.backup.reported': BackupReportedData;
+  'app.tunako.home.privacy.requested': PrivacyRequestedData;
+  'app.tunako.id.privacy.reported': PrivacyReportedData;
+  'app.tunako.people.privacy.reported': PrivacyReportedData;
+  'app.tunako.drive.privacy.reported': PrivacyReportedData;
 }
 export type EventType = keyof EventDataByType;
 export const EVENT_TYPES = Object.keys({
@@ -97,6 +172,37 @@ export const EVENT_TYPES = Object.keys({
   'app.tunako.drive.folder.created': 0,
   'app.tunako.drive.file.updated': 0,
   'app.tunako.drive.file.moved': 0,
+  'app.tunako.id.team.updated': 0,
+  'app.tunako.people.team.created': 0,
+  'app.tunako.people.team.updated': 0,
+  'app.tunako.people.employee.team.changed': 0,
+  'app.tunako.people.leave.approved': 0,
+  'app.tunako.people.leave.refused': 0,
+  'app.tunako.people.leave.cancelled': 0,
+  'app.tunako.id.lifecycle.reported': 0,
+  'app.tunako.drive.lifecycle.reported': 0,
+  'app.tunako.drive.file.version.added': 0,
+  'app.tunako.drive.file.trashed': 0,
+  'app.tunako.drive.file.restored': 0,
+  'app.tunako.drive.folder.trashed': 0,
+  'app.tunako.drive.folder.restored': 0,
+  'app.tunako.drive.link.created': 0,
+  'app.tunako.drive.file.text.extracted': 0,
+  'app.tunako.id.security.notice': 0,
+  'app.tunako.id.user.compromised': 0,
+  'app.tunako.id.session.revoked': 0,
+  'app.tunako.id.team.approles.changed': 0,
+  'app.tunako.vault.rotation.requested': 0,
+  'app.tunako.vault.secret.rotated': 0,
+  'app.tunako.devices.equipment.returned': 0,
+  'app.tunako.drive.file.quarantined': 0,
+  'app.tunako.drive.folder.archived': 0,
+  'app.tunako.drive.folder.unarchived': 0,
+  'app.tunako.drive.backup.reported': 0,
+  'app.tunako.home.privacy.requested': 0,
+  'app.tunako.id.privacy.reported': 0,
+  'app.tunako.people.privacy.reported': 0,
+  'app.tunako.drive.privacy.reported': 0,
 } satisfies Record<EventType, 0>) as EventType[];
 
 /**
@@ -163,6 +269,37 @@ const DATA_SCHEMA_BY_TYPE: Record<EventType, keyof typeof schemas> = {
   'app.tunako.drive.folder.created': 'drive-folder-created',
   'app.tunako.drive.file.updated': 'drive-file-updated',
   'app.tunako.drive.file.moved': 'drive-file-moved',
+  'app.tunako.id.team.updated': 'id-team-updated',
+  'app.tunako.people.team.created': 'people-team-created',
+  'app.tunako.people.team.updated': 'people-team-updated',
+  'app.tunako.people.employee.team.changed': 'people-employee-team-changed',
+  'app.tunako.people.leave.approved': 'people-leave',
+  'app.tunako.people.leave.refused': 'people-leave',
+  'app.tunako.people.leave.cancelled': 'people-leave',
+  'app.tunako.id.lifecycle.reported': 'lifecycle-reported',
+  'app.tunako.drive.lifecycle.reported': 'lifecycle-reported',
+  'app.tunako.drive.file.version.added': 'drive-file-version-added',
+  'app.tunako.drive.file.trashed': 'drive-item-trash',
+  'app.tunako.drive.file.restored': 'drive-item-trash',
+  'app.tunako.drive.folder.trashed': 'drive-item-trash',
+  'app.tunako.drive.folder.restored': 'drive-item-trash',
+  'app.tunako.drive.link.created': 'drive-link-created',
+  'app.tunako.drive.file.text.extracted': 'drive-file-text-extracted',
+  'app.tunako.id.security.notice': 'id-security-notice',
+  'app.tunako.id.user.compromised': 'id-user-compromised',
+  'app.tunako.id.session.revoked': 'id-session-revoked',
+  'app.tunako.id.team.approles.changed': 'id-team-app-roles-changed',
+  'app.tunako.vault.rotation.requested': 'vault-rotation-requested',
+  'app.tunako.vault.secret.rotated': 'vault-secret-rotated',
+  'app.tunako.devices.equipment.returned': 'devices-equipment-returned',
+  'app.tunako.drive.file.quarantined': 'drive-file-quarantined',
+  'app.tunako.drive.folder.archived': 'drive-folder-archive',
+  'app.tunako.drive.folder.unarchived': 'drive-folder-archive',
+  'app.tunako.drive.backup.reported': 'backup-reported',
+  'app.tunako.home.privacy.requested': 'privacy-requested',
+  'app.tunako.id.privacy.reported': 'privacy-reported',
+  'app.tunako.people.privacy.reported': 'privacy-reported',
+  'app.tunako.drive.privacy.reported': 'privacy-reported',
 };
 
 const ajv = new Ajv({ allErrors: true, strict: false });

@@ -1,26 +1,97 @@
 openapi: 3.1.0
 info:
   title: Tunako ID API
-  version: 2026.12.2
+  version: 2026.12.3
   description: |
-    Tunako ID is the organization's identity provider and its user and team directory. It is an OIDC
+    Tunako ID is the organization's identity provider and its account and group directory. It is an OIDC
     provider; its standard endpoints are served as OIDC discovery says (`/.well-known/openid-configuration`,
     `/auth`, `/token`, `/jwks`, `/session/end`) and are not described here. Access tokens are RS256 JWTs:
-    iss http://localhost:5100, aud urn:tunako:api, claims sub, org, name, email.
+    iss http://localhost:5100, aud urn:tunako:api, claims sub, org, name, email, role.
 
-    Users and teams are objects with URNs (`urn:tunako:<org>:id:user:<id>`, `id:team`). A user is an
-    OpenFGA subject (`user:<id>`), a team is an object whose `member` relation lists users. Every write
-    below emits its event through the outbox: `app.tunako.id.user.created | updated | disabled | enabled`,
-    `app.tunako.id.team.created`, `app.tunako.id.team.member.added | removed`, and `.deleted` for a
-    deleted team.
+    **People is the source of accounts.** A person's account is created from their People record: when HR
+    validates an arrival, People publishes `app.tunako.people.employee.joined` and ID creates the account
+    (status `planned`, enabled on the start date; an intern or a contractor expires with their end date),
+    or People calls `POST /api/users/from-employee` for the same effect when it needs the account now (a
+    retry, an import). Both are idempotent per `employeeUrn`. The user creation API (`POST /api/users`)
+    stays only for the bootstrap admin, created at installation before any People record exists, and for
+    service accounts (a script or an app, no interactive sign-in, an owner is mandatory). A person is
+    never created by hand here. Without People enabled, groups become manual and an admin creates and
+    closes accounts in the console with the same call.
+
+    **Guests.** An external guest (a client, a contractor's colleague) is a People record of type `guest`
+    with an end date and a sponsor, validated like any record; ID creates the account from it
+    (`kind` guest, `expiresAt` set). Nobody creates a guest in ID. The admin sees the guests
+    (`GET /api/users?kind=guest`) and may extend one (`POST /api/users/{id}/extend`); the account ends by
+    itself, ID disables it (`reason` expired) and tells the admins through its To do list. A guest only
+    reaches what was shared with them: the apps restrict `kind` guest to explicit shares.
+
+    **Step-up.** An app that wants a fresh proof before a sensitive act (a signature, an invoice over a
+    threshold, a change of bank details) asks the person to confirm with a passkey through
+    `POST /api/me/step-up`; ID answers with an elevated token that lives five minutes and names the
+    purpose. The app checks it like any ID token (signature, `exp`, claim `step_up` equal to its purpose).
+
+    **Other sign-in protocols.** ID is also a SAML 2.0 identity provider (`/saml/metadata`, `/saml/sso`,
+    `/saml/slo`). Single logout: ending the session in one app (`/session/end`, or `/saml/slo`) ends the
+    person's sessions everywhere and calls the clients' `backchannelLogoutUri`. An admin registers
+    third-party OIDC and SAML applications (`/api/oidc/clients`, `/api/saml/clients`); the Tunako apps
+    are declared by ID itself.
+
+    **Domains and aliases.** ID holds the organization's mail domains (added, verified by a DNS record)
+    and the aliases of each user. Nothing sends mail from them yet: Mail will read them. When a user's
+    address changes, the old one becomes an alias.
+
+    **App roles.** A group can give a role in an app (an expense approver, an invoicing role, a Tasks
+    project role): `PUT /api/teams/{id}/app-roles`. ID publishes `app.tunako.id.team.approles.changed`
+    and puts the roles in the token (`app_roles`, a list of `<app>:<role>`); the app applies its own role.
+
+    **Compromised account.** `POST /api/users/{id}/compromised` (admin) suspends the account, ends its
+    sessions, revokes its passkeys and fallback factors, and publishes `app.tunako.id.user.compromised`:
+    Vault locks the person's vaults and lists the secrets to renew, Devices revokes what is linked.
+
+    **Security notices.** Every change to a person's sign-in methods publishes
+    `app.tunako.id.security.notice`; Mail sends the message with its "this was not me" link, and without
+    Mail Home shows it as a notification. ID serves a To do list (`GET /api/todo`) for admins: security
+    alerts (a sign-in from an unusual country, with a button to suspend), guests about to expire,
+    accounts to disable.
+
+    **Groups** are teams of the directory (`urn:tunako:<org>:id:team:<id>`, an OpenFGA object whose `member`
+    relation lists users). `origin` `people` groups are automatic: ID creates one per People team, with the
+    same id as the People team (so the card and the rights of a People team are the group's)
+    (`app.tunako.people.team.created`) and keeps the members right from `people.employee.joined` and
+    `people.employee.team.changed`; they cannot be renamed, deleted or edited by hand here. `manual` groups
+    (a project, accounting, administrators) are created and filled by an admin.
+
+    Users are objects with URNs (`id:user`) and OpenFGA subjects (`user:<id>`). Every write below emits its
+    event through the outbox: `app.tunako.id.user.created | updated | disabled | enabled`,
+    `app.tunako.id.team.created | updated | approles.changed`, `app.tunako.id.user.compromised`,
+    `app.tunako.id.security.notice`, `app.tunako.id.privacy.reported`, `app.tunako.id.team.member.added | removed`, `.deleted` for a
+    deleted team, and `app.tunako.id.lifecycle.reported` to tell People how an arrival or a departure went.
+    A planned account is enabled on its start date (`id.user.enabled`); a leaver is disabled at the
+    moment People gives (`id.user.disabled` with `reason`).
 
     Reading the directory (`GET /api/users`, `GET /api/teams`) is open to every member. Writing needs the
-    `admin` role (claim `role`). A disabled user cannot sign in and has no live sessions, but stays in the
-    directory so old documents still show a name.
+    `admin` role (claim `role`) except where a line says `hr`. A disabled user cannot sign in and has no
+    live sessions, but stays in the directory so old documents still show a name.
+
+    **Sign-in** is passkey first. The fallback, a password plus a TOTP code, is on by default; an admin
+    turns it off for everybody or for some groups in the policy. The passkey and fallback endpoints below
+    manage the factors of the signed-in person (`/api/me/...`); the sign-in ceremonies themselves belong to
+    the OIDC login pages of ID. Sessions can be listed and revoked one by one, all but the current one, or
+    by an admin for a whole account.
+
+    **Audit.** Sign-ins and failures, factor and session changes, group and role changes, token creation
+    and admin actions are written to ID's own audit log, kept 12 months online by default (the admin sets
+    another duration). A deleted account keeps its identifiers in the log, pseudonymized.
+
+    **Entra coexistence.** People does the import of accounts (records first, then accounts, see
+    `people.yaml`); ID keeps the settings of the repeated synchronization during the coexistence period
+    (the Entra connection, the interval, the end date) and the cut-over: stopping the sync for good, the
+    list of accounts that were not migrated and a report kept afterwards.
 
     `/scim/v2` is the SCIM 2.0 (RFC 7643, RFC 7644) provisioning surface for an external directory
     (Entra ID, Okta, Google Workspace). It maps onto the same users and teams (`Users` and `Groups`) and
-    is described briefly below; it is authenticated with a long-lived SCIM bearer token, not an OIDC token.
+    is described briefly below; it is authenticated with a long-lived SCIM bearer token created in
+    `/api/scim/tokens`, not an OIDC token.
 servers:
   - url: http://localhost:5100
 security:
@@ -55,19 +126,29 @@ paths:
           }
         - name: status
           in: query
-          schema: { enum: [active, disabled, all], default: active }
-          description: "`disabled` and `all` need the admin role."
+          schema: { enum: [active, planned, disabled, all], default: active }
+          description: "Anything other than `active` needs the admin role."
+        - name: kind
+          in: query
+          schema: { enum: [person, admin, service] }
+          description: Only accounts of this kind.
       responses:
         "200":
           description: Users, by name.
           content:
             { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/User" } } } }
-        "401": { description: Missing or invalid token. }
+        "401": { description: "Missing or invalid token." }
         "403": { description: "`status` other than `active` without the admin role." }
     post:
       operationId: createUser
-      summary: Create a user (admin)
-      description: Emits `app.tunako.id.user.created`. The user gets a one-time invitation link by email.
+      summary: Create the bootstrap admin or a service account (admin)
+      description: |
+        Not the way to create a person: a person's account comes from their People record
+        (`POST /api/users/from-employee`, or the `people.employee.joined` event). This call exists for the
+        two accounts that have no record: the first admin, created at installation before People holds
+        anyone, and service accounts. Both are flagged by `kind` and written to the audit log.
+        A service account has no interactive sign-in and an `ownerId`, the user answerable for it.
+        Emits `app.tunako.id.user.created`. An admin gets a one-time invitation link by email.
       requestBody:
         required: true
         content:
@@ -77,9 +158,39 @@ paths:
         "201":
           description: The created user.
           content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
-        "400": { description: Invalid body. }
-        "403": { description: Not an admin. }
-        "409": { description: The email is already used. }
+        "400":
+          { description: "Invalid body, or `kind` is not `admin` or `service`: people come from People." }
+        "403": { description: "Not an admin." }
+        "409": { description: "The email is already used." }
+  /api/users/from-employee:
+    post:
+      operationId: createUserFromEmployee
+      summary: Create the account of a People record (hr, admin; People calls it)
+      description: |
+        The explicit form of what `app.tunako.people.employee.joined` does, for when People needs the
+        account now. Idempotent per `employeeUrn`: a second call returns the existing user with 200 and
+        changes nothing. The user is `planned` until `startDate`, then enabled by ID; an `endsAt` makes the
+        account expire. Group membership follows `teamUrns` (People teams, mirrored as automatic groups).
+        Emits `app.tunako.id.user.created` once, then `app.tunako.id.lifecycle.reported`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmployeeAccount" }
+      responses:
+        "200":
+          {
+            description: The account already existed.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/User" } } },
+          }
+        "201":
+          {
+            description: The created user.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/User" } } },
+          }
+        "400": { description: "Invalid body." }
+        "403": { description: "Not hr or admin." }
+        "409": { description: "The email belongs to another account." }
   /api/users/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -90,11 +201,15 @@ paths:
         "200":
           description: The user.
           content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
-        "404": { description: Unknown user. }
+        "404": { description: "Unknown user." }
     patch:
       operationId: updateUser
-      summary: Change a user's name, email or role (admin, or the user for their own name)
-      description: Emits `app.tunako.id.user.updated` with `changed` listing the fields.
+      summary: Change a user's name, email, role, language or time zone (admin, or the user for their own)
+      description: |
+        A user changes their own name, `locale` and `timezone`; the rest is the admin's. The email and the
+        name of a person come from People: changing them here is for the bootstrap admin and service
+        accounts, the next People update overwrites it. Emits `app.tunako.id.user.updated` with `changed`
+        listing the fields.
       requestBody:
         required: true
         content:
@@ -105,42 +220,734 @@ paths:
                 name: { type: string, minLength: 1 }
                 email: { type: string, format: email }
                 role: { enum: [member, admin] }
+                locale: { type: string, examples: [fr] }
+                timezone: { type: string, examples: [Europe/Paris] }
       responses:
         "200":
           description: The user.
           content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
-        "403": { description: Not allowed. }
-        "404": { description: Unknown user. }
+        "403": { description: "Not allowed." }
+        "404": { description: "Unknown user." }
   /api/users/{id}/disable:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
       operationId: disableUser
       summary: Disable a user (admin, idempotent)
-      description: Ends the user's sessions and refuses new sign-ins. Emits `app.tunako.id.user.disabled` once.
+      description: |
+        Ends the user's sessions and refuses new sign-ins. Emits `app.tunako.id.user.disabled` once, with
+        the `reason`. A disabled account can be enabled again for the number of days of the policy
+        (`disabledAccountDeletionDays`, 30 by default), then it is deleted by the policy.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { enum: [suspended, admin], default: admin }
       responses:
         "200":
           description: The user, `disabled` true.
           content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
         "403": { description: "Not an admin, or the last admin." }
-        "404": { description: Unknown user. }
+        "404": { description: "Unknown user." }
   /api/users/{id}/enable:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
       operationId: enableUser
       summary: Enable a disabled user again (admin, idempotent)
-      description: Emits `app.tunako.id.user.enabled` once.
+      description: Emits `app.tunako.id.user.enabled` once. A user who left (`departed`) is not enabled again from here.
       responses:
         "200":
           description: The user, `disabled` false.
           content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
-        "403": { description: Not an admin. }
-        "404": { description: Unknown user. }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown user." }
+        "409": { description: "The user left, People owns that." }
+  /api/users/{id}/passkeys/reset:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: resetUserPasskeys
+      summary: Revoke every passkey of a user and send a one-hour re-enrolment link (admin)
+      description: Account recovery, after the person was verified offline. Logged in the audit log.
+      responses:
+        "204": { description: "Revoked, the link is sent." }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown user." }
+  /api/users/{id}/sessions:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listUserSessions
+      summary: The live sessions of a user (admin)
+      responses:
+        "200":
+          description: "Sessions, latest first."
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Session" } } } }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown user." }
+    delete:
+      operationId: revokeUserSessions
+      summary: End every session of a user (admin, idempotent)
+      responses:
+        "204": { description: "No live session left." }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown user." }
+  /api/me:
+    get:
+      operationId: getMe
+      summary: The signed-in user, with the state of their sign-in methods
+      responses:
+        "200":
+          description: The user and their security summary.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } }
+  /api/me/passkeys:
+    get:
+      operationId: listMyPasskeys
+      summary: My passkeys
+      responses:
+        "200":
+          description: Passkeys, oldest first.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Passkey" } } } }
+    post:
+      operationId: addMyPasskey
+      summary: Finish registering a passkey
+      description: |
+        Second step of the WebAuthn registration begun by `POST /api/me/passkeys/registration`: the
+        browser sends the credential its authenticator produced. A hardware security key registers the
+        same way. Emits nothing; written to the audit log, and the person is told by mail when Mail is on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [registrationId, credential]
+              properties:
+                registrationId: { type: string }
+                credential:
+                  {
+                    type: object,
+                    additionalProperties: true,
+                    description: The WebAuthn `PublicKeyCredential` as JSON.,
+                  }
+                name:
+                  {
+                    type: string,
+                    description: A name for the passkey ("Work laptop").,
+                    examples: [Work laptop],
+                  }
+      responses:
+        "201":
+          {
+            description: The passkey.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Passkey" } } },
+          }
+        "400": { description: "The credential does not verify, or the registration expired." }
+  /api/me/passkeys/registration:
+    post:
+      operationId: beginMyPasskeyRegistration
+      summary: Start registering a passkey
+      description: Returns the WebAuthn creation options and a `registrationId`, valid for five minutes.
+      responses:
+        "200":
+          description: The options for `navigator.credentials.create`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [registrationId, options]
+                properties:
+                  registrationId: { type: string }
+                  options: { type: object, additionalProperties: true }
+  /api/me/passkeys/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: renameMyPasskey
+      summary: Rename a passkey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties: { name: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          {
+            description: The passkey.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Passkey" } } },
+          }
+        "404": { description: "Unknown passkey." }
+    delete:
+      operationId: deleteMyPasskey
+      summary: Delete a passkey
+      description: Refused when it is the only way left to sign in (no other passkey and no fallback).
+      responses:
+        "204": { description: "Deleted." }
+        "404": { description: "Unknown passkey." }
+        "409": { description: "It is the last way to sign in." }
+  /api/me/password:
+    put:
+      operationId: setMyPassword
+      summary: Set or change my password (the fallback)
+      description: |
+        Needs the fallback to be on for the person (policy). The password is only usable together with a
+        TOTP code, so a password without TOTP is not a way to sign in until TOTP is confirmed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newPassword]
+              properties:
+                currentPassword: { type: string, description: "Required when a password is already set." }
+                newPassword: { type: string, minLength: 12 }
+      responses:
+        "204": { description: "Saved." }
+        "400": { description: "Too weak." }
+        "403": { description: "The fallback is turned off for this person." }
+  /api/me/totp:
+    post:
+      operationId: beginMyTotp
+      summary: Start setting up TOTP
+      description: Returns a fresh secret and its `otpauth://` URL for a QR code. Nothing is active until `confirm`.
+      responses:
+        "200":
+          description: The secret.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, otpauthUrl]
+                properties:
+                  secret: { type: string }
+                  otpauthUrl: { type: string }
+        "403": { description: "The fallback is turned off for this person." }
+    delete:
+      operationId: deleteMyTotp
+      summary: Remove my TOTP (and with it the password fallback)
+      responses:
+        "204": { description: "Removed." }
+  /api/me/totp/confirm:
+    post:
+      operationId: confirmMyTotp
+      summary: Confirm TOTP with a first code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties: { code: { type: string, examples: ["123456"] } }
+      responses:
+        "204": { description: "TOTP is active." }
+        "400": { description: "Wrong code." }
+  /api/me/sessions:
+    get:
+      operationId: listMySessions
+      summary: My live sessions
+      responses:
+        "200":
+          description: Sessions, latest first. The current one has `current` true.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Session" } } } }
+  /api/me/sessions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: revokeMySession
+      summary: End one of my sessions (idempotent)
+      responses:
+        "204": { description: "Ended." }
+        "404": { description: "Unknown session." }
+  /api/me/sessions/revoke-others:
+    post:
+      operationId: revokeMyOtherSessions
+      summary: End every session of mine but the current one
+      responses:
+        "204": { description: "Done." }
+  /api/me/audit:
+    get:
+      operationId: listMyAudit
+      summary: What the audit log says about me (the person's right of access)
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          {
+            description: "Events, latest first.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/AuditPage" } } },
+          }
+  /api/policy:
+    get:
+      operationId: getPolicy
+      summary: The security policies (admin)
+      responses:
+        "200":
+          {
+            description: The policy.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } },
+          }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setPolicy
+      summary: Replace the security policies (admin)
+      description: Takes effect for the next sign-in; a shorter `sessionHours` ends the sessions older than it. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Policy" }
+      responses:
+        "200":
+          {
+            description: The saved policy.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } },
+          }
+        "400": { description: "Invalid policy." }
+        "403": { description: "Not an admin." }
+  /api/audit:
+    get:
+      operationId: listAudit
+      summary: Search the audit log (admin)
+      parameters:
+        - { name: actorId, in: query, schema: { type: string }, description: "Who did it." }
+        - { name: subjectId, in: query, schema: { type: string }, description: "Who it was done to." }
+        - {
+            name: type,
+            in: query,
+            schema: { type: string },
+            description: "An event type, for example `sign-in-failed`.",
+          }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          {
+            description: "Events, latest first.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/AuditPage" } } },
+          }
+        "403": { description: "Not an admin." }
+  /api/audit/settings:
+    get:
+      operationId: getAuditSettings
+      summary: How long the audit log is kept (admin)
+      responses:
+        "200":
+          {
+            description: The settings.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/AuditSettings" } } },
+          }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setAuditSettings
+      summary: Change the retention of the audit log (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AuditSettings" }
+      responses:
+        "200":
+          {
+            description: The saved settings.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/AuditSettings" } } },
+          }
+        "400": { description: "Invalid duration." }
+        "403": { description: "Not an admin." }
+  /api/users/{id}/extend:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: extendUser
+      summary: Extend a guest or a contractor's account (admin)
+      description: Moves `expiresAt` later. Audited. People's end date is changed separately by HR.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expiresAt]
+              properties:
+                expiresAt: { type: string, format: date-time }
+      responses:
+        "200":
+          {
+            description: "The user.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/User" } } },
+          }
+        "400": { description: "Not later than today, or the account does not expire." }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown user." }
+  /api/users/{id}/compromised:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: markUserCompromised
+      summary: Declare an account compromised (admin, idempotent)
+      description: |
+        Suspends the account, ends its sessions, revokes its passkeys and fallback factors and publishes
+        `app.tunako.id.user.compromised` (then `id.user.disabled` with `reason` compromised). The person
+        gets a one-hour re-enrolment link only when an admin resets them (`passkeys/reset`).
+      responses:
+        "200":
+          {
+            description: "The user, disabled.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/User" } } },
+          }
+        "403": { description: "Not an admin, or the last admin." }
+        "404": { description: "Unknown user." }
+  /api/users/{id}/aliases:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setUserAliases
+      summary: Replace the aliases of a user (admin)
+      description: Every alias must be on a verified domain and unused. Emits `app.tunako.id.user.updated` with `aliases` in `changed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [aliases]
+              properties:
+                aliases: { type: array, items: { type: string, format: email } }
+      responses:
+        "200":
+          {
+            description: "The user.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/User" } } },
+          }
+        "400": { description: "An alias is not on a verified domain." }
+        "403": { description: "Not an admin." }
+        "409": { description: "An alias is already used." }
+  /api/domains:
+    get:
+      operationId: listDomains
+      summary: The mail domains of the organization (admin)
+      responses:
+        "200":
+          {
+            description: "Domains.",
+            content:
+              {
+                application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Domain" } } },
+              },
+          }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: addDomain
+      summary: Add a domain, to verify with a DNS record (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, examples: [acme.example] }
+      responses:
+        "201":
+          {
+            description: "The domain, pending, with the record to create.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Domain" } } },
+          }
+        "403": { description: "Not an admin." }
+        "409": { description: "Already added." }
+  /api/domains/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: deleteDomain
+      summary: Remove a domain nobody uses (admin)
+      responses:
+        "204": { description: "Removed." }
+        "403": { description: "Not an admin." }
+        "409": { description: "Addresses or aliases still use it." }
+  /api/domains/{id}/verify:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: verifyDomain
+      summary: Check the DNS record and verify the domain (admin)
+      responses:
+        "200":
+          {
+            description: "The domain, `verified` when the record is found.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Domain" } } },
+          }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown domain." }
+  /api/me/recovery-codes:
+    get:
+      operationId: getMyRecoveryCodes
+      summary: How many recovery codes I have left
+      responses:
+        "200":
+          description: The count.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [remaining]
+                properties:
+                  remaining: { type: integer, minimum: 0 }
+    post:
+      operationId: regenerateMyRecoveryCodes
+      summary: Make a new set of ten one-time recovery codes
+      description: Replaces the old set. The codes are shown once, in this response. Publishes a security notice.
+      responses:
+        "201":
+          description: The codes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [codes]
+                properties:
+                  codes: { type: array, items: { type: string }, minItems: 10, maxItems: 10 }
+  /api/me/step-up:
+    post:
+      operationId: beginStepUp
+      summary: Start a fresh passkey confirmation for a sensitive act
+      description: Returns the WebAuthn request options and a `stepUpId`, valid for two minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purpose]
+              properties:
+                purpose:
+                  {
+                    type: string,
+                    description: "What it is for, named by the app.",
+                    examples: ["sign:request-42"],
+                  }
+      responses:
+        "200":
+          description: The options for `navigator.credentials.get`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stepUpId, options]
+                properties:
+                  stepUpId: { type: string }
+                  options: { type: object, additionalProperties: true }
+        "403": { description: "The person has no passkey (a recovery code does not count)." }
+  /api/me/step-up/verify:
+    post:
+      operationId: verifyStepUp
+      summary: Finish the confirmation and get the elevated token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stepUpId, credential]
+              properties:
+                stepUpId: { type: string }
+                credential: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: A token valid five minutes, with the claim `step_up` set to the purpose.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expiresAt, purpose]
+                properties:
+                  token: { type: string }
+                  expiresAt: { type: string, format: date-time }
+                  purpose: { type: string }
+        "400": { description: "The credential does not verify, or the confirmation expired." }
+  /api/security/alerts:
+    get:
+      operationId: listSecurityAlerts
+      summary: Open security alerts (admin)
+      description: A sign-in from an unusual country, repeated failures, an account to disable, a passkey with no second device.
+      responses:
+        "200":
+          {
+            description: "Alerts, latest first.",
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: "#/components/schemas/SecurityAlert" } } },
+              },
+          }
+        "403": { description: "Not an admin." }
+  /api/security/alerts/{id}/dismiss:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: dismissSecurityAlert
+      summary: Close an alert (admin, idempotent)
+      responses:
+        "204": { description: "Closed." }
+        "403": { description: "Not an admin." }
+  /api/todo:
+    $ref: "todo.yaml#/paths/~1api~1todo"
+  /saml/metadata:
+    get:
+      operationId: samlMetadata
+      summary: The SAML 2.0 identity provider metadata
+      description: Standard `EntityDescriptor` XML (entity id, SSO and SLO endpoints, signing certificate). A service provider imports it.
+      security: []
+      responses:
+        "200":
+          {
+            description: "The metadata.",
+            content: { application/samlmetadata+xml: { schema: { type: string } } },
+          }
+  /saml/sso:
+    get:
+      operationId: samlSsoRedirect
+      summary: SAML single sign-on (HTTP-Redirect binding)
+      security: []
+      parameters:
+        - { name: SAMLRequest, in: query, required: true, schema: { type: string } }
+        - { name: RelayState, in: query, schema: { type: string } }
+      responses:
+        "200": { description: "The sign-in page, when the person has no session yet." }
+        "302":
+          { description: "To the sign-in page, then back to the service provider with a signed assertion." }
+        "400": { description: "Unknown service provider or malformed request." }
+    post:
+      operationId: samlSsoPost
+      summary: SAML single sign-on (HTTP-POST binding)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [SAMLRequest]
+              properties:
+                SAMLRequest: { type: string }
+                RelayState: { type: string }
+      responses:
+        "200": { description: "An auto-submitting form carrying the signed assertion." }
+        "400": { description: "Unknown service provider or malformed request." }
+  /saml/slo:
+    get:
+      operationId: samlSlo
+      summary: SAML single logout
+      description: Ends the person's sessions in ID and in every client (back-channel logout for the OIDC ones), then answers the service provider.
+      security: []
+      parameters:
+        - { name: SAMLRequest, in: query, schema: { type: string } }
+        - { name: SAMLResponse, in: query, schema: { type: string } }
+        - { name: RelayState, in: query, schema: { type: string } }
+      responses:
+        "200": { description: "A page saying the person is signed out, when no service provider is named." }
+        "302": { description: "Back to the service provider." }
+  /api/saml/clients:
+    get:
+      operationId: listSamlClients
+      summary: The SAML service providers (admin)
+      responses:
+        "200":
+          {
+            description: "Providers, by name.",
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: "#/components/schemas/SamlClient" } } },
+              },
+          }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: createSamlClient
+      summary: Register a SAML service provider (admin)
+      description: Give its metadata XML, or its entity id and assertion consumer URL.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSamlClient" }
+      responses:
+        "201":
+          {
+            description: "The provider.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/SamlClient" } } },
+          }
+        "400": { description: "Invalid metadata or missing fields." }
+        "403": { description: "Not an admin." }
+        "409": { description: "The entity id is already registered." }
+  /api/saml/clients/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: deleteSamlClient
+      summary: Remove a SAML service provider (admin)
+      responses:
+        "204": { description: "Removed." }
+        "403": { description: "Not an admin." }
+  /api/teams/{id}/app-roles:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getTeamAppRoles
+      summary: The roles a group gives in apps
+      responses:
+        "200":
+          {
+            description: "The roles.",
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: "#/components/schemas/AppRole" } } },
+              },
+          }
+        "404": { description: "Unknown team." }
+    put:
+      operationId: setTeamAppRoles
+      summary: Replace the roles a group gives in apps (admin)
+      description: A role is the app's own word (`expenses:approver`). An app that is not enabled keeps its entries, unused. Emits `app.tunako.id.team.approles.changed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: array, items: { $ref: "#/components/schemas/AppRole" } }
+      responses:
+        "200":
+          {
+            description: "The roles.",
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: "#/components/schemas/AppRole" } } },
+              },
+          }
+        "400": { description: "Unknown app." }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown team." }
   /api/teams:
     get:
       operationId: listTeams
-      summary: Teams of the organization
+      summary: Groups of the organization
+      parameters:
+        - { name: origin, in: query, schema: { enum: [people, manual] } }
       responses:
         "200":
           description: Teams, by name.
@@ -148,8 +955,8 @@ paths:
             { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Team" } } } }
     post:
       operationId: createTeam
-      summary: Create a team (admin)
-      description: Emits `app.tunako.id.team.created`.
+      summary: Create a manual group (admin)
+      description: Emits `app.tunako.id.team.created` with `origin` manual. Automatic groups are never created here.
       requestBody:
         required: true
         content:
@@ -162,8 +969,8 @@ paths:
         "201":
           description: The created team.
           content: { application/json: { schema: { $ref: "#/components/schemas/Team" } } }
-        "403": { description: Not an admin. }
-        "409": { description: The name is already used. }
+        "403": { description: "Not an admin." }
+        "409": { description: "The name is already used." }
   /api/teams/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -174,10 +981,11 @@ paths:
         "200":
           description: The team.
           content: { application/json: { schema: { $ref: "#/components/schemas/Team" } } }
-        "404": { description: Unknown team. }
+        "404": { description: "Unknown team." }
     patch:
       operationId: renameTeam
-      summary: Rename a team (admin)
+      summary: Rename a manual group (admin)
+      description: Emits `app.tunako.id.team.updated`.
       requestBody:
         required: true
         content:
@@ -190,16 +998,18 @@ paths:
         "200":
           description: The team.
           content: { application/json: { schema: { $ref: "#/components/schemas/Team" } } }
-        "403": { description: Not an admin. }
-        "404": { description: Unknown team. }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown team." }
+        "409": { description: "An automatic group: rename the team in People." }
     delete:
       operationId: deleteTeam
-      summary: Delete a team (admin)
+      summary: Delete a manual group (admin)
       description: Emits `app.tunako.id.team.deleted`; shares given to the team stop applying.
       responses:
-        "204": { description: Deleted. }
-        "403": { description: Not an admin. }
-        "404": { description: Unknown team. }
+        "204": { description: "Deleted." }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown team." }
+        "409": { description: "An automatic group: it goes with its team in People." }
   /api/teams/{id}/members:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -211,27 +1021,210 @@ paths:
           description: Users, by name.
           content:
             { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/User" } } } }
-        "404": { description: Unknown team. }
+        "404": { description: "Unknown team." }
   /api/teams/{id}/members/{userId}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
       - { name: userId, in: path, required: true, schema: { type: string } }
     put:
       operationId: addTeamMember
-      summary: Add a user to a team (admin, idempotent)
+      summary: Add a user to a manual group (admin, idempotent)
       description: Writes the OpenFGA tuple `user:<id> member team:<id>`. Emits `app.tunako.id.team.member.added`.
       responses:
-        "204": { description: The user is a member. }
-        "403": { description: Not an admin. }
-        "404": { description: Unknown team or user. }
+        "204": { description: "The user is a member." }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown team or user." }
+        "409": { description: "An automatic group: its members follow People." }
     delete:
       operationId: removeTeamMember
-      summary: Remove a user from a team (admin, idempotent)
+      summary: Remove a user from a manual group (admin, idempotent)
       description: Emits `app.tunako.id.team.member.removed`.
       responses:
-        "204": { description: The user is not a member. }
-        "403": { description: Not an admin. }
-        "404": { description: Unknown team. }
+        "204": { description: "The user is not a member." }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown team." }
+        "409": { description: "An automatic group: its members follow People." }
+  /api/scim/tokens:
+    get:
+      operationId: listScimTokens
+      summary: The SCIM tokens (admin)
+      description: Never returns the token value.
+      responses:
+        "200":
+          description: Tokens, latest first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/ScimToken" } } },
+            }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: createScimToken
+      summary: Create a SCIM token (admin)
+      description: The value is shown once, in this response. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, examples: [Entra provisioning] }
+                expiresAt: { type: [string, "null"], format: date-time }
+      responses:
+        "201":
+          description: The token, with its value.
+          content: { application/json: { schema: { $ref: "#/components/schemas/NewScimToken" } } }
+        "403": { description: "Not an admin." }
+  /api/scim/tokens/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: revokeScimToken
+      summary: Revoke a SCIM token (admin, idempotent)
+      responses:
+        "204": { description: "Revoked." }
+        "403": { description: "Not an admin." }
+  /api/oidc/clients:
+    get:
+      operationId: listOidcClients
+      summary: The OIDC applications that sign in through ID (admin)
+      description: |
+        Every enabled Tunako app is declared by ID itself (`<app>-web`, no secret to enter) and is read
+        only; third-party clients are the ones an admin registers below.
+      responses:
+        "200":
+          description: Clients, by name.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/OidcClient" } } },
+            }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: createOidcClient
+      summary: Register a third-party OIDC application (admin)
+      description: Authorization code with PKCE. A confidential client gets its secret here, once. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewOidcClient" }
+      responses:
+        "201":
+          description: The client, with `clientSecret` when confidential.
+          content: { application/json: { schema: { $ref: "#/components/schemas/OidcClient" } } }
+        "400": { description: "Invalid redirect URI or scope." }
+        "403": { description: "Not an admin." }
+  /api/oidc/clients/{clientId}:
+    parameters:
+      - { name: clientId, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateOidcClient
+      summary: Change a third-party OIDC application (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewOidcClient" }
+      responses:
+        "200":
+          {
+            description: "The client.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/OidcClient" } } },
+          }
+        "403": { description: "Not an admin, or a Tunako client (read only)." }
+        "404": { description: "Unknown client." }
+    delete:
+      operationId: deleteOidcClient
+      summary: Remove a third-party OIDC application (admin)
+      responses:
+        "204": { description: "Removed, its tokens stop working." }
+        "403": { description: "Not an admin, or a Tunako client." }
+  /api/entra/sync:
+    get:
+      operationId: getEntraSync
+      summary: The Entra coexistence sync settings and status (admin)
+      responses:
+        "200":
+          {
+            description: The settings.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/EntraSync" } } },
+          }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setEntraSync
+      summary: Change the Entra coexistence sync settings (admin)
+      description: |
+        While `enabled`, ID reads the accounts of the Entra tenant every `intervalMinutes` and hands them to
+        People's import (`POST /api/imports`), which creates or updates the records and then the accounts.
+        The sync stops by itself on `coexistenceUntil` and for good at the cut-over.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EntraSyncSettings" }
+      responses:
+        "200":
+          {
+            description: The settings.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/EntraSync" } } },
+          }
+        "400": { description: "Invalid settings." }
+        "403": { description: "Not an admin." }
+        "409": { description: "The cut-over is done, the sync cannot be turned on again." }
+  /api/entra/sync/run:
+    post:
+      operationId: runEntraSync
+      summary: Run the Entra sync once, now (admin)
+      description: With `dryRun` true People only previews; nothing is created.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dryRun: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The import People started, to follow in `GET /api/imports/{id}` of People.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [importId, dryRun]
+                properties:
+                  importId: { type: string }
+                  dryRun: { type: boolean }
+        "403": { description: "Not an admin." }
+        "409": { description: "The sync is not configured, or the cut-over is done." }
+  /api/entra/cutover:
+    get:
+      operationId: getEntraCutover
+      summary: The cut-over report (admin)
+      responses:
+        "200":
+          {
+            description: The report.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/EntraCutover" } } },
+          }
+        "403": { description: "Not an admin." }
+        "404": { description: "The cut-over has not been done." }
+    post:
+      operationId: cutOverFromEntra
+      summary: End the coexistence with Entra (admin, once)
+      description: |
+        Stops the sync for good, lists the Entra accounts that were not migrated, switches the apps to ID
+        and keeps the report. Not undoable. Audited.
+      responses:
+        "200":
+          {
+            description: The report.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/EntraCutover" } } },
+          }
+        "403": { description: "Not an admin." }
+        "409": { description: "Already done." }
   /scim/v2/ServiceProviderConfig:
     get:
       operationId: scimServiceProviderConfig
@@ -247,6 +1240,10 @@ paths:
     get:
       operationId: scimListUsers
       summary: List users (SCIM, `filter=userName eq "..."` supported)
+      description: |
+        There is no `POST /scim/v2/Users`: a person's account is created from their People record, so an
+        external directory cannot create one (the call is answered 403). Bring people in through People's
+        import (`POST /api/imports`), then use SCIM to update or disable them.
       security: [{ scim: [] }]
       parameters:
         - { name: filter, in: query, schema: { type: string } }
@@ -258,15 +1255,6 @@ paths:
             description: A SCIM ListResponse of User resources.,
             content: { application/scim+json: { schema: { type: object } } },
           }
-    post:
-      operationId: scimCreateUser
-      summary: Create a user (SCIM); same effect and event as `POST /api/users`
-      security: [{ scim: [] }]
-      requestBody: { required: true, content: { application/scim+json: { schema: { type: object } } } }
-      responses:
-        "201":
-          { description: The SCIM User., content: { application/scim+json: { schema: { type: object } } } }
-        "409": { description: userName already exists. }
   /scim/v2/Users/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -276,8 +1264,8 @@ paths:
       security: [{ scim: [] }]
       responses:
         "200":
-          { description: The SCIM User., content: { application/scim+json: { schema: { type: object } } } }
-        "404": { description: Unknown user. }
+          { description: "The SCIM User.", content: { application/scim+json: { schema: { type: object } } } }
+        "404": { description: "Unknown user." }
     put:
       operationId: scimReplaceUser
       summary: Replace a user (SCIM); `active` false disables, true enables
@@ -285,7 +1273,7 @@ paths:
       requestBody: { required: true, content: { application/scim+json: { schema: { type: object } } } }
       responses:
         "200":
-          { description: The SCIM User., content: { application/scim+json: { schema: { type: object } } } }
+          { description: "The SCIM User.", content: { application/scim+json: { schema: { type: object } } } }
     patch:
       operationId: scimPatchUser
       summary: Patch a user (SCIM PatchOp, the `active` and name attributes)
@@ -293,13 +1281,13 @@ paths:
       requestBody: { required: true, content: { application/scim+json: { schema: { type: object } } } }
       responses:
         "200":
-          { description: The SCIM User., content: { application/scim+json: { schema: { type: object } } } }
+          { description: "The SCIM User.", content: { application/scim+json: { schema: { type: object } } } }
     delete:
       operationId: scimDeleteUser
       summary: Disable a user (SCIM); a user is never erased
       security: [{ scim: [] }]
       responses:
-        "204": { description: Disabled. }
+        "204": { description: "Disabled." }
   /scim/v2/Groups:
     get:
       operationId: scimListGroups
@@ -313,12 +1301,12 @@ paths:
           }
     post:
       operationId: scimCreateGroup
-      summary: Create a team with its members (SCIM)
+      summary: Create a manual group with its members (SCIM)
       security: [{ scim: [] }]
       requestBody: { required: true, content: { application/scim+json: { schema: { type: object } } } }
       responses:
         "201":
-          { description: The SCIM Group., content: { application/scim+json: { schema: { type: object } } } }
+          { description: "The SCIM Group.", content: { application/scim+json: { schema: { type: object } } } }
   /scim/v2/Groups/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -328,8 +1316,8 @@ paths:
       security: [{ scim: [] }]
       responses:
         "200":
-          { description: The SCIM Group., content: { application/scim+json: { schema: { type: object } } } }
-        "404": { description: Unknown team. }
+          { description: "The SCIM Group.", content: { application/scim+json: { schema: { type: object } } } }
+        "404": { description: "Unknown team." }
     patch:
       operationId: scimPatchGroup
       summary: Add or remove members, or rename (SCIM PatchOp)
@@ -337,17 +1325,27 @@ paths:
       requestBody: { required: true, content: { application/scim+json: { schema: { type: object } } } }
       responses:
         "200":
-          { description: The SCIM Group., content: { application/scim+json: { schema: { type: object } } } }
+          { description: "The SCIM Group.", content: { application/scim+json: { schema: { type: object } } } }
     delete:
       operationId: scimDeleteGroup
       summary: Delete a team (SCIM)
       security: [{ scim: [] }]
       responses:
-        "204": { description: Deleted. }
+        "204": { description: "Deleted." }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
-    scim: { type: http, scheme: bearer, description: Long-lived SCIM token created by an admin. }
+    scim: { type: http, scheme: bearer, description: "Long-lived SCIM token created by an admin." }
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+      description: The `nextCursor` of the previous page.
   schemas:
     Health:
       type: object
@@ -361,17 +1359,194 @@ components:
         urn: { type: string, examples: ["urn:tunako:acme:id:user:alice"] }
         name: { type: string, examples: [Alice Martin] }
         email: { type: string, examples: [alice@acme.example] }
+        kind:
+          {
+            enum: [person, admin, service, guest],
+            description: "person or guest = from a People record; admin = the bootstrap admin; service = non-human.",
+          }
+        status:
+          { enum: [planned, active, disabled], description: "planned = created, not yet at its start date." }
         role: { enum: [member, admin] }
         disabled: { type: boolean, default: false }
+        disabledReason:
+          {
+            enum: [suspended, compromised, departed, expired, admin, null],
+            description: Why the account is disabled.,
+          }
+        employeeUrn:
+          {
+            type: [string, "null"],
+            description: The People record of a person. Null for admin and service accounts.,
+          }
+        ownerId: { type: [string, "null"], description: "The user answerable for a service account." }
+        startsAt:
+          { type: [string, "null"], format: date-time, description: "When a planned account is enabled." }
+        expiresAt:
+          {
+            type: [string, "null"],
+            format: date-time,
+            description: When an intern's or contractor's account ends by itself.,
+          }
+        lastSignInAt: { type: [string, "null"], format: date-time }
+        locale: { type: string, examples: [fr] }
+        timezone: { type: string, examples: [Europe/Paris] }
+        aliases:
+          {
+            type: array,
+            items: { type: string, format: email },
+            description: "Other addresses of the user, on verified domains.",
+          }
+        sponsorId: { type: [string, "null"], description: "For a guest, the user who answers for them." }
         teamIds: { type: array, items: { type: string } }
+    Me:
+      allOf:
+        - { $ref: "#/components/schemas/User" }
+        - type: object
+          required: [passkeyCount, passwordFallbackAvailable, totpEnabled]
+          properties:
+            passkeyCount:
+              {
+                type: integer,
+                minimum: 0,
+                description: "Two or more is recommended (a computer and a phone).",
+              }
+            passwordFallbackAvailable:
+              { type: boolean, description: "The policy lets this person use password and TOTP." }
+            totpEnabled: { type: boolean }
     NewUser:
+      description: The bootstrap admin or a service account. Anyone else comes from People.
+      oneOf:
+        - type: object
+          required: [kind, name, email]
+          properties:
+            kind: { const: admin }
+            id: { type: string, description: "Optional stable id (a slug); generated when absent." }
+            name: { type: string, minLength: 1 }
+            email: { type: string, format: email }
+        - type: object
+          required: [kind, name, ownerId]
+          properties:
+            kind: { const: service }
+            id: { type: string }
+            name: { type: string, minLength: 1 }
+            ownerId: { type: string, description: "The user answerable for this account." }
+    EmployeeAccount:
       type: object
-      required: [name, email]
+      required: [employeeUrn, name, email, startDate]
       properties:
-        id: { type: string, description: Optional stable id (a slug); generated when absent. }
+        kind: { enum: [person, guest], default: person }
+        sponsorId: { type: string, description: "Required for a guest." }
+        employeeUrn: { type: string, examples: ["urn:tunako:acme:people:employee:5f0c"] }
         name: { type: string, minLength: 1 }
         email: { type: string, format: email }
+        startDate: { type: string, format: date, description: "The account is enabled that day." }
+        endsAt:
+          {
+            type: [string, "null"],
+            format: date-time,
+            description: "When the account ends by itself (interns, contractors).",
+          }
+        teamUrns: { type: array, items: { type: string }, description: "People team URNs." }
         role: { enum: [member, admin], default: member }
+        locale: { type: string }
+        timezone: { type: string }
+    Passkey:
+      type: object
+      required: [id, name, createdAt, lastUsedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { enum: [platform, security-key, synced], description: "Where the key lives." }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: [string, "null"], format: date-time }
+    Session:
+      type: object
+      required: [id, createdAt, lastSeenAt, current]
+      properties:
+        id: { type: string }
+        createdAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+        device: { type: string, examples: [Firefox on Linux] }
+        country: { type: [string, "null"], description: "ISO 3166 code, from the address." }
+        current: { type: boolean, description: "The session of this very request." }
+    Policy:
+      type: object
+      required:
+        - sessionHours
+        - passwordFallbackEnabled
+        - passwordFallbackDisabledTeamIds
+        - secondFactorRequired
+        - allowedCountries
+        - maxFailedSignIns
+        - lockMinutes
+        - disabledAccountDeletionDays
+      properties:
+        sessionHours: { type: integer, minimum: 1, default: 168, description: "How long a session lives." }
+        passwordFallbackEnabled:
+          { type: boolean, default: true, description: "Password plus TOTP as the fallback to passkeys." }
+        passwordFallbackDisabledTeamIds:
+          {
+            type: array,
+            items: { type: string },
+            description: Groups for which the fallback is off even when it is on.,
+          }
+        secondFactorRequired: { type: boolean, default: false }
+        allowedCountries:
+          {
+            type: array,
+            items: { type: string },
+            description: ISO 3166 codes allowed to sign in. Empty = every country.,
+          }
+        maxFailedSignIns:
+          {
+            type: integer,
+            minimum: 1,
+            default: 5,
+            description: Failures before the account is locked for a while.,
+          }
+        lockMinutes: { type: integer, minimum: 1, default: 15 }
+        disabledAccountDeletionDays:
+          {
+            type: integer,
+            minimum: 1,
+            default: 30,
+            description: Days a disabled account can still be enabled again.,
+          }
+        alertRecipientIds:
+          {
+            type: array,
+            items: { type: string },
+            description: Admins told of security alerts (they reach Home's To do block).,
+          }
+    AuditEvent:
+      type: object
+      required: [id, at, type, actorId, subjectId, detail]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        type:
+          {
+            type: string,
+            description: "For example `sign-in`, `sign-in-failed`, `passkey-added`, `session-revoked`, `group-changed`, `role-changed`, `token-created`, `policy-changed`, `user-disabled`.",
+            examples: [sign-in-failed],
+          }
+        actorId:
+          { type: [string, "null"], description: "Who did it. A pseudonym once the account is deleted." }
+        subjectId: { type: [string, "null"], description: "Who it was done to." }
+        country: { type: [string, "null"] }
+        detail: { type: object, additionalProperties: true }
+    AuditPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/AuditEvent" } }
+        nextCursor: { type: [string, "null"] }
+    AuditSettings:
+      type: object
+      required: [retentionMonths]
+      properties:
+        retentionMonths:
+          { type: integer, minimum: 1, default: 12, description: "Months the log is kept online." }
     Team:
       type: object
       required: [id, urn, name]
@@ -379,4 +1554,141 @@ components:
         id: { type: string }
         urn: { type: string, examples: ["urn:tunako:acme:id:team:sales"] }
         name: { type: string }
+        origin:
+          {
+            enum: [people, manual],
+            default: manual,
+            description: "people = automatic, mirrors a People team.",
+          }
+        peopleTeamUrn: { type: [string, "null"], description: "The People team an automatic group mirrors." }
         memberCount: { type: integer, minimum: 0 }
+    ScimToken:
+      type: object
+      required: [id, name, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string }
+        lastUsedAt: { type: [string, "null"], format: date-time }
+        expiresAt: { type: [string, "null"], format: date-time }
+    NewScimToken:
+      allOf:
+        - { $ref: "#/components/schemas/ScimToken" }
+        - type: object
+          required: [token]
+          properties:
+            token: { type: string, description: "The bearer value, shown once." }
+    OidcClient:
+      type: object
+      required: [clientId, name, kind, redirectUris]
+      properties:
+        clientId: { type: string, examples: [drive-web] }
+        name: { type: string }
+        kind: { enum: [tunako, third-party] }
+        app: { type: [string, "null"], description: "The Tunako app id, for a Tunako client." }
+        redirectUris: { type: array, items: { type: string } }
+        scopes: { type: array, items: { type: string } }
+        backchannelLogoutUri: { type: [string, "null"] }
+        clientSecret:
+          { type: string, description: "Only in the answer to the creation of a confidential client." }
+    Domain:
+      type: object
+      required: [id, name, status, verification]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        status: { enum: [pending, verified] }
+        primary: { type: boolean }
+        verification:
+          type: object
+          description: The DNS record to create.
+          required: [type, name, value]
+          properties:
+            type: { const: TXT }
+            name: { type: string }
+            value: { type: string }
+        verifiedAt: { type: [string, "null"], format: date-time }
+    SecurityAlert:
+      type: object
+      required: [id, at, kind, userId]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        kind:
+          { enum: [unusual-country, repeated-failures, account-to-disable, no-second-device, guest-expiring] }
+        userId: { type: string }
+        detail: { type: object, additionalProperties: true }
+    AppRole:
+      type: object
+      required: [app, role]
+      properties:
+        app: { type: string, examples: [expenses] }
+        role: { type: string, examples: [approver] }
+    NewOidcClient:
+      type: object
+      required: [name, redirectUris]
+      properties:
+        name: { type: string, minLength: 1 }
+        redirectUris: { type: array, items: { type: string }, minItems: 1 }
+        postLogoutRedirectUris: { type: array, items: { type: string } }
+        backchannelLogoutUri:
+          { type: [string, "null"], description: "Called with a logout token for single logout." }
+        scopes: { type: array, items: { type: string }, default: [openid, profile, email] }
+        confidential: { type: boolean, default: true }
+    SamlClient:
+      type: object
+      required: [id, name, entityId, acsUrl]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        entityId: { type: string }
+        acsUrl: { type: string }
+        sloUrl: { type: [string, "null"] }
+    NewSamlClient:
+      type: object
+      required: [name]
+      description: Either `metadataXml`, or `entityId` and `acsUrl`.
+      properties:
+        name: { type: string, minLength: 1 }
+        metadataXml: { type: string }
+        entityId: { type: string }
+        acsUrl: { type: string }
+        sloUrl: { type: string }
+    EntraSyncSettings:
+      type: object
+      required: [enabled, tenantId, clientId, intervalMinutes]
+      properties:
+        enabled: { type: boolean }
+        tenantId: { type: string }
+        clientId: { type: string }
+        clientSecret: { type: string, description: "Written, never read back. Omit to keep the current one." }
+        intervalMinutes: { type: integer, minimum: 5, default: 60 }
+        coexistenceUntil:
+          { type: [string, "null"], format: date, description: "The sync stops by itself after this day." }
+    EntraSync:
+      allOf:
+        - { $ref: "#/components/schemas/EntraSyncSettings" }
+        - type: object
+          properties:
+            clientSecretSet: { type: boolean }
+            lastRunAt: { type: [string, "null"], format: date-time }
+            lastImportId: { type: [string, "null"], description: "The import People ran last." }
+            cutOverAt: { type: [string, "null"], format: date-time }
+    EntraCutover:
+      type: object
+      required: [cutOverAt, unmigrated]
+      properties:
+        cutOverAt: { type: string, format: date-time }
+        doneBy: { type: string }
+        unmigrated:
+          type: array
+          description: Entra accounts that have no People record.
+          items:
+            type: object
+            required: [entraId, name]
+            properties:
+              entraId: { type: string }
+              name: { type: string }
+              email: { type: [string, "null"] }
+              reason: { type: string }

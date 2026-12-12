@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/drive-link-created.schema.json",
+  "title": "DriveLinkCreatedData",
+  "description": "Data of app.tunako.drive.link.created. The event subject is the shared file or folder.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["targetUrn", "linkId", "expiresAt", "passwordProtected", "allowDownload", "refs"],
+  "properties": {
+    "targetUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The shared file or folder."
+    },
+    "linkId": {
+      "type": "string"
+    },
+    "expiresAt": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "passwordProtected": {
+      "type": "boolean"
+    },
+    "allowDownload": {
+      "type": "boolean"
+    },
+    "kind": {
+      "enum": ["file", "folder", "deposit"],
+      "description": "A deposit link lets an outsider add files to a folder."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

@@ -8,8 +8,21 @@ info:
     of its `type`. Subject = `tunako.<app>.<type>.<verb>` (`tunako.id.team.member.added` for a nested type). Producers use a transactional outbox
     (Nats-Msg-Id = event id); consumers are durable, ack explicitly and deduplicate on the event id.
     Every `data` (except `.deleted`) carries `refs`: the URNs the event cites (rel: mentions | source | attachment).
-    The ID, People and Drive apps add the user, team, employee and folder events below; their URNs are
-    `urn:tunako:<org>:id:user:<id>`, `id:team`, `people:employee` and `drive:folder`.
+    The ID, People and Drive apps add the user, team, employee, leave, folder, file and link events below;
+    their URNs are `urn:tunako:<org>:id:user:<id>`, `id:team`, `people:employee`, `people:team`,
+    `people:leave` and `drive:folder`.
+
+    People is the source of person accounts and of teams. `people.employee.joined` makes ID create the
+    account (planned until the start date, then `id.user.enabled`) and Drive the personal space;
+    `people.team.created` makes ID create the matching automatic group (`id.team.created` with `origin`
+    people) and Drive the team space; `people.employee.team.changed` keeps the groups right;
+    `people.employee.left` disables the account at `endsAt` and hands what the leaver owned to the
+    `successors`. These consumers are idempotent per employee or team URN: People retries a failed step by
+    publishing the same fact again with a new event id.
+
+    Each app that takes part in an arrival or a departure answers with
+    `app.tunako.<app>.lifecycle.reported` (done or failed, with a reason): that is the tracking board of
+    People. Today `id` and `drive` publish it.
     Events are validated with Ajv on publish AND on consume (an invalid one is dropped and logged).
 defaultContentType: application/json
 servers:
@@ -91,6 +104,130 @@ channels:
     address: tunako.drive.file.moved
     messages:
       driveFileMoved: { $ref: "#/components/messages/driveFileMoved" }
+  idTeamUpdated:
+    address: tunako.id.team.updated
+    messages:
+      idTeamUpdated: { $ref: "#/components/messages/idTeamUpdated" }
+  peopleTeamCreated:
+    address: tunako.people.team.created
+    messages:
+      peopleTeamCreated: { $ref: "#/components/messages/peopleTeamCreated" }
+  peopleTeamUpdated:
+    address: tunako.people.team.updated
+    messages:
+      peopleTeamUpdated: { $ref: "#/components/messages/peopleTeamUpdated" }
+  peopleEmployeeTeamChanged:
+    address: tunako.people.employee.team.changed
+    messages:
+      peopleEmployeeTeamChanged: { $ref: "#/components/messages/peopleEmployeeTeamChanged" }
+  peopleLeaveApproved:
+    address: tunako.people.leave.approved
+    messages:
+      peopleLeaveApproved: { $ref: "#/components/messages/peopleLeaveApproved" }
+  peopleLeaveRefused:
+    address: tunako.people.leave.refused
+    messages:
+      peopleLeaveRefused: { $ref: "#/components/messages/peopleLeaveRefused" }
+  peopleLeaveCancelled:
+    address: tunako.people.leave.cancelled
+    messages:
+      peopleLeaveCancelled: { $ref: "#/components/messages/peopleLeaveCancelled" }
+  idLifecycleReported:
+    address: tunako.id.lifecycle.reported
+    messages:
+      idLifecycleReported: { $ref: "#/components/messages/idLifecycleReported" }
+  driveLifecycleReported:
+    address: tunako.drive.lifecycle.reported
+    messages:
+      driveLifecycleReported: { $ref: "#/components/messages/driveLifecycleReported" }
+  driveFileVersionAdded:
+    address: tunako.drive.file.version.added
+    messages:
+      driveFileVersionAdded: { $ref: "#/components/messages/driveFileVersionAdded" }
+  driveFileTrashed:
+    address: tunako.drive.file.trashed
+    messages:
+      driveFileTrashed: { $ref: "#/components/messages/driveFileTrashed" }
+  driveFileRestored:
+    address: tunako.drive.file.restored
+    messages:
+      driveFileRestored: { $ref: "#/components/messages/driveFileRestored" }
+  driveFolderTrashed:
+    address: tunako.drive.folder.trashed
+    messages:
+      driveFolderTrashed: { $ref: "#/components/messages/driveFolderTrashed" }
+  driveFolderRestored:
+    address: tunako.drive.folder.restored
+    messages:
+      driveFolderRestored: { $ref: "#/components/messages/driveFolderRestored" }
+  driveLinkCreated:
+    address: tunako.drive.link.created
+    messages:
+      driveLinkCreated: { $ref: "#/components/messages/driveLinkCreated" }
+  driveFileTextExtracted:
+    address: tunako.drive.file.text.extracted
+    messages:
+      driveFileTextExtracted: { $ref: "#/components/messages/driveFileTextExtracted" }
+  idSecurityNotice:
+    address: tunako.id.security.notice
+    messages:
+      idSecurityNotice: { $ref: "#/components/messages/idSecurityNotice" }
+  idUserCompromised:
+    address: tunako.id.user.compromised
+    messages:
+      idUserCompromised: { $ref: "#/components/messages/idUserCompromised" }
+  idSessionRevoked:
+    address: tunako.id.session.revoked
+    messages:
+      idSessionRevoked: { $ref: "#/components/messages/idSessionRevoked" }
+  idTeamApprolesChanged:
+    address: tunako.id.team.approles.changed
+    messages:
+      idTeamApprolesChanged: { $ref: "#/components/messages/idTeamApprolesChanged" }
+  vaultRotationRequested:
+    address: tunako.vault.rotation.requested
+    messages:
+      vaultRotationRequested: { $ref: "#/components/messages/vaultRotationRequested" }
+  vaultSecretRotated:
+    address: tunako.vault.secret.rotated
+    messages:
+      vaultSecretRotated: { $ref: "#/components/messages/vaultSecretRotated" }
+  devicesEquipmentReturned:
+    address: tunako.devices.equipment.returned
+    messages:
+      devicesEquipmentReturned: { $ref: "#/components/messages/devicesEquipmentReturned" }
+  driveFileQuarantined:
+    address: tunako.drive.file.quarantined
+    messages:
+      driveFileQuarantined: { $ref: "#/components/messages/driveFileQuarantined" }
+  driveFolderArchived:
+    address: tunako.drive.folder.archived
+    messages:
+      driveFolderArchived: { $ref: "#/components/messages/driveFolderArchived" }
+  driveFolderUnarchived:
+    address: tunako.drive.folder.unarchived
+    messages:
+      driveFolderUnarchived: { $ref: "#/components/messages/driveFolderUnarchived" }
+  driveBackupReported:
+    address: tunako.drive.backup.reported
+    messages:
+      driveBackupReported: { $ref: "#/components/messages/driveBackupReported" }
+  homePrivacyRequested:
+    address: tunako.home.privacy.requested
+    messages:
+      homePrivacyRequested: { $ref: "#/components/messages/homePrivacyRequested" }
+  idPrivacyReported:
+    address: tunako.id.privacy.reported
+    messages:
+      idPrivacyReported: { $ref: "#/components/messages/idPrivacyReported" }
+  peoplePrivacyReported:
+    address: tunako.people.privacy.reported
+    messages:
+      peoplePrivacyReported: { $ref: "#/components/messages/peoplePrivacyReported" }
+  drivePrivacyReported:
+    address: tunako.drive.privacy.reported
+    messages:
+      drivePrivacyReported: { $ref: "#/components/messages/drivePrivacyReported" }
 
   anyObjectDeleted:
     address: tunako.{app}.{type}.deleted
@@ -177,6 +314,130 @@ operations:
     action: send
     channel: { $ref: "#/channels/driveFileMoved" }
     summary: Drive publishes a moved file (null folder = root) (outbox).
+  idPublishesTeamUpdated:
+    action: send
+    channel: { $ref: "#/channels/idTeamUpdated" }
+    summary: ID publishes a renamed team (outbox).
+  peoplePublishesTeamCreated:
+    action: send
+    channel: { $ref: "#/channels/peopleTeamCreated" }
+    summary: People publishes a created team (outbox).
+  peoplePublishesTeamUpdated:
+    action: send
+    channel: { $ref: "#/channels/peopleTeamUpdated" }
+    summary: People publishes an updated team, `changed` names the fields (outbox).
+  peoplePublishesEmployeeTeamChanged:
+    action: send
+    channel: { $ref: "#/channels/peopleEmployeeTeamChanged" }
+    summary: People publishes the day a change of team or job takes effect (outbox).
+  peoplePublishesLeaveApproved:
+    action: send
+    channel: { $ref: "#/channels/peopleLeaveApproved" }
+    summary: People publishes an approved leave (outbox).
+  peoplePublishesLeaveRefused:
+    action: send
+    channel: { $ref: "#/channels/peopleLeaveRefused" }
+    summary: People publishes a refused leave request (outbox).
+  peoplePublishesLeaveCancelled:
+    action: send
+    channel: { $ref: "#/channels/peopleLeaveCancelled" }
+    summary: People publishes a cancelled leave (outbox).
+  idPublishesLifecycleReported:
+    action: send
+    channel: { $ref: "#/channels/idLifecycleReported" }
+    summary: ID reports its part of an arrival or a departure to People (outbox).
+  drivePublishesLifecycleReported:
+    action: send
+    channel: { $ref: "#/channels/driveLifecycleReported" }
+    summary: Drive reports its part of an arrival or a departure to People (outbox).
+  drivePublishesFileVersionAdded:
+    action: send
+    channel: { $ref: "#/channels/driveFileVersionAdded" }
+    summary: Drive publishes a new file version (outbox).
+  drivePublishesFileTrashed:
+    action: send
+    channel: { $ref: "#/channels/driveFileTrashed" }
+    summary: Drive publishes a file moved to the trash (outbox).
+  drivePublishesFileRestored:
+    action: send
+    channel: { $ref: "#/channels/driveFileRestored" }
+    summary: Drive publishes a file restored from the trash (outbox).
+  drivePublishesFolderTrashed:
+    action: send
+    channel: { $ref: "#/channels/driveFolderTrashed" }
+    summary: Drive publishes a folder moved to the trash (outbox).
+  drivePublishesFolderRestored:
+    action: send
+    channel: { $ref: "#/channels/driveFolderRestored" }
+    summary: Drive publishes a folder restored from the trash (outbox).
+  drivePublishesLinkCreated:
+    action: send
+    channel: { $ref: "#/channels/driveLinkCreated" }
+    summary: Drive publishes a created external link, the subject is the shared file or folder (outbox).
+  drivePublishesFileTextExtracted:
+    action: send
+    channel: { $ref: "#/channels/driveFileTextExtracted" }
+    summary: Drive publishes the text it read from a scan or an image (outbox).
+  idPublishesSecurityNotice:
+    action: send
+    channel: { $ref: "#/channels/idSecurityNotice" }
+    summary: ID asks that a person be told of a change to their sign-in methods (outbox).
+  idPublishesUserCompromised:
+    action: send
+    channel: { $ref: "#/channels/idUserCompromised" }
+    summary: ID publishes a compromised account (outbox); Vault and Devices react.
+  idPublishesSessionRevoked:
+    action: send
+    channel: { $ref: "#/channels/idSessionRevoked" }
+    summary: ID publishes a revoked session, or every session of a user (outbox); every service refuses the older tokens.
+  idPublishesTeamApprolesChanged:
+    action: send
+    channel: { $ref: "#/channels/idTeamApprolesChanged" }
+    summary: ID publishes the app roles a group gives (outbox).
+  vaultPublishesRotationRequested:
+    action: send
+    channel: { $ref: "#/channels/vaultRotationRequested" }
+    summary: Vault lists the secrets to renew after a departure or a compromise (outbox).
+  vaultPublishesSecretRotated:
+    action: send
+    channel: { $ref: "#/channels/vaultSecretRotated" }
+    summary: Vault publishes a renewed secret (outbox).
+  devicesPublishesEquipmentReturned:
+    action: send
+    channel: { $ref: "#/channels/devicesEquipmentReturned" }
+    summary: Devices publishes the return of an employee's equipment (outbox).
+  drivePublishesFileQuarantined:
+    action: send
+    channel: { $ref: "#/channels/driveFileQuarantined" }
+    summary: Drive publishes a file blocked by the scan (outbox).
+  drivePublishesFolderArchived:
+    action: send
+    channel: { $ref: "#/channels/driveFolderArchived" }
+    summary: Drive publishes a folder turned read only (outbox).
+  drivePublishesFolderUnarchived:
+    action: send
+    channel: { $ref: "#/channels/driveFolderUnarchived" }
+    summary: Drive publishes a folder editable again (outbox).
+  drivePublishesBackupReported:
+    action: send
+    channel: { $ref: "#/channels/driveBackupReported" }
+    summary: Drive reports its last backup to Home (outbox).
+  homePublishesPrivacyRequested:
+    action: send
+    channel: { $ref: "#/channels/homePrivacyRequested" }
+    summary: Home publishes an access or erasure request (outbox); every enabled app answers.
+  idPublishesPrivacyReported:
+    action: send
+    channel: { $ref: "#/channels/idPrivacyReported" }
+    summary: ID answers a privacy request (outbox).
+  peoplePublishesPrivacyReported:
+    action: send
+    channel: { $ref: "#/channels/peoplePrivacyReported" }
+    summary: People answers a privacy request (outbox).
+  drivePublishesPrivacyReported:
+    action: send
+    channel: { $ref: "#/channels/drivePrivacyReported" }
+    summary: Drive answers a privacy request (outbox).
   chatConsumesTaskCompleted:
     action: receive
     channel: { $ref: "#/channels/tasksTaskCompleted" }
@@ -364,3 +625,282 @@ components:
           - properties:
               type: { const: app.tunako.drive.file.moved }
               data: { $ref: "events/drive-file-moved.schema.json" }
+    idTeamUpdated:
+      name: app.tunako.id.team.updated
+      title: A team was updated
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.team.updated }
+              data: { $ref: "events/id-team-updated.schema.json" }
+    peopleTeamCreated:
+      name: app.tunako.people.team.created
+      title: A People team was created
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.people.team.created }
+              data: { $ref: "events/people-team-created.schema.json" }
+    peopleTeamUpdated:
+      name: app.tunako.people.team.updated
+      title: A People team was updated
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.people.team.updated }
+              data: { $ref: "events/people-team-updated.schema.json" }
+    peopleEmployeeTeamChanged:
+      name: app.tunako.people.employee.team.changed
+      title: An employee changed team or job
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.people.employee.team.changed }
+              data: { $ref: "events/people-employee-team-changed.schema.json" }
+    peopleLeaveApproved:
+      name: app.tunako.people.leave.approved
+      title: A leave was approved
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.people.leave.approved }
+              data: { $ref: "events/people-leave.schema.json" }
+    peopleLeaveRefused:
+      name: app.tunako.people.leave.refused
+      title: A leave request was refused
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.people.leave.refused }
+              data: { $ref: "events/people-leave.schema.json" }
+    peopleLeaveCancelled:
+      name: app.tunako.people.leave.cancelled
+      title: A leave was cancelled
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.people.leave.cancelled }
+              data: { $ref: "events/people-leave.schema.json" }
+    idLifecycleReported:
+      name: app.tunako.id.lifecycle.reported
+      title: ID finished its part of an arrival or a departure
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.lifecycle.reported }
+              data: { $ref: "events/lifecycle-reported.schema.json" }
+    driveLifecycleReported:
+      name: app.tunako.drive.lifecycle.reported
+      title: Drive finished its part of an arrival or a departure
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.lifecycle.reported }
+              data: { $ref: "events/lifecycle-reported.schema.json" }
+    driveFileVersionAdded:
+      name: app.tunako.drive.file.version.added
+      title: A new version of a file was added
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.file.version.added }
+              data: { $ref: "events/drive-file-version-added.schema.json" }
+    driveFileTrashed:
+      name: app.tunako.drive.file.trashed
+      title: A file was moved to the trash
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.file.trashed }
+              data: { $ref: "events/drive-item-trash.schema.json" }
+    driveFileRestored:
+      name: app.tunako.drive.file.restored
+      title: A file was restored from the trash
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.file.restored }
+              data: { $ref: "events/drive-item-trash.schema.json" }
+    driveFolderTrashed:
+      name: app.tunako.drive.folder.trashed
+      title: A folder was moved to the trash
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.folder.trashed }
+              data: { $ref: "events/drive-item-trash.schema.json" }
+    driveFolderRestored:
+      name: app.tunako.drive.folder.restored
+      title: A folder was restored from the trash
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.folder.restored }
+              data: { $ref: "events/drive-item-trash.schema.json" }
+    driveLinkCreated:
+      name: app.tunako.drive.link.created
+      title: An external link was created
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.link.created }
+              data: { $ref: "events/drive-link-created.schema.json" }
+    driveFileTextExtracted:
+      name: app.tunako.drive.file.text.extracted
+      title: Text was extracted from a file
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.file.text.extracted }
+              data: { $ref: "events/drive-file-text-extracted.schema.json" }
+    idSecurityNotice:
+      name: app.tunako.id.security.notice
+      title: A sign-in method changed, tell the person
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.security.notice }
+              data: { $ref: "events/id-security-notice.schema.json" }
+    idUserCompromised:
+      name: app.tunako.id.user.compromised
+      title: An account was declared compromised
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.user.compromised }
+              data: { $ref: "events/id-user-compromised.schema.json" }
+    idSessionRevoked:
+      name: app.tunako.id.session.revoked
+      title: A session was revoked
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.session.revoked }
+              data: { $ref: "events/id-session-revoked.schema.json" }
+    idTeamApprolesChanged:
+      name: app.tunako.id.team.approles.changed
+      title: The app roles of a group changed
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.team.approles.changed }
+              data: { $ref: "events/id-team-app-roles-changed.schema.json" }
+    vaultRotationRequested:
+      name: app.tunako.vault.rotation.requested
+      title: Secrets to renew
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.vault.rotation.requested }
+              data: { $ref: "events/vault-rotation-requested.schema.json" }
+    vaultSecretRotated:
+      name: app.tunako.vault.secret.rotated
+      title: A secret was renewed
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.vault.secret.rotated }
+              data: { $ref: "events/vault-secret-rotated.schema.json" }
+    devicesEquipmentReturned:
+      name: app.tunako.devices.equipment.returned
+      title: Equipment was returned
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.devices.equipment.returned }
+              data: { $ref: "events/devices-equipment-returned.schema.json" }
+    driveFileQuarantined:
+      name: app.tunako.drive.file.quarantined
+      title: A file was quarantined
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.file.quarantined }
+              data: { $ref: "events/drive-file-quarantined.schema.json" }
+    driveFolderArchived:
+      name: app.tunako.drive.folder.archived
+      title: A folder was archived
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.folder.archived }
+              data: { $ref: "events/drive-folder-archive.schema.json" }
+    driveFolderUnarchived:
+      name: app.tunako.drive.folder.unarchived
+      title: A folder was unarchived
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.folder.unarchived }
+              data: { $ref: "events/drive-folder-archive.schema.json" }
+    driveBackupReported:
+      name: app.tunako.drive.backup.reported
+      title: Drive finished a backup
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.backup.reported }
+              data: { $ref: "events/backup-reported.schema.json" }
+    homePrivacyRequested:
+      name: app.tunako.home.privacy.requested
+      title: A privacy request was opened
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.home.privacy.requested }
+              data: { $ref: "events/privacy-requested.schema.json" }
+    idPrivacyReported:
+      name: app.tunako.id.privacy.reported
+      title: ID answered a privacy request
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.id.privacy.reported }
+              data: { $ref: "events/privacy-reported.schema.json" }
+    peoplePrivacyReported:
+      name: app.tunako.people.privacy.reported
+      title: People answered a privacy request
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.people.privacy.reported }
+              data: { $ref: "events/privacy-reported.schema.json" }
+    drivePrivacyReported:
+      name: app.tunako.drive.privacy.reported
+      title: Drive answered a privacy request
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.drive.privacy.reported }
+              data: { $ref: "events/privacy-reported.schema.json" }

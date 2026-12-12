@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/id-security-notice.schema.json",
+  "title": "IdSecurityNoticeData",
+  "description": "Data of app.tunako.id.security.notice: ID asks that the person be told about a change to their sign-in methods. Mail sends the message with the \"this was not me\" link; without Mail, Home shows it as a notification. The subject is the user.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["userUrn", "userId", "email", "notice", "notMeUrl", "refs"],
+  "properties": {
+    "userUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "userId": {
+      "type": "string"
+    },
+    "email": {
+      "type": ["string", "null"]
+    },
+    "notice": {
+      "enum": [
+        "passkey-added",
+        "passkey-removed",
+        "password-changed",
+        "totp-changed",
+        "recovery-codes-regenerated",
+        "passkeys-reset",
+        "new-device-sign-in"
+      ]
+    },
+    "notMeUrl": {
+      "type": "string",
+      "description": "The link that suspends the change and alerts the admins."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

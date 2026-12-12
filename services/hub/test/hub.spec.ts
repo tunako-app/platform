@@ -4,7 +4,7 @@ import { Db } from '@tunako/nest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { docId } from '../src/meili';
 import { Queries } from '../src/queries';
-import { rawId, startHub, type TestHub } from './helpers';
+import { rawId, startHub, type TestHub, waitFor } from './helpers';
 import { baseTuples, CHANNEL_DIRECTION, CHANNEL_GENERAL, inChannel } from './people';
 
 const id = randomBytes(4).toString('hex');
@@ -216,6 +216,27 @@ describe('hub (real Postgres, JetStream, OpenFGA, Meilisearch)', () => {
       }
       expect((await queries.search('bob', WORD)).some((h) => h.app === 'tasks')).toBe(true);
       expect((await queries.inbox('bob')).some((i) => i.urn === T)).toBe(true);
+    });
+  });
+
+  describe('a revoked token', () => {
+    it('is refused by search, even though it has not expired', async () => {
+      const BOB = 'urn:tunako:acme:id:user:bob';
+      const issuedBefore = await hub.token('bob', Math.floor(Date.now() / 1000) - 60);
+      const search = (token: string) =>
+        fetch(`${hub.url}/api/search?q=${WORD}`, { headers: { Authorization: `Bearer ${token}` } });
+      const before = await search(issuedBefore);
+      expect(before.status).toBe(200);
+      expect((await before.json()).length).toBeGreaterThan(0);
+
+      await hub.publish(
+        hub.event('app.tunako.id.user.disabled', BOB, { userUrn: BOB, userId: 'bob', refs: [] } as never),
+      );
+      await waitFor(async () => (await search(issuedBefore)).status === 401);
+      expect(await (await search(issuedBefore)).text()).toContain('token revoked');
+      // Someone else is untouched, and bob once enabled again signs in with a newer token.
+      expect((await search(await hub.token('carol'))).status).toBe(200);
+      expect((await search(await hub.token('bob', Math.floor(Date.now() / 1000) + 10))).status).toBe(200);
     });
   });
 });

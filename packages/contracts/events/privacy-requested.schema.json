@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/privacy-requested.schema.json",
+  "title": "PrivacyRequestedData",
+  "description": "Data of app.tunako.home.privacy.requested: an admin opened an access or erasure request in Home. Each enabled app collects what it holds on the person and answers with `privacy.reported`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["requestUrn", "kind", "subjectUserId", "refs"],
+  "properties": {
+    "requestUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "kind": {
+      "enum": ["access", "erasure"]
+    },
+    "subjectUserId": {
+      "type": "string"
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

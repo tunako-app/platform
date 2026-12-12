@@ -38,41 +38,41 @@ describe('the manifest', () => {
     expect(APPS.expenses.requires).toEqual(['drive']);
     expect(APPS.sign.requires).toEqual(['drive']);
     expect(APPS.mail.requires).toEqual(['drive']);
-    expect(ALWAYS_ON).toEqual(['id']);
+    expect(ALWAYS_ON).toEqual(['id', 'home']);
   });
 });
 
 describe('resolveApps', () => {
-  it('always enables id', () => {
-    expect(resolveApps(['chat'])).toEqual({ enabled: ['chat', 'id'], added: [], refused: [] });
+  it('always enables id and home', () => {
+    expect(resolveApps(['chat'])).toEqual({ enabled: ['chat', 'home', 'id'], added: [], refused: [] });
   });
 
   it('enables what an app requires and says so', () => {
     expect(resolveApps(['sign'])).toEqual({
-      enabled: ['drive', 'id', 'sign'],
+      enabled: ['drive', 'home', 'id', 'sign'],
       added: ['drive'],
       refused: [],
     });
   });
 
   it('follows requires transitively', () => {
-    expect(resolveApps(['devices']).enabled).toEqual(['vault', 'id', 'devices']);
+    expect(resolveApps(['devices']).enabled).toEqual(['home', 'vault', 'id', 'devices']);
   });
 
   it('does not add what an app only uses', () => {
-    expect(resolveApps(['crm']).enabled).toEqual(['crm', 'id']);
+    expect(resolveApps(['crm']).enabled).toEqual(['crm', 'home', 'id']);
   });
 
   it('refuses names that are not apps, and keeps the rest', () => {
     expect(resolveApps(['chat', 'chatt', 'hub'])).toEqual({
-      enabled: ['chat', 'id'],
+      enabled: ['chat', 'home', 'id'],
       added: [],
       refused: ['chatt', 'hub'],
     });
   });
 
   it('answers in manifest order, whatever the order asked', () => {
-    expect(resolveApps(['tasks', 'chat']).enabled).toEqual(['chat', 'tasks', 'id']);
+    expect(resolveApps(['tasks', 'chat']).enabled).toEqual(['chat', 'tasks', 'home', 'id']);
   });
 
   it('is idempotent', () => {
@@ -100,8 +100,9 @@ describe('disableApp', () => {
     expect(disableApp(['drive', 'id'], 'drive').alsoDisabled).toEqual([]);
   });
 
-  it('refuses to disable id', () => {
+  it('refuses to disable id and home', () => {
     expect(() => disableApp(all, 'id')).toThrow(/always on/);
+    expect(() => disableApp(all, 'home')).toThrow(/always on/);
   });
 
   it('leaves a set that resolves to itself', () => {
@@ -117,6 +118,6 @@ describe('appsFromEnv', () => {
   });
 
   it('reads a comma list, ignoring case and spaces', () => {
-    expect(appsFromEnv(' Chat, Docs ,').enabled).toEqual(['chat', 'docs', 'drive', 'id']);
+    expect(appsFromEnv(' Chat, Docs ,').enabled).toEqual(['chat', 'docs', 'drive', 'home', 'id']);
   });
 });

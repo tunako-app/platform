@@ -6,6 +6,7 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AuthGuard } from './auth.guard';
 import { loadConfig } from './config';
+import type { Revocations } from './revocations';
 import { IS_PUBLIC } from './user';
 
 const ISS = 'http://localhost:5100';
@@ -32,6 +33,7 @@ describe('AuthGuard', () => {
         migrationsDir: '/x',
         overrides: { oidcIssuer: ISS, oidcResource: AUD, oidcJwksUrl: `http://127.0.0.1:${port}/jwks` },
       }),
+      { isRevoked: () => false } as unknown as Revocations, // the real one is tested in test/revocation.spec.ts
     );
     sign = (claims, opts = {}) =>
       new SignJWT(claims)

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/lifecycle-reported.schema.json",
+  "title": "LifecycleReportedData",
+  "description": "Data of app.tunako.<app>.lifecycle.reported: an app tells People how its part of an arrival or a departure went (the onboarding and offboarding tracking board). Each app adds its own type when it implements this; today `id` and `drive`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["employeeUrn", "phase", "status", "reason", "refs"],
+  "properties": {
+    "employeeUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "phase": {
+      "enum": ["arrival", "departure"]
+    },
+    "status": {
+      "enum": ["done", "failed"]
+    },
+    "reason": {
+      "type": ["string", "null"],
+      "description": "Why it failed. Null when done."
+    },
+    "urns": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+      },
+      "description": "What the app made for the person, by name: `personalSpace` and `welcomeFolder` and `hrFolder` for Drive. People keeps them on the record."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

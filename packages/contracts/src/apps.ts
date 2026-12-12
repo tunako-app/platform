@@ -11,7 +11,7 @@
  * when the other app is absent, it is a `use`, not a `require`.
  * Rule for `uses`: the app has at least three catalogued interactions with it, or its scope names it.
  *
- * `id` (and the hub, which is not an app) is always on: see {@link ALWAYS_ON}.
+ * `id` and `home` (and the hub, which is not an app) are always on: see {@link ALWAYS_ON}.
  */
 
 export type AppId =
@@ -119,8 +119,8 @@ export const APPS: Record<AppId, AppEntry> = {
 /** Every app id, in the order of the Tunako bar. */
 export const APP_IDS = Object.keys(APPS) as AppId[];
 
-/** Apps that cannot be disabled: everything else needs an account. */
-export const ALWAYS_ON: readonly AppId[] = ['id'];
+/** Apps that cannot be disabled: everything else needs an account (id), and home is the entry point and the common bar. */
+export const ALWAYS_ON: readonly AppId[] = ['id', 'home'];
 
 export function isAppId(value: string): value is AppId {
   return Object.hasOwn(APPS, value);

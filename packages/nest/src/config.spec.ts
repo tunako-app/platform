@@ -14,7 +14,7 @@ describe('TUNAKO_APPS', () => {
 
   it('adds what the listed apps require, and always id', () => {
     const cfg = load({ TUNAKO_APPS: 'sign,chat' });
-    expect(cfg.enabledApps).toEqual(['chat', 'drive', 'id', 'sign']);
+    expect(cfg.enabledApps).toEqual(['chat', 'drive', 'home', 'id', 'sign']);
     expect(cfg.addedApps).toEqual(['drive']);
   });
 
@@ -48,7 +48,7 @@ describe('GET /config.json', () => {
     const app = mod.createNestApplication();
     await app.init();
     const res = await request(app.getHttpServer()).get('/config.json').expect(200);
-    expect(res.body.enabled).toEqual(['docs', 'drive', 'id']);
+    expect(res.body.enabled).toEqual(['docs', 'drive', 'home', 'id']);
     expect(res.body.apps.hub).toBe('http://localhost:5104');
     expect(res.body.clientId).toBe('chat-web');
     await app.close();

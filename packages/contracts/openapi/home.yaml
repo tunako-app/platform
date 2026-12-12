@@ -1,15 +1,38 @@
 openapi: 3.1.0
 info:
   title: Tunako Home API
-  version: 2026.12.2
+  version: 2026.12.3
   description: |
-    Home is the landing page. It owns almost nothing: the "For you" list, search and links come from the hub
-    (`hub.yaml`), people from ID, and each widget calls the app it shows. Home's own small API stores two
-    per-user preferences: which apps the user pinned in their bar, and the layout of their dashboard.
+    Home is the landing page. It owns little: the "For you" list, search and links come from the hub
+    (`hub.yaml`), people from ID, and each widget calls the app it shows. Home's own API stores two
+    per-user preferences (the apps pinned in the bar, the layout of the dashboard), aggregates the "To do"
+    block, and holds a few admin settings.
 
-    Both belong to the caller; there is no way to read or write another user's. Home has no URN types, so it
-    publishes no events and `GET /api/refs/describe` always answers 404 `{ urn, missing: true }`
-    (it is served only so the card contract is uniform across apps).
+    **To do.** Every app can serve `GET /api/todo` (`todo.yaml`): the items that wait for the caller in
+    that app, each with a URN, a title, a due date and quick actions (approve, refuse, mark done). Home's
+    `GET /api/todo` calls every enabled app with the user's token, merges the answers by due date and
+    returns them with the total and the apps that did not answer. An app that is disabled is not called
+    and an app that answers 404 is skipped; the actions are calls the web makes on the owning app itself.
+
+    **Home and ID can never be disabled** (`ALWAYS_ON` in `@tunako/contracts/apps`): `TUNAKO_APPS` always
+    resolves to a set that contains both, and `GET /api/admin/apps` shows them locked. If only Home and ID
+    run, Home stays usable with its tile, search and notifications.
+
+    **Tiles, notifications, privacy, backups.** An admin adds tiles for outside tools (an ERP, an intranet),
+    each visible to chosen groups. Each person sets, per app, which of bell, push and mail they want, and
+    quiet hours; the organization has defaults (the bell itself is the hub's inbox, the single daily or
+    hourly digest mail is Home's). A phone registers for push once (`/api/me/push-subscriptions`). The
+    admin's privacy queue opens an access or erasure request about a person
+    (`app.tunako.home.privacy.requested`), every enabled app collects what it holds and answers with
+    `app.tunako.<app>.privacy.reported`, and the admin follows and closes it. Apps report their backups
+    (`app.tunako.<app>.backup.reported`) and Home shows the last one of each, flagging a failure.
+
+    The pins, the layout and the notification preferences belong to the caller; there is no way to read or
+    write another user's. Home has one URN type, `request` (a privacy request, `home:request`, never
+    shown as a card: `GET /api/refs/describe` answers 404 `{ urn, missing: true }`, it is served only so
+    the card contract is uniform across apps). Home consumes every event for its audit journal, erases a
+    user's pins, layout and preferences when it sees `app.tunako.id.user.disabled` with `reason`
+    `departed`, and publishes `app.tunako.home.privacy.requested`.
 servers:
   - url: http://localhost:5111
 security:
@@ -75,7 +98,345 @@ paths:
       operationId: resetLayout
       summary: Forget the saved layout, back to the default
       responses:
-        "204": { description: Reset. }
+        "204": { description: "Reset." }
+  /api/todo:
+    get:
+      operationId: getTodo
+      summary: What waits for the caller, in every enabled app
+      description: |
+        The To do block. Home asks each enabled app for its own `/api/todo` with the caller's token (in
+        parallel, a few seconds at most each), merges the items by due date (undated last) and cuts at
+        `limit`. `count` is the sum of the apps' own counts, the badge of the tile.
+      parameters:
+        - name: limit
+          in: query
+          description: At most this many items. Default 20, at most 100.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: The merged list.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Todo" } } }
+  /api/admin/settings:
+    get:
+      operationId: getAdminSettings
+      summary: Home's admin settings (admin)
+      responses:
+        "200":
+          {
+            description: The settings.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } },
+          }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setAdminSettings
+      summary: Change Home's admin settings (admin)
+      description: A shorter retention deletes the older journal entries at the next purge. Written to the journal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminSettings" }
+      responses:
+        "200":
+          {
+            description: The saved settings.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } },
+          }
+        "400": { description: "Invalid duration." }
+        "403": { description: "Not an admin." }
+  /api/admin/audit:
+    get:
+      operationId: listAudit
+      summary: Search the unified audit journal (admin)
+      description: |
+        Built from the events of every enabled app (sign-ins and group changes from ID, shares and
+        deletions from Drive, departures from People...) and from Home's own changes. Kept for
+        `auditRetentionMonths`.
+      parameters:
+        - { name: actorId, in: query, schema: { type: string } }
+        - { name: app, in: query, schema: { type: string }, description: "An app id." }
+        - { name: type, in: query, schema: { type: string }, description: "An event type." }
+        - { name: subject, in: query, schema: { type: string }, description: "URN of the object concerned." }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          {
+            description: "Entries, latest first.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/AuditPage" } } },
+          }
+        "403": { description: "Not an admin." }
+  /api/admin/apps:
+    get:
+      operationId: listAdminApps
+      summary: The apps and which of them run (admin)
+      description: |
+        Read only: which apps are enabled in this organization (`TUNAKO_APPS` resolved), what each needs
+        and uses, and that Home and ID are locked on.
+      responses:
+        "200":
+          description: One entry per app, in the order of the Tunako bar.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/AdminApp" } } },
+            }
+        "403": { description: "Not an admin." }
+  /api/tiles:
+    get:
+      operationId: listTiles
+      summary: The tiles of outside tools the caller may see
+      responses:
+        "200":
+          {
+            description: "Tiles, in order.",
+            content:
+              { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Tile" } } } },
+          }
+  /api/me/notification-preferences:
+    get:
+      operationId: getNotificationPreferences
+      summary: My notification preferences
+      description: The organization's defaults until the person saves their own.
+      responses:
+        "200":
+          {
+            description: "The preferences.",
+            content:
+              { application/json: { schema: { $ref: "#/components/schemas/NotificationPreferences" } } },
+          }
+    put:
+      operationId: setNotificationPreferences
+      summary: Replace my notification preferences (idempotent)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotificationPreferences" }
+      responses:
+        "200":
+          {
+            description: "The saved preferences.",
+            content:
+              { application/json: { schema: { $ref: "#/components/schemas/NotificationPreferences" } } },
+          }
+        "400": { description: "Unknown app or invalid hours." }
+    delete:
+      operationId: resetNotificationPreferences
+      summary: Back to the organization's defaults
+      responses:
+        "204": { description: "Reset." }
+  /api/me/push-subscriptions:
+    get:
+      operationId: listPushSubscriptions
+      summary: The phones and browsers that get my pushes
+      responses:
+        "200":
+          {
+            description: "Subscriptions.",
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: "#/components/schemas/PushSubscription" } } },
+              },
+          }
+    post:
+      operationId: addPushSubscription
+      summary: Register a phone or a browser for pushes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewPushSubscription" }
+      responses:
+        "201":
+          {
+            description: "The subscription.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/PushSubscription" } } },
+          }
+  /api/me/push-subscriptions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: removePushSubscription
+      summary: Stop pushing to a phone or a browser (idempotent)
+      responses:
+        "204": { description: "Removed." }
+  /api/admin/tiles:
+    get:
+      operationId: listAdminTiles
+      summary: Every tile, with its groups (admin)
+      responses:
+        "200":
+          {
+            description: "Tiles.",
+            content:
+              { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Tile" } } } },
+          }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: createTile
+      summary: Add a tile for an outside tool (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewTile" }
+      responses:
+        "201":
+          {
+            description: "The tile.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Tile" } } },
+          }
+        "400": { description: "Invalid address or unknown group." }
+        "403": { description: "Not an admin." }
+  /api/admin/tiles/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateTile
+      summary: Change a tile (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewTile" }
+      responses:
+        "200":
+          {
+            description: "The tile.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Tile" } } },
+          }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown tile." }
+    delete:
+      operationId: deleteTile
+      summary: Remove a tile (admin)
+      responses:
+        "204": { description: "Removed." }
+        "403": { description: "Not an admin." }
+  /api/admin/notification-defaults:
+    get:
+      operationId: getNotificationDefaults
+      summary: The organization's notification defaults (admin)
+      responses:
+        "200":
+          {
+            description: "The defaults.",
+            content:
+              { application/json: { schema: { $ref: "#/components/schemas/NotificationPreferences" } } },
+          }
+        "403": { description: "Not an admin." }
+    put:
+      operationId: setNotificationDefaults
+      summary: Change the organization's notification defaults (admin)
+      description: Applies to everybody who has not saved their own preferences. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotificationPreferences" }
+      responses:
+        "200":
+          {
+            description: "The saved defaults.",
+            content:
+              { application/json: { schema: { $ref: "#/components/schemas/NotificationPreferences" } } },
+          }
+        "400": { description: "Unknown app or invalid hours." }
+        "403": { description: "Not an admin." }
+  /api/admin/privacy-requests:
+    get:
+      operationId: listPrivacyRequests
+      summary: The privacy request queue (admin)
+      parameters:
+        - { name: status, in: query, schema: { enum: [collecting, ready, closed] } }
+      responses:
+        "200":
+          {
+            description: "Requests, newest first.",
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: "#/components/schemas/PrivacyRequest" } } },
+              },
+          }
+        "403": { description: "Not an admin." }
+    post:
+      operationId: createPrivacyRequest
+      summary: Open an access or erasure request about a person (admin)
+      description: Publishes `app.tunako.home.privacy.requested`; each enabled app starts collecting. An app that is not enabled shows `not-enabled`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, subjectUserId]
+              properties:
+                kind: { enum: [access, erasure] }
+                subjectUserId: { type: string }
+                note: { type: string }
+      responses:
+        "201":
+          {
+            description: "The request.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/PrivacyRequest" } } },
+          }
+        "400": { description: "Unknown user." }
+        "403": { description: "Not an admin." }
+  /api/admin/privacy-requests/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getPrivacyRequest
+      summary: One request, with what each app answered (admin)
+      responses:
+        "200":
+          {
+            description: "The request.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/PrivacyRequest" } } },
+          }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown request." }
+  /api/admin/privacy-requests/{id}/close:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: closePrivacyRequest
+      summary: Close a request once handled (admin, idempotent)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, description: "What was sent to the person, or what was kept and why." }
+      responses:
+        "200":
+          {
+            description: "The request.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/PrivacyRequest" } } },
+          }
+        "403": { description: "Not an admin." }
+        "409": { description: "An app has not answered yet." }
+  /api/admin/backups:
+    get:
+      operationId: listBackupStatus
+      summary: The last backup of each app (admin)
+      description: Built from `app.tunako.<app>.backup.reported`. `alert` is true when the last run failed or is older than a day.
+      responses:
+        "200":
+          {
+            description: "One line per app that reported.",
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: "#/components/schemas/BackupStatus" } } },
+              },
+          }
+        "403": { description: "Not an admin." }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -103,10 +464,163 @@ components:
       type: object
       required: [id, kind, size]
       properties:
-        id: { type: string, description: Unique in the layout. }
+        id: { type: string, description: "Unique in the layout." }
         kind:
           type: string
           description: What it shows, for example `for-you`, `tasks`, `recent-files`, `arrivals`. Unknown kinds are skipped by the web.
           examples: [for-you]
         size: { enum: [small, medium, large] }
-        config: { type: object, additionalProperties: true, description: Settings of that kind of widget. }
+        config: { type: object, additionalProperties: true, description: "Settings of that kind of widget." }
+    Todo:
+      type: object
+      required: [count, items, unavailable]
+      properties:
+        count: { type: integer, minimum: 0 }
+        items:
+          type: array
+          items:
+            allOf:
+              - { $ref: "todo.yaml#/components/schemas/TodoItem" }
+              - type: object
+                required: [app]
+                properties:
+                  app: { type: string, description: "The app that served the item.", examples: [people] }
+        unavailable:
+          { type: array, items: { type: string }, description: "Enabled apps that did not answer in time." }
+    AdminSettings:
+      type: object
+      required: [auditRetentionMonths]
+      properties:
+        auditRetentionMonths:
+          { type: integer, minimum: 1, default: 12, description: "Months the unified audit journal is kept." }
+    AuditEntry:
+      type: object
+      required: [id, at, app, type, subject, actorId]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        app: { type: string }
+        type: { type: string, description: "The event type.", examples: [app.tunako.drive.file.shared] }
+        subject: { type: string, description: "URN of the object concerned." }
+        actorId: { type: string }
+    AuditPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/AuditEntry" } }
+        nextCursor: { type: [string, "null"] }
+    AdminApp:
+      type: object
+      required: [id, name, enabled, locked, requires, uses]
+      properties:
+        id: { type: string, examples: [drive] }
+        name: { type: string }
+        enabled: { type: boolean }
+        locked: { type: boolean, description: "Home and ID, which cannot be disabled." }
+        requires: { type: array, items: { type: string } }
+        uses: { type: array, items: { type: string } }
+    Tile:
+      type: object
+      required: [id, name, url, groupIds, position]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        url: { type: string, format: uri }
+        iconUrl: { type: [string, "null"] }
+        groupIds:
+          { type: array, items: { type: string }, description: "ID groups that see it. Empty = everybody." }
+        position: { type: integer, minimum: 0 }
+    NewTile:
+      type: object
+      required: [name, url]
+      properties:
+        name: { type: string, minLength: 1 }
+        url: { type: string, format: uri }
+        iconUrl: { type: [string, "null"] }
+        groupIds: { type: array, items: { type: string } }
+        position: { type: integer, minimum: 0 }
+    NotificationPreferences:
+      type: object
+      required: [apps, digest, quietHours]
+      properties:
+        apps:
+          type: object
+          description: By app id; an app that is absent uses `default`.
+          additionalProperties: { $ref: "#/components/schemas/ChannelChoice" }
+        default: { $ref: "#/components/schemas/ChannelChoice" }
+        digest:
+          {
+            enum: [none, hourly, daily],
+            description: "One mail that groups the events, instead of a mail each.",
+          }
+        quietHours:
+          type: object
+          required: [enabled]
+          properties:
+            enabled: { type: boolean }
+            from: { type: string, examples: ["22:00"] }
+            to: { type: string, examples: ["07:00"] }
+            timezone: { type: string, examples: [Europe/Paris] }
+    ChannelChoice:
+      type: object
+      required: [bell, push, mail]
+      properties:
+        bell: { type: boolean }
+        push: { type: boolean }
+        mail: { type: boolean }
+    NewPushSubscription:
+      type: object
+      required: [platform, endpoint]
+      properties:
+        platform: { enum: [android, ios, web] }
+        endpoint: { type: string, description: "The push token or the Web Push endpoint." }
+        keys:
+          {
+            type: object,
+            additionalProperties: { type: string },
+            description: "Web Push `p256dh` and `auth`.",
+          }
+        deviceName: { type: string }
+    PushSubscription:
+      type: object
+      required: [id, platform, createdAt]
+      properties:
+        id: { type: string }
+        platform: { enum: [android, ios, web] }
+        deviceName: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+    PrivacyRequest:
+      type: object
+      required: [id, urn, kind, subjectUserId, status, collection, createdAt]
+      properties:
+        id: { type: string }
+        urn: { type: string, examples: ["urn:tunako:acme:home:request:9d2f"] }
+        kind: { enum: [access, erasure] }
+        subjectUserId: { type: string }
+        status: { enum: [collecting, ready, closed], description: "ready = every enabled app answered." }
+        note: { type: [string, "null"] }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        closedAt: { type: [string, "null"], format: date-time }
+        collection:
+          type: array
+          items:
+            type: object
+            required: [app, status]
+            properties:
+              app: { type: string }
+              status: { enum: [pending, done, partial, failed, not-enabled] }
+              summary: { type: [string, "null"] }
+              exportFileUrn: { type: [string, "null"], description: "A Drive file with the export." }
+    BackupStatus:
+      type: object
+      required: [app, status, finishedAt, alert]
+      properties:
+        app: { type: string }
+        status: { enum: [ok, failed] }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+        durationSeconds: { type: integer }
+        sizeBytes: { type: [integer, "null"] }
+        message: { type: [string, "null"] }
+        alert: { type: boolean }

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/vault-rotation-requested.schema.json",
+  "title": "VaultRotationRequestedData",
+  "description": "Data of app.tunako.vault.rotation.requested: the shared secrets a person knew, to renew after their departure or a compromise. People fills the \"secrets to renew\" list of the leaver from it. Published by Vault when it is built.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["userUrn", "employeeUrn", "reason", "secrets", "refs"],
+  "properties": {
+    "userUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "employeeUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The People record, null without one."
+    },
+    "reason": {
+      "enum": ["departure", "compromised"]
+    },
+    "secrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["secretUrn", "title"],
+        "properties": {
+          "secretUrn": {
+            "type": "string",
+            "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

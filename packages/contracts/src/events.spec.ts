@@ -187,3 +187,306 @@ describe('the .deleted convention', () => {
     expect(isDeletedEvent(completed() as never)).toBe(false);
   });
 });
+
+describe('the contract revision for the four phase 1 apps', () => {
+  const TEAM_P = 'urn:tunako:acme:people:team:t1';
+  const LEAVE = 'urn:tunako:acme:people:leave:l1';
+  const valid = (type: string, subject: string, data: Record<string, unknown>) =>
+    validateEvent(envelope(type, subject, { ...data, refs: [] }));
+
+  it('accepts one event of each new type', () => {
+    const results = [
+      valid('app.tunako.id.team.updated', TEAM, { teamUrn: TEAM, changed: ['name'] }),
+      valid('app.tunako.people.team.created', TEAM_P, {
+        teamUrn: TEAM_P,
+        name: 'Sales',
+        parentUrn: null,
+        leadId: null,
+      }),
+      valid('app.tunako.people.team.updated', TEAM_P, { teamUrn: TEAM_P, changed: ['name'] }),
+      valid('app.tunako.people.employee.team.changed', EMP, {
+        employeeUrn: EMP,
+        userId: 'bob',
+        teamUrns: [TEAM_P],
+        previousTeamUrns: [],
+        jobTitle: 'Accountant',
+      }),
+      ...['approved', 'refused', 'cancelled'].map((verb) =>
+        valid(`app.tunako.people.leave.${verb}`, LEAVE, {
+          leaveUrn: LEAVE,
+          employeeUrn: EMP,
+          userId: 'bob',
+          startDate: '2026-08-03',
+          endDate: '2026-08-07',
+          halfDayEnd: true,
+          days: 4.5,
+        }),
+      ),
+      ...['id', 'drive'].map((app) =>
+        valid(`app.tunako.${app}.lifecycle.reported`, EMP, {
+          employeeUrn: EMP,
+          phase: 'arrival',
+          status: 'failed',
+          reason: 'quota',
+        }),
+      ),
+      valid('app.tunako.drive.file.version.added', FILE, { fileUrn: FILE, version: 2, size: 9, name: 'a' }),
+      ...['file.trashed', 'file.restored'].map((t) =>
+        valid(`app.tunako.drive.${t}`, FILE, { itemUrn: FILE, name: 'a', ownerId: 'alice' }),
+      ),
+      ...['folder.trashed', 'folder.restored'].map((t) =>
+        valid(`app.tunako.drive.${t}`, FOLDER, { itemUrn: FOLDER, name: 'd', ownerId: 'alice' }),
+      ),
+      valid('app.tunako.drive.link.created', FILE, {
+        targetUrn: FILE,
+        linkId: 'k1',
+        expiresAt: null,
+        passwordProtected: true,
+        allowDownload: false,
+      }),
+      valid('app.tunako.drive.file.text.extracted', FILE, { fileUrn: FILE, source: 'ocr', textContent: 'x' }),
+    ];
+    for (const r of results) expect(r).toMatchObject({ ok: true });
+  });
+
+  it('accepts the new optional fields of the extended events', () => {
+    expect(
+      valid('app.tunako.id.user.created', USER, {
+        userUrn: USER,
+        userId: 'alice',
+        name: 'Alice',
+        email: 'a@x.io',
+        kind: 'person',
+        status: 'planned',
+        employeeUrn: EMP,
+      }).ok,
+    ).toBe(true);
+    expect(
+      valid('app.tunako.id.user.disabled', USER, { userUrn: USER, userId: 'a', reason: 'departed' }).ok,
+    ).toBe(true);
+    expect(
+      valid('app.tunako.id.team.created', TEAM, {
+        teamUrn: TEAM,
+        name: 'S',
+        origin: 'people',
+        peopleTeamUrn: EMP,
+      }).ok,
+    ).toBe(true);
+    const joined = {
+      employeeUrn: EMP,
+      userId: null,
+      name: 'Bob',
+      jobTitle: 'J',
+      teamUrn: null,
+      managerId: null,
+      startDate: '2026-01-05',
+      type: 'intern',
+      endDate: '2026-06-30',
+      email: null,
+      teamUrns: [],
+    };
+    expect(valid('app.tunako.people.employee.joined', EMP, joined).ok).toBe(true);
+    expect(
+      valid('app.tunako.people.employee.left', EMP, {
+        employeeUrn: EMP,
+        userId: 'bob',
+        endDate: '2026-12-31',
+        endsAt: '2026-12-31T17:30:00.000Z',
+        immediate: true,
+        teamUrns: [],
+        successors: { drive: 'carol' },
+      }).ok,
+    ).toBe(true);
+  });
+
+  it('rejects bad values in the new events', () => {
+    const bad = [
+      valid('app.tunako.id.lifecycle.reported', EMP, {
+        employeeUrn: EMP,
+        phase: 'later',
+        status: 'done',
+        reason: null,
+      }),
+      valid('app.tunako.id.lifecycle.reported', EMP, { employeeUrn: EMP, phase: 'arrival', status: 'done' }),
+      valid('app.tunako.drive.file.version.added', FILE, { fileUrn: FILE, version: 1, size: 9, name: 'a' }),
+      valid('app.tunako.drive.file.text.extracted', FILE, {
+        fileUrn: FILE,
+        source: 'guess',
+        textContent: 'x',
+      }),
+      valid('app.tunako.id.user.disabled', USER, { userUrn: USER, userId: 'a', reason: 'bored' }),
+      valid('app.tunako.people.employee.joined', EMP, {
+        employeeUrn: EMP,
+        userId: null,
+        name: 'B',
+        jobTitle: 'J',
+        teamUrn: null,
+        managerId: null,
+        startDate: '2026-01-05',
+        type: 'volunteer',
+      }),
+    ];
+    for (const r of bad) expect(r.ok).toBe(false);
+  });
+
+  it('keeps .deleted working for a People team and leave', () => {
+    for (const subject of [TEAM_P, LEAVE])
+      expect(validateEvent(envelope(deletedTypeOf(subject), subject, {})).ok).toBe(true);
+  });
+});
+
+describe('the completing revision: the rest of the MVP', () => {
+  const SECRET = 'urn:tunako:acme:vault:secret:s1';
+  const REQ = 'urn:tunako:acme:home:request:r1';
+  const BACKUP = 'urn:tunako:acme:drive:backup:b1';
+  const valid = (type: string, subject: string, data: Record<string, unknown>) =>
+    validateEvent(envelope(type, subject, { ...data, refs: [] }));
+
+  it('accepts one event of each new type', () => {
+    const results = [
+      valid('app.tunako.id.security.notice', USER, {
+        userUrn: USER,
+        userId: 'alice',
+        email: 'a@x.io',
+        notice: 'passkey-added',
+        notMeUrl: 'https://id.example/not-me/abc',
+      }),
+      valid('app.tunako.id.user.compromised', USER, { userUrn: USER, userId: 'alice', declaredBy: 'root' }),
+      valid('app.tunako.id.session.revoked', USER, {
+        userUrn: USER,
+        userId: 'alice',
+        sid: null,
+        revokedAt: '2026-01-01T10:00:00.000Z',
+      }),
+      valid('app.tunako.id.team.approles.changed', TEAM, {
+        teamUrn: TEAM,
+        appRoles: [{ app: 'expenses', role: 'approver' }],
+      }),
+      valid('app.tunako.vault.rotation.requested', USER, {
+        userUrn: USER,
+        employeeUrn: EMP,
+        reason: 'departure',
+        secrets: [{ secretUrn: SECRET, title: 'Bank portal' }],
+      }),
+      valid('app.tunako.vault.secret.rotated', SECRET, { secretUrn: SECRET }),
+      valid('app.tunako.devices.equipment.returned', EMP, { employeeUrn: EMP, userId: null }),
+      valid('app.tunako.drive.file.quarantined', FILE, {
+        fileUrn: FILE,
+        name: 'a.exe',
+        ownerId: 'alice',
+        signature: 'Eicar',
+      }),
+      ...['archived', 'unarchived'].map((verb) =>
+        valid(`app.tunako.drive.folder.${verb}`, FOLDER, { folderUrn: FOLDER, name: 'Old' }),
+      ),
+      valid('app.tunako.drive.backup.reported', BACKUP, {
+        app: 'drive',
+        status: 'ok',
+        startedAt: '2026-12-11T01:00:00.000Z',
+        finishedAt: '2026-12-11T01:20:00.000Z',
+        sizeBytes: 1024,
+        message: null,
+      }),
+      valid('app.tunako.home.privacy.requested', REQ, {
+        requestUrn: REQ,
+        kind: 'erasure',
+        subjectUserId: 'bob',
+      }),
+      ...['id', 'people', 'drive'].map((app) =>
+        valid(`app.tunako.${app}.privacy.reported`, REQ, {
+          requestUrn: REQ,
+          app,
+          status: 'partial',
+          summary: 'kept 3 files under retention',
+          exportFileUrn: FILE,
+        }),
+      ),
+    ];
+    for (const r of results) expect(r).toMatchObject({ ok: true });
+  });
+
+  it('accepts the guest type, the template, the URNs a lifecycle report carries and a deposit link', () => {
+    expect(
+      valid('app.tunako.people.employee.joined', EMP, {
+        employeeUrn: EMP,
+        userId: null,
+        name: 'G',
+        jobTitle: 'Auditor',
+        teamUrn: null,
+        managerId: null,
+        startDate: '2026-01-05',
+        type: 'guest',
+        sponsorId: 'e9',
+        endDate: '2026-02-01',
+        template: { computerProfile: 'linux', software: ['git'], vaults: ['ops'], groupIds: ['g1'] },
+      }).ok,
+    ).toBe(true);
+    expect(
+      valid('app.tunako.drive.lifecycle.reported', EMP, {
+        employeeUrn: EMP,
+        phase: 'arrival',
+        status: 'done',
+        reason: null,
+        urns: { welcomeFolder: FOLDER, hrFolder: FOLDER },
+      }).ok,
+    ).toBe(true);
+    expect(
+      valid('app.tunako.id.user.created', USER, {
+        userUrn: USER,
+        userId: 'g',
+        name: 'G',
+        email: 'g@x.io',
+        kind: 'guest',
+      }).ok,
+    ).toBe(true);
+    expect(
+      valid('app.tunako.drive.link.created', FOLDER, {
+        targetUrn: FOLDER,
+        linkId: 'k',
+        expiresAt: '2026-12-31T00:00:00.000Z',
+        passwordProtected: false,
+        allowDownload: false,
+        kind: 'deposit',
+      }).ok,
+    ).toBe(true);
+  });
+
+  it('rejects bad values', () => {
+    const bad = [
+      valid('app.tunako.id.security.notice', USER, {
+        userUrn: USER,
+        userId: 'a',
+        email: null,
+        notice: 'sneezed',
+        notMeUrl: 'x',
+      }),
+      valid('app.tunako.vault.rotation.requested', USER, {
+        userUrn: USER,
+        employeeUrn: null,
+        reason: 'fun',
+        secrets: [],
+      }),
+      valid('app.tunako.drive.backup.reported', BACKUP, {
+        app: 'drive',
+        status: 'maybe',
+        startedAt: 'x',
+        finishedAt: 'y',
+        sizeBytes: null,
+        message: null,
+      }),
+      valid('app.tunako.home.privacy.requested', REQ, {
+        requestUrn: REQ,
+        kind: 'curiosity',
+        subjectUserId: 'b',
+      }),
+      valid('app.tunako.drive.lifecycle.reported', EMP, {
+        employeeUrn: EMP,
+        phase: 'arrival',
+        status: 'done',
+        reason: null,
+        urns: { x: 'not-a-urn' },
+      }),
+    ];
+    for (const r of bad) expect(r.ok).toBe(false);
+  });
+});

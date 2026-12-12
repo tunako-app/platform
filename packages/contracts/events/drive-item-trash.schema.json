@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/drive-item-trash.schema.json",
+  "title": "DriveItemTrashData",
+  "description": "Data of app.tunako.drive.file.trashed, .file.restored, .folder.trashed and .folder.restored. Cards in other apps turn into \"file deleted\" with a restore link, then back. Emptying the trash is the open `.deleted` event.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["itemUrn", "name", "ownerId", "refs"],
+  "properties": {
+    "itemUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "ownerId": {
+      "type": "string"
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

@@ -9,6 +9,8 @@ export interface TunakoUser {
   name: string;
   email?: string;
   org: string;
+  /** The `role` claim of the ID token (`admin`, `member`...) when the identity provider sends one. */
+  role?: string;
   signOut: () => Promise<void>;
 }
 
@@ -78,38 +80,51 @@ export interface Api {
   get<T>(path: string): Promise<T>;
   /** POST a JSON body and parse the JSON answer (204 gives undefined). */
   post<T>(path: string, body?: unknown): Promise<T>;
+  /** PUT a JSON body and parse the JSON answer. */
+  put<T>(path: string, body?: unknown): Promise<T>;
+  /** PATCH a JSON body and parse the JSON answer. */
+  patch<T>(path: string, body?: unknown): Promise<T>;
+  /** DELETE and parse the JSON answer (204 gives undefined). */
+  del<T>(path: string): Promise<T>;
+}
+
+function apiOf(session: TunakoSession, app: AppName): Api {
+  const baseUrl = (session.config.apps[app] ?? '').replace(/\/$/, '');
+  const request = async (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', `Bearer ${await session.getToken()}`);
+    if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    const res = await fetch(`${baseUrl}${path}`, { ...init, headers });
+    if (res.status === 401) await session.expired();
+    return res;
+  };
+  const json = async <T,>(res: Response): Promise<T> => {
+    const text = await res.text();
+    const body = text ? JSON.parse(text) : undefined;
+    if (!res.ok) throw new ApiError(res.status, body);
+    return body as T;
+  };
+  const send = async <T,>(method: string, path: string, body?: unknown) =>
+    json<T>(await request(path, { method, body: body === undefined ? undefined : JSON.stringify(body) }));
+  return {
+    baseUrl,
+    request,
+    get: async <T,>(path: string) => json<T>(await request(path)),
+    post: (path, body) => send('POST', path, body),
+    put: (path, body) => send('PUT', path, body),
+    patch: (path, body) => send('PATCH', path, body),
+    del: (path) => send('DELETE', path),
+  };
 }
 
 /** `useApi('tasks').post('/api/tasks', {...})`: the cross-app call from the browser with the user's token. */
 export function useApi(app: AppName): Api {
   const session = useSession();
-  return useMemo(() => {
-    const baseUrl = (session.config.apps[app] ?? '').replace(/\/$/, '');
-    const request = async (path: string, init: RequestInit = {}) => {
-      const headers = new Headers(init.headers);
-      headers.set('Authorization', `Bearer ${await session.getToken()}`);
-      if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-      const res = await fetch(`${baseUrl}${path}`, { ...init, headers });
-      if (res.status === 401) await session.expired();
-      return res;
-    };
-    const json = async <T,>(res: Response): Promise<T> => {
-      const text = await res.text();
-      const body = text ? JSON.parse(text) : undefined;
-      if (!res.ok) throw new ApiError(res.status, body);
-      return body as T;
-    };
-    return {
-      baseUrl,
-      request,
-      get: async <T,>(path: string) => json<T>(await request(path)),
-      post: async <T,>(path: string, body?: unknown) =>
-        json<T>(
-          await request(path, {
-            method: 'POST',
-            body: body === undefined ? undefined : JSON.stringify(body),
-          }),
-        ),
-    };
-  }, [app, session]);
+  return useMemo(() => apiOf(session, app), [app, session]);
+}
+
+/** Same as {@link useApi} for a list of apps only known at run time (the bar asks every app's `/api/todo`). */
+export function useApiFor(): (app: AppName) => Api {
+  const session = useSession();
+  return useMemo(() => (app) => apiOf(session, app), [session]);
 }

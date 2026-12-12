@@ -1,20 +1,81 @@
 openapi: 3.1.0
 info:
   title: Tunako People API
-  version: 2026.12.2
+  version: 2026.12.3
   description: |
-    The employee directory: who works here, in which team, reporting to whom, since when. An employee is an
-    object with a URN (`urn:tunako:<org>:people:employee:<id>`) and is not the same thing as a user: an
-    employee may have no account yet (`userId` null), and a user may have no employee record. When the two
-    exist, `userId` links them.
+    The employee directory and the HR processes around it: who works here, in which team, reporting to
+    whom, arrivals and departures, leave. An employee is an object with a URN
+    (`urn:tunako:<org>:people:employee:<id>`) and is not the same thing as a user: an employee may have
+    no account yet (`userId` null, a draft or an arrival in progress), and a user may have no employee
+    record (the bootstrap admin, service accounts). When both exist, `userId` links them.
 
-    Every employee is viewable by every member of the organization (OpenFGA `viewer` = member of the `org`
-    relation). Reading is open to members; writing needs the `hr` or `admin` role.
+    **People is the source of person accounts and of teams.** HR validates an arrival
+    (`POST /api/employees/{id}/validate`) and People publishes `app.tunako.people.employee.joined`: ID
+    creates the account from it (planned until the start date), Drive the personal space, the other apps
+    their own provisioning. People teams (`urn:tunako:<org>:people:team:<id>`, a tree with one lead each; a
+    person may belong to several) become automatic groups in ID (with the same id as the team), which Drive, Vault, Chat and the others
+    use. People never writes to ID's database: it publishes facts, and may call ID's
+    `POST /api/users/from-employee` when it needs the account now (a retry, an import).
 
-    Events (outbox): `app.tunako.people.employee.joined` when a record is created, `.updated` with `changed`
-    when it is edited, `.left` when `leave` is called, `.deleted` when a record created by mistake is
-    erased. People consumes `app.tunako.id.user.created` to fill `userId` by email, and the ID team events
-    to keep `teamUrn` in sync.
+    **Arrivals and departures** carry a tracking board per app (`GET /api/employees/{id}/lifecycle`):
+    each app that takes part answers with `app.tunako.<app>.lifecycle.reported` (done or failed with a
+    reason). An app that is not enabled shows `not-enabled` and its step is skipped. A failed step is
+    retried by publishing the same event again with a new id, so every consumer is idempotent per
+    employee. A scheduled departure disables the account at the date and time given; an **immediate
+    departure** (HR or admin only, strong confirmation) cuts access now, is logged, and puts a notice in the
+    To do list (`GET /api/todo`, which Home shows) of the person's team, the admins and the director (the
+    `director` role of the settings) for a week.
+
+    **Who sees what.** Every member sees the directory card (identity). The rest of a record is split in
+    sections (`contact`, `job`, `contract`, `emergency`, `personal`), each with a level in the settings:
+    `all`, `manager`, `hr` or `self`; the person always sees their own record. A section the caller may not
+    see is absent from the response, never null. The `personal` section never goes to the common search.
+    Writing needs `hr` or `admin` (a person edits their own contact details). Drafts are visible to `hr`
+    and `admin` only. Every open or edit of a section by somebody else is in the access log, which the
+    `dpo` reads. Roles `hr`, `dpo`, `director` are People settings, written as OpenFGA tuples on the
+    organization; the manager of a record is the `manager` relation of the employee.
+
+    **Guests.** An external guest is a record of type `guest` with an `endDate` and a `sponsorId` (the
+    employee who answers for them), validated like any record; ID creates the account from it and it
+    expires on its own. People is the only way to create one.
+
+    **Checklists and templates.** A job template (`/api/job-templates`) says what a new person in that job
+    gets: tasks with a role (the manager, IT, HR, the person) and a due date relative to the start date,
+    software, a computer profile, vaults and extra groups. Validating an arrival makes the arrival
+    checklist from the template, and recording a departure makes the departure checklist (one line per
+    app that takes part, plus HR's own). The items are what the manager, IT and HR see in their To do list
+    (`GET /api/todo`), together with the probation reviews due. Each item may carry the URN of a Tasks task
+    once Tasks is on. The probation review (`POST /api/employees/{id}/probation`) is asked of the manager
+    15 days before `probationEndDate`.
+
+    **Contract, folders, equipment.** The contract to sign is a Drive file and, once Sign exists, a Sign
+    request: the record keeps their references and a status (`contractDocument`), nothing more. Drive creates
+    the welcome folder and the HR folder at arrival and reports their URNs
+    (`app.tunako.drive.lifecycle.reported` with `urns`); the HR folder is read by `hr` only and is where the
+    person's HR documents live. At departure, Vault lists the secrets the person knew
+    (`app.tunako.vault.rotation.requested`) and People shows them with their renewal status; Devices says the
+    equipment came back (`app.tunako.devices.equipment.returned`), and a departure is not closed until it did,
+    unless HR overrides.
+
+    **Privacy requests.** People answers an access or erasure request opened in Home
+    (`app.tunako.home.privacy.requested`) with `app.tunako.people.privacy.reported`: what it holds on the
+    person, and what it must keep by law.
+
+    **Leave.** Leave types, accrual rules (France delivered first, anything else is set up as generic
+    rules), balances, public holidays by site, requests and their decision. A manager approves or refuses
+    their reports' requests; HR may do it for anyone. People does no timekeeping and no payroll.
+
+    **Import.** Records first, then accounts: `POST /api/imports` previews a CSV or an Entra list (ID reads
+    Entra, People never talks to it), `reconcile` settles ambiguous matches, `apply` creates or updates the
+    records and validates them, and the accounts follow through the events. Running it again never
+    duplicates a record: People remembers the source id of each one.
+
+    Events (outbox): `app.tunako.people.employee.joined | updated | team.changed | left`,
+    `app.tunako.people.team.created | updated`, `app.tunako.people.leave.approved | refused | cancelled`,
+    `.deleted` for an employee erased by mistake or a team, and `app.tunako.people.privacy.reported`.
+    People consumes `app.tunako.id.user.created` (it fills `userId` of the record named by its
+    `employeeUrn`), every app's `app.tunako.<app>.lifecycle.reported`, `app.tunako.vault.rotation.requested`
+    and `.secret.rotated`, `app.tunako.devices.equipment.returned` and `app.tunako.home.privacy.requested`.
 servers:
   - url: http://localhost:5113
 security:
@@ -33,19 +94,37 @@ paths:
           }
   /api/refs/describe:
     $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/todo:
+    $ref: "todo.yaml#/paths/~1api~1todo"
   /api/employees:
     get:
       operationId: listEmployees
       summary: Employees, by name
+      description: Only the sections the caller may see are present in each employee.
       parameters:
         - { name: q, in: query, schema: { type: string }, description: "Match on name, job title or email." }
-        - { name: status, in: query, schema: { enum: [current, former, all], default: current } }
+        - name: status
+          in: query
+          schema: { enum: [current, former, draft, all], default: current }
+          description: "`current` is validated and active; `draft` and `all` need hr or admin."
         - { name: teamUrn, in: query, schema: { type: string } }
+        - { name: siteId, in: query, schema: { type: string } }
+        - { name: type, in: query, schema: { enum: [employee, intern, contractor, guest] } }
+        - name: managerId
+          in: query
+          schema: { type: string }
+          description: Direct reports of this employee.
         - {
-            name: managerId,
+            name: startedFrom,
             in: query,
-            schema: { type: string },
-            description: Direct reports of this employee.,
+            schema: { type: string, format: date },
+            description: Start date from.,
+          }
+        - {
+            name: startedTo,
+            in: query,
+            schema: { type: string, format: date },
+            description: Start date until.,
           }
       responses:
         "200":
@@ -54,10 +133,14 @@ paths:
             {
               application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Employee" } } },
             }
+        "403": { description: "`status` draft or all without hr or admin." }
     post:
       operationId: createEmployee
-      summary: Add an employee (hr, admin)
-      description: Emits `app.tunako.people.employee.joined`.
+      summary: Create an arrival as a draft (hr, admin)
+      description: |
+        The arrival form: name, job, team, manager, type, start date, site, computer yes or no. The record
+        is a `draft`; nothing is published and no account exists until `validate`. An intern or a
+        contractor needs an `endDate`.
       requestBody:
         required: true
         content:
@@ -65,25 +148,49 @@ paths:
             schema: { $ref: "#/components/schemas/NewEmployee" }
       responses:
         "201":
-          description: The created employee.
+          description: The draft.
           content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
-        "400": { description: "Invalid body, or `managerId` would make a cycle in the org chart." }
-        "403": { description: Not hr or admin. }
+        "400":
+          {
+            description: "Invalid body, `endDate` or `sponsorId` missing for an intern, contractor or guest, or `managerId` would make a cycle in the org chart.",
+          }
+        "403": { description: "Not hr or admin." }
+  /api/employees/export:
+    get:
+      operationId: exportEmployees
+      summary: The list as CSV, with the sections the caller may see
+      description: Same filters as `listEmployees`. Written to the access log as a bulk read.
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { enum: [current, former, draft, all], default: current } }
+        - { name: teamUrn, in: query, schema: { type: string } }
+        - { name: siteId, in: query, schema: { type: string } }
+        - { name: type, in: query, schema: { enum: [employee, intern, contractor, guest] } }
+        - { name: startedFrom, in: query, schema: { type: string, format: date } }
+        - { name: startedTo, in: query, schema: { type: string, format: date } }
+      responses:
+        "200": { description: "A CSV file.", content: { text/csv: { schema: { type: string } } } }
   /api/employees/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     get:
       operationId: getEmployee
       summary: One employee
+      description: A section of somebody else's record is written to the access log.
       responses:
         "200":
           description: The employee.
           content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
-        "404": { description: Unknown employee. }
+        "404": { description: "Unknown employee (or a draft the caller may not see)." }
     patch:
       operationId: updateEmployee
       summary: Edit an employee (hr, admin)
-      description: Emits `app.tunako.people.employee.updated` with `changed` listing the fields.
+      description: |
+        Emits `app.tunako.people.employee.updated` with `changed` listing the fields. A change of team,
+        teams or job takes effect on `effectiveOn` (today by default): People keeps it pending until that
+        day, then applies it and emits `app.tunako.people.employee.team.changed`, which makes ID update the
+        groups, Drive the access, Vault the vaults. A change of manager re-routes the pending leave
+        requests to the new manager.
       requestBody:
         required: true
         content:
@@ -94,16 +201,56 @@ paths:
           description: The employee.
           content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
         "400": { description: "Invalid body, or `managerId` would make a cycle." }
-        "403": { description: Not hr or admin. }
-        "404": { description: Unknown employee. }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown employee." }
     delete:
       operationId: deleteEmployee
       summary: Erase a record created by mistake (hr, admin)
       description: Emits `app.tunako.people.employee.deleted`. Someone who really left is `leave`, not deleted.
       responses:
-        "204": { description: Deleted. }
-        "403": { description: Not hr or admin. }
-        "404": { description: Unknown employee. }
+        "204": { description: "Deleted." }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown employee." }
+        "409": { description: "The employee has an account or leave history, record a departure instead." }
+  /api/employees/{id}/photo:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setEmployeePhoto
+      summary: Set the photo of the directory card (hr, admin, or the person)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties: { file: { type: string, format: binary } }
+      responses:
+        "200":
+          {
+            description: "The employee, with `photoUrl`.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } },
+          }
+        "403": { description: "Not allowed." }
+        "413": { description: "Too large." }
+  /api/employees/{id}/validate:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: validateEmployee
+      summary: Validate an arrival (hr, admin, idempotent)
+      description: |
+        Moves the draft to `validated` and publishes `app.tunako.people.employee.joined` once: the account
+        is created in ID, planned for the start date, with its groups; each app starts its provisioning and
+        reports on the tracking board. The employee becomes `active` on the start date.
+      responses:
+        "200":
+          description: The employee, `validated` (or `active` when the start date is today or past).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
+        "400": { description: "The record is incomplete (no start date, no work email, no team)." }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown employee." }
   /api/employees/{id}/leave:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -111,22 +258,56 @@ paths:
       operationId: employeeLeaves
       summary: Record a departure (hr, admin)
       description: |
-        Sets `endDate` and emits `app.tunako.people.employee.left` once (a second call with the same date
-        changes nothing). Direct reports are reassigned to the leaver's manager.
+        Sets the departure date and time, the reason and the successor per app (CRM, Drive, Tasks: who
+        takes over what the person owns; the manager when nobody is named), and publishes
+        `app.tunako.people.employee.left` once (a second call with the same moment changes nothing). ID
+        disables the account at `endsAt` and ends its sessions; the departure checklist runs per app.
+        Direct reports are reassigned to the leaver's manager.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Departure" }
+      responses:
+        "200":
+          description: The employee, with `endDate`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown employee." }
+  /api/employees/{id}/leave-now:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: employeeLeavesNow
+      summary: Immediate departure (hr, admin only)
+      description: |
+        Cuts every access now. Not for managers. The caller must type the employee's name as
+        `confirmation`. Publishes `app.tunako.people.employee.left` with `immediate` true; the action is
+        logged, and a notice appears in the To do list of the employee's team, the admins and the director
+        for a week (the admins alone when no director is set yet).
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [endDate]
-              properties: { endDate: { type: string, format: date } }
+              required: [confirmation]
+              properties:
+                confirmation: { type: string, description: "The exact name of the employee." }
+                reason: { type: string }
+                successors:
+                  {
+                    type: object,
+                    additionalProperties: { type: string },
+                    description: "App id to user id, as in `Departure`.",
+                  }
       responses:
         "200":
-          description: The employee, with `endDate`.
+          description: The employee, left.
           content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
-        "403": { description: Not hr or admin. }
-        "404": { description: Unknown employee. }
+        "400": { description: "The confirmation does not match." }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown employee." }
   /api/employees/{id}/reports:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -140,19 +321,412 @@ paths:
             {
               application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Employee" } } },
             }
-        "404": { description: Unknown employee. }
+        "404": { description: "Unknown employee." }
+  /api/employees/{id}/lifecycle:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getEmployeeLifecycle
+      summary: The tracking board of an arrival or a departure, one line per app
+      parameters:
+        - { name: phase, in: query, schema: { enum: [arrival, departure], default: arrival } }
+      responses:
+        "200":
+          description: Steps. An app that is not enabled is listed as `not-enabled`.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/LifecycleStep" } } },
+            }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown employee." }
+  /api/employees/{id}/lifecycle/{app}/retry:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: app, in: path, required: true, schema: { type: string }, description: "An app id." }
+    post:
+      operationId: retryEmployeeLifecycleStep
+      summary: Run a failed step again (hr, admin)
+      description: Publishes the arrival or departure event again with a new id; the app handles it idempotently.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phase]
+              properties: { phase: { enum: [arrival, departure] } }
+      responses:
+        "202": { description: "Asked." }
+        "403": { description: "Not hr or admin." }
+        "409": { description: "The step is not failed." }
+  /api/employees/{id}/probation:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: decideProbation
+      summary: Confirm, extend or end the probation period (the manager, hr, admin)
+      description: |
+        The answer to the review asked of the manager 15 days before the end. `extended` needs
+        `newEndDate`. `not_confirmed` does not record a departure: HR does that. Emits
+        `app.tunako.people.employee.updated`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              properties:
+                outcome: { enum: [confirmed, extended, not_confirmed] }
+                newEndDate: { type: string, format: date }
+                comment: { type: string }
+      responses:
+        "200":
+          {
+            description: "The employee.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } },
+          }
+        "400": { description: "`newEndDate` missing for `extended`." }
+        "403": { description: "Not the manager of the person, hr or admin." }
+        "404": { description: "Unknown employee, or no probation period." }
+  /api/probations:
+    get:
+      operationId: listProbations
+      summary: Probation periods ending soon, for the caller's reports (all for hr)
+      parameters:
+        - { name: withinDays, in: query, schema: { type: integer, minimum: 1, default: 30 } }
+      responses:
+        "200":
+          {
+            description: "Employees with `probation` pending, by end date.",
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: "#/components/schemas/Employee" } } },
+              },
+          }
+  /api/employees/{id}/checklist:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getEmployeeChecklist
+      summary: The arrival or departure checklist of a person
+      parameters:
+        - { name: phase, in: query, schema: { enum: [arrival, departure], default: arrival } }
+      responses:
+        "200":
+          {
+            description: "Items, by due date.",
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: "#/components/schemas/ChecklistItem" } } },
+              },
+          }
+        "403": { description: "Not hr, admin or the manager of the person." }
+        "404": { description: "Unknown employee." }
+    post:
+      operationId: addChecklistItem
+      summary: Add an item to a checklist (hr, admin, the manager)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewChecklistItem" }
+      responses:
+        "201":
+          {
+            description: "The item.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistItem" } } },
+          }
+        "403": { description: "Not allowed." }
+  /api/employees/{id}/checklist/{itemId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: itemId, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateChecklistItem
+      summary: Tick an item, or change who does it and when (its assignee, hr, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { enum: [open, done] }
+                assigneeId: { type: [string, "null"] }
+                dueOn: { type: string, format: date }
+                taskUrn:
+                  { type: [string, "null"], description: "The Tasks task that carries it, once Tasks is on." }
+      responses:
+        "200":
+          {
+            description: "The item.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistItem" } } },
+          }
+        "403": { description: "Not allowed." }
+        "404": { description: "Unknown item." }
+  /api/employees/{id}/contract-document:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setContractDocument
+      summary: Attach the contract to sign, and follow its status (hr, admin)
+      description: |
+        Only references and a status. `fileUrn` is the frozen contract in Drive; `signRequestUrn` is the
+        Sign request, set once Sign exists. `status` follows `none`, `sent`, `signed`, `refused`; Sign will
+        move it by event, until then HR sets it. Emits `app.tunako.people.employee.updated`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContractDocument" }
+      responses:
+        "200":
+          {
+            description: "The employee.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } },
+          }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown employee." }
+  /api/employees/{id}/secrets-to-renew:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listSecretsToRenew
+      summary: The shared secrets a leaver knew, with their renewal status (hr, admin)
+      description: Empty when Vault is not enabled.
+      responses:
+        "200":
+          {
+            description: "Secrets.",
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: "#/components/schemas/SecretToRenew" } } },
+              },
+          }
+        "403": { description: "Not hr or admin." }
+  /api/employees/{id}/secrets-to-renew/{secretId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: secretId, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateSecretToRenew
+      summary: Mark a secret renewed by hand (hr, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { enum: [to_renew, renewed] }
+      responses:
+        "200":
+          {
+            description: "The secret.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/SecretToRenew" } } },
+          }
+        "403": { description: "Not hr or admin." }
+  /api/employees/{id}/equipment:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setEquipmentStatus
+      summary: Say whether the equipment came back (hr, admin; Devices does it by event)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { enum: [none, assigned, returned] }
+      responses:
+        "200":
+          {
+            description: "The employee.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } },
+          }
+        "403": { description: "Not hr or admin." }
+  /api/employees/{id}/close-departure:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: closeDeparture
+      summary: Close a departure (hr, admin)
+      description: Refused while equipment is `assigned`, unless `override` is true. Sets `departureClosedAt`; audited.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                override: { type: boolean, default: false }
+      responses:
+        "200":
+          {
+            description: "The employee.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } },
+          }
+        "403": { description: "Not hr or admin." }
+        "409": { description: "The equipment has not come back." }
+  /api/job-templates:
+    get:
+      operationId: listJobTemplates
+      summary: The job templates
+      responses:
+        "200":
+          {
+            description: "Templates, by name.",
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: "#/components/schemas/JobTemplate" } } },
+              },
+          }
+    post:
+      operationId: createJobTemplate
+      summary: Create a job template (hr, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewJobTemplate" }
+      responses:
+        "201":
+          {
+            description: "The template.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/JobTemplate" } } },
+          }
+        "403": { description: "Not hr or admin." }
+  /api/job-templates/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateJobTemplate
+      summary: Edit a job template (hr, admin)
+      description: Applies to arrivals validated afterwards, not to checklists already made.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewJobTemplate" }
+      responses:
+        "200":
+          {
+            description: "The template.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/JobTemplate" } } },
+          }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown template." }
+    delete:
+      operationId: deleteJobTemplate
+      summary: Delete a job template (hr, admin)
+      responses:
+        "204": { description: "Deleted, records keep their checklists." }
+        "403": { description: "Not hr or admin." }
+  /api/employees/{id}/balances:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getEmployeeBalances
+      summary: Leave balance per type (the person, their manager, hr)
+      responses:
+        "200":
+          description: One balance per leave type that keeps one.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Balance" } } } }
+        "403": { description: "Not allowed to see this person's balances." }
+        "404": { description: "Unknown employee." }
+  /api/employees/{id}/balances/movements:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listBalanceMovements
+      summary: The history of a person's balance
+      parameters:
+        - { name: leaveTypeId, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: "Movements, latest first."
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Movement" } } },
+            }
+        "403": { description: "Not allowed to see this person's balances." }
+  /api/employees/{id}/balances/adjustments:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: adjustBalance
+      summary: Add or remove days by hand (hr, admin)
+      description: Written as a movement with the reason, and in the access log.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [leaveTypeId, days, note]
+              properties:
+                leaveTypeId: { type: string }
+                days: { type: number, description: "Positive adds, negative removes." }
+                note: { type: string, minLength: 1 }
+      responses:
+        "201":
+          {
+            description: The movement.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Movement" } } },
+          }
+        "403": { description: "Not hr or admin." }
+  /api/me/employee:
+    get:
+      operationId: getMyEmployee
+      summary: The record of the signed-in user
+      responses:
+        "200":
+          description: The employee, every section visible to the person.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
+        "404": { description: "The user has no People record (the bootstrap admin, a service account)." }
+    patch:
+      operationId: updateMyEmployee
+      summary: Edit my own contact details
+      description: Only `phone`, `personalAddress` and `emergencyContact`; the rest is HR's.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone: { type: [string, "null"] }
+                personalAddress: { type: [string, "null"] }
+                emergencyContact:
+                  { oneOf: [{ $ref: "#/components/schemas/EmergencyContact" }, { type: "null" }] }
+      responses:
+        "200":
+          {
+            description: The employee.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } },
+          }
+        "404": { description: "The user has no People record." }
   /api/arrivals:
     get:
       operationId: listArrivals
       summary: Employees who start in a window (default the next 30 days), by start date
+      description: Validated arrivals; drafts only for hr and admin.
       parameters:
-        - { name: from, in: query, schema: { type: string, format: date }, description: Default today. }
-        - {
-            name: to,
-            in: query,
-            schema: { type: string, format: date },
-            description: Default from + 30 days.,
-          }
+        - { name: from, in: query, schema: { type: string, format: date }, description: "Default today." }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+          description: Default from + 30 days.
       responses:
         "200":
           description: Employees.
@@ -165,13 +739,11 @@ paths:
       operationId: listDepartures
       summary: Employees who leave in a window (default the next 30 days), by end date
       parameters:
-        - { name: from, in: query, schema: { type: string, format: date }, description: Default today. }
-        - {
-            name: to,
-            in: query,
-            schema: { type: string, format: date },
-            description: Default from + 30 days.,
-          }
+        - { name: from, in: query, schema: { type: string, format: date }, description: "Default today." }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+          description: Default from + 30 days.
       responses:
         "200":
           description: Employees.
@@ -184,24 +756,655 @@ paths:
       operationId: getOrgChart
       summary: The org chart, as a tree of current employees
       parameters:
-        - {
-            name: root,
-            in: query,
-            schema: { type: string },
-            description: Employee id to start from; the whole organization when absent.,
-          }
-        - {
-            name: depth,
-            in: query,
-            schema: { type: integer, minimum: 1 },
-            description: Levels to return; all when absent.,
-          }
+        - name: by
+          in: query
+          schema: { enum: [manager, team], default: manager }
+          description: "`manager` nests people under their manager; `team` nests teams, each with its members."
+        - name: root
+          in: query
+          schema: { type: string }
+          description: Employee id (or team id with `by=team`) to start from; the whole organization when absent.
+        - name: depth
+          in: query
+          schema: { type: integer, minimum: 1 }
+          description: Levels to return; all when absent.
       responses:
         "200":
-          description: The roots (employees with no manager, or `root`), each with its `reports`.
+          description: The roots (employees with no manager, top teams, or `root`), each with its `reports`.
           content:
             { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/OrgNode" } } } }
-        "404": { description: Unknown `root`. }
+        "404": { description: "Unknown `root`." }
+  /api/teams:
+    get:
+      operationId: listTeams
+      summary: The People teams
+      responses:
+        "200":
+          description: Teams, by name.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Team" } } } }
+    post:
+      operationId: createTeam
+      summary: Create a team (hr, admin)
+      description: Emits `app.tunako.people.team.created`; ID creates the automatic group.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewTeam" }
+      responses:
+        "201":
+          {
+            description: The team.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Team" } } },
+          }
+        "400": { description: "Invalid body, or `parentId` would make a cycle." }
+        "403": { description: "Not hr or admin." }
+        "409": { description: "The name is already used under this parent." }
+  /api/teams/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getTeam
+      summary: One team
+      responses:
+        "200":
+          {
+            description: The team.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Team" } } },
+          }
+        "404": { description: "Unknown team." }
+    patch:
+      operationId: updateTeam
+      summary: Rename, move or change the lead of a team (hr, admin)
+      description: Emits `app.tunako.people.team.updated` with `changed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TeamPatch" }
+      responses:
+        "200":
+          {
+            description: The team.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Team" } } },
+          }
+        "400": { description: "Invalid body or a cycle." }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown team." }
+    delete:
+      operationId: deleteTeam
+      summary: Delete an empty team (hr, admin)
+      description: Emits `app.tunako.people.team.deleted`; its automatic group goes with it.
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown team." }
+        "409": { description: "The team still has members or sub-teams." }
+  /api/teams/{id}/members:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listTeamMembers
+      summary: The current employees of a team
+      responses:
+        "200":
+          description: Employees, by name.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Employee" } } },
+            }
+        "404": { description: "Unknown team." }
+  /api/sites:
+    get:
+      operationId: listSites
+      summary: The sites
+      responses:
+        "200":
+          description: Sites, by name.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Site" } } } }
+    post:
+      operationId: createSite
+      summary: Create a site (hr, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSite" }
+      responses:
+        "201":
+          {
+            description: The site.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Site" } } },
+          }
+        "403": { description: "Not hr or admin." }
+  /api/sites/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateSite
+      summary: Edit a site (hr, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSite" }
+      responses:
+        "200":
+          {
+            description: The site.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Site" } } },
+          }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown site." }
+    delete:
+      operationId: deleteSite
+      summary: Delete a site nobody works at (hr, admin)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not hr or admin." }
+        "409": { description: "Employees are attached to it." }
+  /api/holidays:
+    get:
+      operationId: listHolidays
+      summary: Public holidays of a site for a year
+      parameters:
+        - { name: siteId, in: query, required: true, schema: { type: string } }
+        - { name: year, in: query, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Holidays, by date.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Holiday" } } } }
+    post:
+      operationId: createHoliday
+      summary: Add a public holiday to a site (hr, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [siteId, date, name]
+              properties:
+                siteId: { type: string }
+                date: { type: string, format: date }
+                name: { type: string, minLength: 1 }
+      responses:
+        "201":
+          {
+            description: The holiday.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Holiday" } } },
+          }
+        "403": { description: "Not hr or admin." }
+        "409": { description: "The site already has a holiday that day." }
+  /api/holidays/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: deleteHoliday
+      summary: Remove a public holiday (hr, admin)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not hr or admin." }
+  /api/holidays/import:
+    post:
+      operationId: importHolidays
+      summary: Fill a site's year with the public holidays of a country (hr, admin)
+      description: |
+        Only `FR` is delivered (the eleven national holidays, Easter Monday, Ascension and Pentecost
+        Monday computed). Holidays already on that site and year are kept; edit the rest by hand.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [siteId, year, country]
+              properties:
+                siteId: { type: string }
+                year: { type: integer }
+                country: { enum: [FR] }
+      responses:
+        "200":
+          description: The holidays of that site and year.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Holiday" } } } }
+        "403": { description: "Not hr or admin." }
+  /api/leave-types:
+    get:
+      operationId: listLeaveTypes
+      summary: The leave types
+      responses:
+        "200":
+          description: Types, by name.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/LeaveType" } } },
+            }
+    post:
+      operationId: createLeaveType
+      summary: Create a leave type (hr, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewLeaveType" }
+      responses:
+        "201":
+          {
+            description: The type.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/LeaveType" } } },
+          }
+        "400": { description: "Invalid body." }
+        "403": { description: "Not hr or admin." }
+  /api/leave-types/defaults:
+    post:
+      operationId: addDefaultLeaveTypes
+      summary: Add the delivered leave types and rules of a country (hr, admin, idempotent)
+      description: |
+        `fr` adds paid leave (2.5 working days a month, counted Monday to Saturday, taken over the 1 June
+        to 31 May period), RTT, sick leave, unpaid leave and the special leaves (marriage, birth, death) with
+        their statutory days. `generic` adds an empty yearly leave, sick leave and unpaid leave to set up.
+        Types already present are left alone.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ruleSet]
+              properties: { ruleSet: { enum: [fr, generic] } }
+      responses:
+        "200":
+          description: Every leave type after the call.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/LeaveType" } } },
+            }
+        "403": { description: "Not hr or admin." }
+  /api/leave-types/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateLeaveType
+      summary: Edit a leave type and its rules (hr, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewLeaveType" }
+      responses:
+        "200":
+          {
+            description: The type.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/LeaveType" } } },
+          }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown type." }
+    delete:
+      operationId: deleteLeaveType
+      summary: Delete a leave type nobody used (hr, admin)
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not hr or admin." }
+        "409": { description: "Requests or balances use it." }
+  /api/leave-requests:
+    get:
+      operationId: listLeaveRequests
+      summary: Leave requests the caller may see
+      parameters:
+        - name: scope
+          in: query
+          schema: { enum: [mine, team, all], default: mine }
+          description: "`team` is the caller's reports (a manager); `all` needs hr or admin."
+        - { name: employeeId, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/LeaveStatus" } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Requests, latest first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/LeaveRequest" } } },
+            }
+        "403": { description: "`scope` all without hr or admin." }
+    post:
+      operationId: createLeaveRequest
+      summary: Ask for leave, or declare a sick leave
+      description: |
+        The person asks for themselves; HR may create one for somebody else (a sick leave, with the proof
+        attached). The same checks as `preview` apply and refuse the call. A sick leave declared by HR or
+        the person is approved at once. The manager is told through their To do list.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewLeaveRequest" }
+      responses:
+        "201":
+          {
+            description: The request.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/LeaveRequest" } } },
+          }
+        "403": { description: "Asking for somebody else without hr or admin." }
+        "422":
+          {
+            description: "Blocked: not enough balance, overlap, or proof missing. Same `blocking` codes as `preview`.",
+          }
+  /api/leave-requests/preview:
+    post:
+      operationId: previewLeaveRequest
+      summary: Check a request before sending it
+      description: |
+        The days it would count, the balance afterwards, the overlaps with the person's other requests and
+        the load on their team over the period, so the form and the manager's screen can show them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewLeaveRequest" }
+      responses:
+        "200":
+          {
+            description: The check.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/LeavePreview" } } },
+          }
+  /api/leave-requests/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getLeaveRequest
+      summary: One leave request
+      responses:
+        "200":
+          {
+            description: The request.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/LeaveRequest" } } },
+          }
+        "403": { description: "Not the person, their manager or hr." }
+        "404": { description: "Unknown request." }
+  /api/leave-requests/{id}/approve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: approveLeaveRequest
+      summary: Approve (the manager of the person, hr, admin; idempotent)
+      description: |
+        Takes the days from the balance and emits `app.tunako.people.leave.approved`: Mail puts the
+        absence in the shared calendar and turns on the auto-reply. Nobody approves their own request. A
+        `correction_pending` request is approved by hr only.
+      responses:
+        "200":
+          {
+            description: The request.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/LeaveRequest" } } },
+          }
+        "403": { description: "Not allowed to decide on it." }
+        "409": { description: "Already decided differently." }
+  /api/leave-requests/{id}/refuse:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: refuseLeaveRequest
+      summary: Refuse (the manager of the person, hr, admin; idempotent)
+      description: Emits `app.tunako.people.leave.refused`.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { reason: { type: string } }
+      responses:
+        "200":
+          {
+            description: The request.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/LeaveRequest" } } },
+          }
+        "403": { description: "Not allowed to decide on it." }
+        "409": { description: "Already decided differently." }
+  /api/leave-requests/{id}/cancel:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: cancelLeaveRequest
+      summary: Cancel a request before its first day (the person, hr, admin; idempotent)
+      description: Gives the days back. Emits `app.tunako.people.leave.cancelled` when it was approved.
+      responses:
+        "200":
+          {
+            description: The request.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/LeaveRequest" } } },
+          }
+        "403": { description: "Not the person, hr or admin." }
+        "409": { description: "The leave has started, ask for a correction." }
+  /api/leave-requests/{id}/correction:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: requestLeaveCorrection
+      summary: Ask to change a leave that has started or is over (the person)
+      description: The request becomes `correction_pending`; HR approves or refuses the new dates.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [startDate, endDate]
+              properties:
+                startDate: { type: string, format: date }
+                endDate: { type: string, format: date }
+                halfDayStart: { type: boolean }
+                halfDayEnd: { type: boolean }
+                comment: { type: string }
+      responses:
+        "200":
+          {
+            description: The request.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/LeaveRequest" } } },
+          }
+        "403": { description: "Not the person." }
+  /api/absences:
+    get:
+      operationId: listAbsences
+      summary: The team calendar, approved absences over a period
+      description: |
+        A manager and HR see the type of leave; a colleague only sees that somebody is away. Filtered to
+        what the caller may see. `alertDays` lists the days when more than a team's
+        `absenceAlertPercent` is away.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: teamUrn, in: query, schema: { type: string } }
+        - { name: siteId, in: query, schema: { type: string } }
+      responses:
+        "200":
+          {
+            description: The absences.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Absences" } } },
+          }
+  /api/settings/roles:
+    get:
+      operationId: getRoles
+      summary: Who holds the People roles (admin, hr)
+      responses:
+        "200":
+          {
+            description: The roles.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Roles" } } },
+          }
+        "403": { description: "Not hr or admin." }
+    put:
+      operationId: setRoles
+      summary: Set who is hr, dpo and director (admin)
+      description: |
+        Rewrites the `hr`, `dpo` and `director` tuples of the organization. Once a director is set, the
+        list cannot be emptied: the immediate departure notice must always reach somebody. The `admin`
+        role is ID's.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Roles" }
+      responses:
+        "200":
+          {
+            description: The roles.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Roles" } } },
+          }
+        "400": { description: "An unknown user, or the director list was emptied." }
+        "403": { description: "Not an admin." }
+  /api/settings/visibility:
+    get:
+      operationId: getSectionVisibility
+      summary: Who sees each section of a record
+      responses:
+        "200":
+          {
+            description: The levels.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/SectionVisibility" } } },
+          }
+    put:
+      operationId: setSectionVisibility
+      summary: Change who sees each section (hr, admin)
+      description: "Takes effect at once. `personal` can be `hr` or `self` only: it never reaches the common search."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SectionVisibility" }
+      responses:
+        "200":
+          {
+            description: The levels.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/SectionVisibility" } } },
+          }
+        "400": { description: "Invalid level." }
+        "403": { description: "Not hr or admin." }
+  /api/imports:
+    post:
+      operationId: previewImport
+      summary: Preview an import of people from a CSV file or an Entra list (hr, admin)
+      description: |
+        Nothing is written. Each record is matched to an existing employee (by the source id People
+        remembers, then by work email, then by exact name) and gets an action: `create`, `update`, `skip`
+        (nothing changed) or `error`. An ambiguous match lists `candidates` for `reconcile`. The CSV
+        template is `GET /api/imports/csv-template`. For `text/csv` give `source=csv` as query parameter.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ImportRequest" }
+          text/csv:
+            schema: { type: string }
+      responses:
+        "201":
+          {
+            description: The preview.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Import" } } },
+          }
+        "400": { description: "Unreadable file or list." }
+        "403": { description: "Not hr or admin." }
+  /api/imports/csv-template:
+    get:
+      operationId: getImportCsvTemplate
+      summary: The CSV file to fill in
+      responses:
+        "200":
+          {
+            description: A CSV file with the header and one example row.,
+            content: { text/csv: { schema: { type: string } } },
+          }
+  /api/imports/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getImport
+      summary: An import, its rows and, once applied, its report
+      responses:
+        "200":
+          {
+            description: The import.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Import" } } },
+          }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown import." }
+  /api/imports/{id}/reconcile:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: reconcileImport
+      summary: Settle ambiguous matches (hr, admin)
+      description: Each decision names the employee a row is, or null to create a new one. Returns the updated preview.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decisions]
+              properties:
+                decisions:
+                  type: array
+                  items:
+                    type: object
+                    required: [index, employeeId]
+                    properties:
+                      index: { type: integer, minimum: 0 }
+                      employeeId: { type: [string, "null"] }
+      responses:
+        "200":
+          {
+            description: The preview.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Import" } } },
+          }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown import." }
+        "409": { description: "Already applied." }
+  /api/imports/{id}/apply:
+    post:
+      operationId: applyImport
+      summary: Apply an import (hr, admin, once)
+      description: |
+        Creates or updates the records, then validates the new ones, which publishes
+        `app.tunako.people.employee.joined` so ID creates the accounts (and matches the accounts that
+        already exist). Rows with an error are skipped and reported. The Entra sync calls it again and
+        again during the coexistence.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          {
+            description: The import with its report.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Import" } } },
+          }
+        "403": { description: "Not hr or admin." }
+        "404": { description: "Unknown import." }
+        "409": { description: "Already applied." }
+  /api/access-log:
+    get:
+      operationId: listAccessLog
+      summary: Who opened or changed which record and section (dpo, admin)
+      parameters:
+        - { name: employeeId, in: query, schema: { type: string } }
+        - { name: actorId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          {
+            description: "Entries, latest first.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/AccessLogPage" } } },
+          }
+        "403": { description: "Not dpo or admin." }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -209,46 +1412,559 @@ components:
     Health:
       type: object
       properties: { status: { const: ok }, app: { type: string } }
+    Level:
+      enum: [all, manager, hr, self]
+      description: Who sees a section. The person always sees their own.
     Employee:
       type: object
-      required: [id, urn, userId, name, jobTitle, teamUrn, managerId, startDate, endDate]
+      description: |
+        The identity fields are always present. The others are grouped in sections; a section the caller
+        may not see is left out entirely.
+      required: [id, urn, name, status]
       properties:
         id: { type: string }
         urn: { type: string, examples: ["urn:tunako:acme:people:employee:5f0c..."] }
+        status:
+          {
+            enum: [draft, validated, active, left],
+            description: "draft = not validated, no account; validated = account planned; active = started; left = departed.",
+          }
         userId:
-          { type: [string, "null"], description: The ID user of this employee; null without an account. }
+          { type: [string, "null"], description: "The ID user of this employee; null without an account." }
         name: { type: string }
-        email: { type: [string, "null"] }
-        jobTitle: { type: string }
-        teamUrn: { type: [string, "null"], description: An `id:team` URN. }
-        managerId: { type: [string, "null"], description: An employee id; null at the top. }
-        startDate: { type: string, format: date }
-        endDate: { type: [string, "null"], format: date, description: Null while the employee works here. }
+        photoUrl: { type: [string, "null"] }
+        email: { type: [string, "null"], description: "Section `contact`." }
+        phone: { type: [string, "null"], description: "Section `contact`." }
+        jobTitle: { type: string, description: "Section `job`." }
+        type: { enum: [employee, intern, contractor, guest], description: "Section `job`." }
+        teamUrn:
+          {
+            type: [string, "null"],
+            description: "Section `job`. The primary team, a `people:team` URN, the first of `teamUrns`.",
+          }
+        teamUrns:
+          { type: array, items: { type: string }, description: "Section `job`. Every team of the person." }
+        managerId: { type: [string, "null"], description: "Section `job`. An employee id; null at the top." }
+        siteId: { type: [string, "null"], description: "Section `job`." }
+        contractType:
+          { type: [string, "null"], description: "Section `contract`. For example CDI, CDD, internship." }
+        startDate: { type: string, format: date, description: "Section `contract`." }
+        probationEndDate: { type: [string, "null"], format: date, description: "Section `contract`." }
+        endDate:
+          {
+            type: [string, "null"],
+            format: date,
+            description: "Section `contract`. Null while the employee works here.",
+          }
+        emergencyContact:
+          {
+            oneOf: [{ $ref: "#/components/schemas/EmergencyContact" }, { type: "null" }],
+            description: "Section `emergency`.",
+          }
+        personalAddress:
+          { type: [string, "null"], description: "Section `personal`. Never in the common search." }
+        needsComputer:
+          { type: boolean, description: "Section `job`. Asked on the arrival form; Devices acts on it." }
+        sponsorId:
+          {
+            type: [string, "null"],
+            description: "Section `job`. For a guest, the employee who answers for them.",
+          }
+        jobTemplateId: { type: [string, "null"], description: "Section `job`." }
+        probation:
+          oneOf: [{ $ref: "#/components/schemas/Probation" }, { type: "null" }]
+          description: "Section `contract`. Null when there is no probation period."
+        contractDocument: { $ref: "#/components/schemas/ContractDocument" }
+        welcomeFolderUrn:
+          { type: [string, "null"], description: "A Drive folder shared with the person at arrival." }
+        hrFolderUrn:
+          {
+            type: [string, "null"],
+            description: "The person's HR folder in Drive. Visible to hr only, whatever the section levels.",
+          }
+        equipment: { $ref: "#/components/schemas/Equipment" }
+        departureClosedAt:
+          { type: [string, "null"], format: date-time, description: "When the departure was closed." }
+    EmergencyContact:
+      type: object
+      required: [name, phone]
+      properties:
+        name: { type: string }
+        phone: { type: string }
+        relationship: { type: string }
     NewEmployee:
       type: object
       required: [name, jobTitle, startDate]
       properties:
         name: { type: string, minLength: 1 }
         email: { type: string, format: email }
-        userId: { type: string }
+        phone: { type: string }
         jobTitle: { type: string }
-        teamUrn: { type: string }
+        type: { enum: [employee, intern, contractor, guest], default: employee }
+        teamUrns: { type: array, items: { type: string }, description: "The first is the primary team." }
         managerId: { type: string }
+        siteId: { type: string }
+        contractType: { type: string }
         startDate: { type: string, format: date }
+        probationEndDate: { type: string, format: date }
+        endDate:
+          { type: string, format: date, description: "Required for an intern, a contractor or a guest." }
+        needsComputer: { type: boolean, default: false }
+        sponsorId: { type: string, description: "Required for a guest." }
+        jobTemplateId: { type: string }
+        emergencyContact: { $ref: "#/components/schemas/EmergencyContact" }
+        personalAddress: { type: string }
     EmployeePatch:
       type: object
-      description: Any of these; `null` clears `userId`, `teamUrn` and `managerId`.
+      description: Any of these; `null` clears the nullable ones.
       properties:
         name: { type: string, minLength: 1 }
         email: { type: [string, "null"] }
-        userId: { type: [string, "null"] }
+        phone: { type: [string, "null"] }
         jobTitle: { type: string }
-        teamUrn: { type: [string, "null"] }
+        type: { enum: [employee, intern, contractor, guest] }
+        teamUrns: { type: array, items: { type: string } }
         managerId: { type: [string, "null"] }
+        siteId: { type: [string, "null"] }
+        contractType: { type: [string, "null"] }
         startDate: { type: string, format: date }
+        probationEndDate: { type: [string, "null"], format: date }
+        endDate: { type: [string, "null"], format: date }
+        needsComputer: { type: boolean }
+        sponsorId: { type: [string, "null"] }
+        jobTemplateId: { type: [string, "null"] }
+        emergencyContact: { oneOf: [{ $ref: "#/components/schemas/EmergencyContact" }, { type: "null" }] }
+        personalAddress: { type: [string, "null"] }
+        effectiveOn:
+          {
+            type: string,
+            format: date,
+            description: "When a change of teams, job or manager takes effect. Default today.",
+          }
+    Departure:
+      type: object
+      required: [endsAt]
+      properties:
+        endsAt: { type: string, format: date-time, description: "The moment the account is disabled." }
+        reason: { type: string }
+        successors:
+          type: object
+          additionalProperties: { type: string }
+          description: App id to the user id who takes over what the person owns there (`drive`, `crm`, `tasks`). The manager by default.
+    LifecycleStep:
+      type: object
+      required: [app, phase, status, reason, updatedAt]
+      properties:
+        app: { type: string, examples: [drive] }
+        phase: { enum: [arrival, departure] }
+        status: { enum: [pending, done, failed, not-enabled] }
+        reason: { type: [string, "null"], description: "Why it failed." }
+        updatedAt: { type: [string, "null"], format: date-time }
+    Probation:
+      type: object
+      required: [status]
+      properties:
+        status: { enum: [pending, confirmed, extended, not_confirmed] }
+        decidedBy: { type: [string, "null"] }
+        decidedAt: { type: [string, "null"], format: date-time }
+        comment: { type: [string, "null"] }
+    ContractDocument:
+      type: object
+      required: [status]
+      properties:
+        status: { enum: [none, sent, signed, refused], default: none }
+        fileUrn: { type: [string, "null"], description: "The contract in Drive." }
+        signRequestUrn: { type: [string, "null"], description: "The Sign request, once Sign exists." }
+        signedAt: { type: [string, "null"], format: date-time }
+    Equipment:
+      type: object
+      required: [status]
+      properties:
+        status: { enum: [none, assigned, returned], default: none }
+        returnedAt: { type: [string, "null"], format: date-time }
+    ChecklistItem:
+      type: object
+      required: [id, phase, title, assignee, dueOn, status]
+      properties:
+        id: { type: string }
+        phase: { enum: [arrival, departure] }
+        title: { type: string }
+        assignee:
+          {
+            enum: [manager, it, hr, employee, person],
+            description: "`person` = the user named in `assigneeId`.",
+          }
+        assigneeId:
+          { type: [string, "null"], description: "The user who has to do it, resolved from the role." }
+        dueOn: { type: string, format: date }
+        status: { enum: [open, done] }
+        doneAt: { type: [string, "null"], format: date-time }
+        source: { enum: [template, app, manual], default: manual }
+        taskUrn: { type: [string, "null"] }
+    NewChecklistItem:
+      type: object
+      required: [phase, title, assignee, dueOn]
+      properties:
+        phase: { enum: [arrival, departure] }
+        title: { type: string, minLength: 1 }
+        assignee: { enum: [manager, it, hr, employee, person] }
+        assigneeId: { type: string }
+        dueOn: { type: string, format: date }
+    SecretToRenew:
+      type: object
+      required: [id, secretUrn, title, status]
+      properties:
+        id: { type: string }
+        secretUrn: { type: string }
+        title: { type: string }
+        status: { enum: [to_renew, renewed] }
+        renewedAt: { type: [string, "null"], format: date-time }
+    TemplateTask:
+      type: object
+      required: [title, assignee, dueOffsetDays]
+      properties:
+        title: { type: string }
+        assignee: { enum: [manager, it, hr, employee] }
+        dueOffsetDays: { type: integer, description: "Days from the start date; negative is before." }
+    JobTemplate:
+      type: object
+      required: [id, name, tasks, software, vaults, groupIds]
+      properties:
+        id: { type: string }
+        name: { type: string, examples: [Accountant] }
+        tasks: { type: array, items: { $ref: "#/components/schemas/TemplateTask" } }
+        software: { type: array, items: { type: string } }
+        computerProfile: { enum: [windows, macos, linux, null] }
+        vaults:
+          { type: array, items: { type: string }, description: "Vault names or ids to open to the person." }
+        groupIds: { type: array, items: { type: string }, description: "Extra ID groups to join." }
+    NewJobTemplate:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        tasks: { type: array, items: { $ref: "#/components/schemas/TemplateTask" } }
+        software: { type: array, items: { type: string } }
+        computerProfile: { enum: [windows, macos, linux, null] }
+        vaults: { type: array, items: { type: string } }
+        groupIds: { type: array, items: { type: string } }
     OrgNode:
       type: object
-      required: [employee, reports]
+      required: [reports]
+      description: With `by=manager`, `employee` is set; with `by=team`, `team` is set and `members` lists its people.
       properties:
         employee: { $ref: "#/components/schemas/Employee" }
+        team: { $ref: "#/components/schemas/Team" }
+        members: { type: array, items: { $ref: "#/components/schemas/Employee" } }
         reports: { type: array, items: { $ref: "#/components/schemas/OrgNode" } }
+    Team:
+      type: object
+      required: [id, urn, name, parentId, leadId]
+      properties:
+        id: { type: string }
+        urn: { type: string, examples: ["urn:tunako:acme:people:team:sales"] }
+        name: { type: string }
+        parentId: { type: [string, "null"] }
+        leadId: { type: [string, "null"], description: "An employee id." }
+        memberCount: { type: integer, minimum: 0 }
+        absenceAlertPercent:
+          {
+            type: [integer, "null"],
+            minimum: 1,
+            maximum: 100,
+            description: "Alert on the team calendar when this share of the team is away.",
+          }
+    NewTeam:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        parentId: { type: [string, "null"] }
+        leadId: { type: [string, "null"] }
+        absenceAlertPercent: { type: [integer, "null"] }
+    TeamPatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        parentId: { type: [string, "null"] }
+        leadId: { type: [string, "null"] }
+        absenceAlertPercent: { type: [integer, "null"] }
+    Site:
+      type: object
+      required: [id, name, country, timeZone]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        country: { type: string, description: "ISO 3166 alpha-2.", examples: [FR] }
+        timeZone: { type: string, examples: [Europe/Paris] }
+    NewSite:
+      type: object
+      required: [name, country, timeZone]
+      properties:
+        name: { type: string, minLength: 1 }
+        country: { type: string }
+        timeZone: { type: string }
+    Holiday:
+      type: object
+      required: [id, siteId, date, name, source]
+      properties:
+        id: { type: string }
+        siteId: { type: string }
+        date: { type: string, format: date }
+        name: { type: string }
+        source: { enum: [import, manual] }
+    AccrualRule:
+      type: object
+      required: [siteId, frequency, amount]
+      properties:
+        siteId: { type: [string, "null"], description: "A rule for one site overrides the one with null." }
+        frequency: { enum: [monthly, yearly, per-event, none] }
+        amount:
+          { type: number, minimum: 0, description: "Days added each month or year, or granted per event." }
+        cap: { type: [number, "null"], description: "The balance never exceeds it." }
+        carryOverMax:
+          { type: [number, "null"], description: "Days that may pass to the next period. Null = all." }
+        carryOverExpiresOn:
+          { type: [string, "null"], description: "`MM-DD` after which carried-over days are lost." }
+        periodStartsOn: { type: string, description: "`MM-DD` the leave year starts.", default: "01-01" }
+    LeaveType:
+      type: object
+      required: [id, name, unit, counting, requiresProof, keepsBalance, accrualRules, ruleSet]
+      properties:
+        id: { type: string }
+        name: { type: string, examples: [Paid leave] }
+        unit: { enum: [day, half-day] }
+        counting:
+          {
+            enum: [mon-fri, mon-sat],
+            description: Days counted Monday to Friday (jours ouvrés) or Monday to Saturday (jours ouvrables).,
+          }
+        requiresProof: { type: boolean }
+        keepsBalance: { type: boolean, description: "False for sick and unpaid leave." }
+        ruleSet: { enum: [fr, generic] }
+        accrualRules: { type: array, items: { $ref: "#/components/schemas/AccrualRule" } }
+    NewLeaveType:
+      type: object
+      required: [name, unit, counting]
+      properties:
+        name: { type: string, minLength: 1 }
+        unit: { enum: [day, half-day] }
+        counting: { enum: [mon-fri, mon-sat] }
+        requiresProof: { type: boolean, default: false }
+        keepsBalance: { type: boolean, default: true }
+        accrualRules: { type: array, items: { $ref: "#/components/schemas/AccrualRule" } }
+    LeaveStatus:
+      enum: [pending, approved, refused, cancelled, correction_pending]
+    LeaveRequest:
+      type: object
+      required: [id, urn, employeeId, leaveTypeId, startDate, endDate, days, status]
+      properties:
+        id: { type: string }
+        urn: { type: string, examples: ["urn:tunako:acme:people:leave:7c1e"] }
+        employeeId: { type: string }
+        leaveTypeId: { type: string }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        halfDayStart: { type: boolean, description: "The leave starts in the afternoon." }
+        halfDayEnd: { type: boolean, description: "The leave ends at noon." }
+        days:
+          {
+            type: number,
+            description: "Days counted by the leave type rules, holidays and week-ends left out.",
+          }
+        status: { $ref: "#/components/schemas/LeaveStatus" }
+        comment: { type: [string, "null"] }
+        proofFileUrn: { type: [string, "null"], description: "A Drive file; only hr sees it." }
+        decidedBy: { type: [string, "null"] }
+        decidedAt: { type: [string, "null"], format: date-time }
+        decisionReason: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+    NewLeaveRequest:
+      type: object
+      required: [leaveTypeId, startDate, endDate]
+      properties:
+        employeeId: { type: string, description: "Default the caller; somebody else's needs hr or admin." }
+        leaveTypeId: { type: string }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        halfDayStart: { type: boolean, default: false }
+        halfDayEnd: { type: boolean, default: false }
+        comment: { type: string }
+        proofFileUrn: { type: string, description: "A Drive file URN." }
+    LeavePreview:
+      type: object
+      required: [days, balanceAfter, overlaps, teamLoad, blocking]
+      properties:
+        days: { type: number }
+        balanceAfter: { type: [number, "null"], description: "Null when the type keeps no balance." }
+        overlaps:
+          { type: array, items: { type: string }, description: "Ids of the person's requests that overlap." }
+        teamLoad:
+          type: array
+          description: For each day of the period, how many of the person's team are away already.
+          items:
+            type: object
+            required: [date, absent, teamSize]
+            properties:
+              date: { type: string, format: date }
+              absent: { type: integer, minimum: 0 }
+              teamSize: { type: integer, minimum: 1 }
+        blocking:
+          type: array
+          description: Reasons the request cannot be sent.
+          items: { enum: [insufficient-balance, overlap, proof-required, no-working-day] }
+    Balance:
+      type: object
+      required: [leaveTypeId, accrued, taken, pending, balance, expiresOn]
+      properties:
+        leaveTypeId: { type: string }
+        accrued: { type: number }
+        taken: { type: number }
+        pending: { type: number, description: "Days of requests not decided yet." }
+        balance: { type: number, description: "What can still be asked for." }
+        expiresOn:
+          { type: [string, "null"], format: date, description: "The day days carried over are lost." }
+    Movement:
+      type: object
+      required: [id, at, leaveTypeId, days, reason]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        leaveTypeId: { type: string }
+        days: { type: number, description: "Signed." }
+        reason: { enum: [accrual, taken, cancelled, adjustment, carry-over, expiry] }
+        leaveRequestId: { type: [string, "null"] }
+        note: { type: [string, "null"] }
+        by: { type: [string, "null"], description: "Who did it, for an adjustment." }
+    Absences:
+      type: object
+      required: [items, alertDays]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [employeeId, name, startDate, endDate]
+            properties:
+              employeeId: { type: string }
+              name: { type: string }
+              startDate: { type: string, format: date }
+              endDate: { type: string, format: date }
+              halfDayStart: { type: boolean }
+              halfDayEnd: { type: boolean }
+              leaveTypeId: { type: string, description: "Only for the manager and hr." }
+        alertDays:
+          type: array
+          items:
+            type: object
+            required: [date, teamUrn, absent, teamSize]
+            properties:
+              date: { type: string, format: date }
+              teamUrn: { type: string }
+              absent: { type: integer }
+              teamSize: { type: integer }
+    Roles:
+      type: object
+      required: [hr, dpo, director]
+      properties:
+        hr: { type: array, items: { type: string }, description: "ID user ids." }
+        dpo: { type: array, items: { type: string } }
+        director:
+          { type: array, items: { type: string }, description: "Who is told of an immediate departure." }
+    SectionVisibility:
+      type: object
+      required: [contact, job, contract, emergency, personal]
+      description: Defaults are `all`, `all`, `manager`, `hr`, `hr`.
+      properties:
+        contact: { $ref: "#/components/schemas/Level" }
+        job: { $ref: "#/components/schemas/Level" }
+        contract: { $ref: "#/components/schemas/Level" }
+        emergency: { $ref: "#/components/schemas/Level" }
+        personal: { enum: [hr, self] }
+    ImportRecord:
+      type: object
+      required: [name]
+      properties:
+        sourceId:
+          { type: string, description: "The id in the source (the Entra object id). Empty for a CSV row." }
+        name: { type: string }
+        email: { type: string }
+        phone: { type: string }
+        jobTitle: { type: string }
+        type: { enum: [employee, intern, contractor, guest] }
+        teamNames:
+          {
+            type: array,
+            items: { type: string },
+            description: Matched to People teams by name; unknown ones are created.,
+          }
+        managerEmail: { type: string }
+        siteName: { type: string }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+    ImportRequest:
+      type: object
+      required: [source, records]
+      properties:
+        source: { enum: [csv, entra] }
+        records: { type: array, items: { $ref: "#/components/schemas/ImportRecord" } }
+    ImportRow:
+      type: object
+      required: [index, action, employeeId, candidates, errors]
+      properties:
+        index: { type: integer, minimum: 0 }
+        action: { enum: [create, update, skip, error] }
+        employeeId: { type: [string, "null"], description: "The matched employee." }
+        candidates:
+          {
+            type: array,
+            items: { type: string },
+            description: "Several employees match: settle with `reconcile`.",
+          }
+        errors: { type: array, items: { type: string } }
+    Import:
+      type: object
+      required: [id, source, status, counts, rows]
+      properties:
+        id: { type: string }
+        source: { enum: [csv, entra] }
+        status: { enum: [previewed, applied] }
+        counts:
+          type: object
+          required: [create, update, skip, error]
+          properties:
+            create: { type: integer }
+            update: { type: integer }
+            skip: { type: integer }
+            error: { type: integer }
+        rows: { type: array, items: { $ref: "#/components/schemas/ImportRow" } }
+        report:
+          type: [object, "null"]
+          description: Set once applied.
+          properties:
+            created: { type: integer }
+            updated: { type: integer }
+            skipped: { type: integer }
+            failed:
+              {
+                type: array,
+                items: { type: object, properties: { index: { type: integer }, message: { type: string } } },
+              }
+            accountsPending:
+              { type: integer, description: "Validated records whose account ID has not confirmed yet." }
+    AccessLogPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [at, actorId, employeeId, section, action]
+            properties:
+              at: { type: string, format: date-time }
+              actorId: { type: string }
+              employeeId: { type: [string, "null"] }
+              section: { enum: [identity, contact, job, contract, emergency, personal, leave, balance, list] }
+              action: { enum: [view, edit, export] }
+        nextCursor: { type: [string, "null"] }

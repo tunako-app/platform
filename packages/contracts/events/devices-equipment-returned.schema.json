@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/devices-equipment-returned.schema.json",
+  "title": "DevicesEquipmentReturnedData",
+  "description": "Data of app.tunako.devices.equipment.returned: Devices recorded that the employee returned their equipment. People ticks it, and a departure cannot be closed without it. Published by Devices when it is built.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["employeeUrn", "userId", "refs"],
+  "properties": {
+    "employeeUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "userId": {
+      "type": ["string", "null"]
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

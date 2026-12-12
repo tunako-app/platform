@@ -1,22 +1,82 @@
 openapi: 3.1.0
 info:
   title: Tunako Drive API
-  version: 2026.12.2
+  version: 2026.12.3
   description: |
-    Folders and files. Folders form a tree (a folder has one parent, null at the root). Files have versions:
-    uploading new content adds a version, old ones stay downloadable. Content is stored by Drive (Postgres
-    for text, object storage for the rest); the API never returns a storage location.
+    Spaces, folders and files. **Everything lives in a space**: a space is a top-level folder (no parent)
+    of one of four kinds (the fourth, `hr`, is described below). `personal`, one per person, created on arrival (Drive consumes
+    `app.tunako.id.user.created`), owned by that person; `team`, one per People team, created with the
+    team (Drive consumes `app.tunako.id.team.created` with `origin` people), editable by the team's
+    members; `company`, one for the organization, readable by every member and editable by the admins. A
+    folder at the root is always a space, and spaces are not created or deleted through this API. A file
+    is always in a folder. Folders form a tree; files have versions: uploading new content adds a version,
+    old ones stay downloadable until retention removes them. Content is stored by Drive (object storage,
+    encrypted at rest on the server so that preview, OCR and search keep working); the API never returns a
+    storage location.
 
-    Access is OpenFGA. `folder` and `file` have `owner` (a user) and `reader` (a user, or a team through
-    `team:<id>#member`); `viewer` = owner or reader or the viewer of the parent folder, so sharing a folder
-    shares everything below it. Only an owner may share, move or delete. A file at the root is shared only
-    by its own tuples.
+    Access is OpenFGA. `folder` and `file` have `owner` (a user), `editor` and `reader` (a user, a team
+    through `team:<id>#member`, or for spaces the organization); `viewer` = owner or editor or reader or the
+    viewer of the parent, `can_edit` = owner or editor or the `can_edit` of the parent, so sharing a folder
+    shares everything below it (inheritance). A reader sees and downloads; an editor also creates, renames,
+    uploads versions and restores versions; an owner also shares, makes external links, moves and trashes.
+    What a person creates is owned by them, also in a team space. An admin (claim `role`) may do anything
+    on anything, in particular restore from any trash. When a leaver's People record says who takes over
+    (`successors.drive` of `app.tunako.people.employee.left`, the manager by default), Drive moves the
+    ownership of the leaver's personal space and of what they own to that user.
 
-    Events (outbox): `app.tunako.drive.folder.created`, `app.tunako.drive.file.created` (with `folderUrn`
-    and, for a text file, the first 4096 characters as `textContent`), `.file.updated` (a new version or a
-    rename), `.file.moved`, `.file.shared` (one per user the file is shared with; a share with a team writes
-    the tuple but publishes no `file.shared`, since that event names a user), and `.deleted` for a file or a
-    folder (deleting a folder deletes what is inside, one `.deleted` each).
+    **External links** are not OpenFGA. A link carries a random token, an optional expiry and password and
+    a download flag; whoever has the URL (and the password) reaches that one file or folder, read only,
+    without an account, through `/api/public/links/{token}`. A link grants no tuple and no user; it dies
+    with its expiry, with `DELETE /api/links/{id}`, or when the owner's account is disabled (suspended
+    links are kept and work again when the account does). The admin settings can forbid external links and
+    cap their lifetime. Every opening is written to the file's activity.
+
+    **Other spaces and views.** A fourth kind, `hr`, is one space readable by the `hr` role, holding one
+    folder per employee (the HR folder of People); Drive creates it and the person's welcome folder (a copy
+    of the template folder of the settings, shared with them) when it consumes
+    `app.tunako.people.employee.joined`, and reports their URNs to People. Favourites, tags and recents are
+    per-user views over files and folders (`/api/favorites`, `/api/tags`, `/api/recents`); tags are shared
+    labels that editors set.
+
+    **Deposit links** (`kind` deposit) let an outsider add files to a folder without an account, up to a
+    date and optionally with a password; they cannot see what is in it. **Access requests**: somebody
+    without the right to an item asks the owner (`/api/access-requests`); the owner's To do list
+    (`GET /api/todo`) carries the request with Approve and Refuse, and approving writes the share. When the
+    settings say external sharing needs approval, a new external link is `pending-approval` until an admin
+    approves it (`/api/links`); a folder can override the organization's rule.
+
+    **Scan, archive, backup.** With the antivirus on, every new file is scanned (`scanStatus`); an infected
+    one is quarantined (blocked, `app.tunako.drive.file.quarantined`) until an admin releases or deletes
+    it. An archived folder is read only: nothing in it can be edited, replaced or deleted, versions are
+    frozen. Drive backs itself up and reports each run (`app.tunako.drive.backup.reported`, for Home); an
+    admin can restore an item or a folder from a backup, with its original rights (`/api/backups`). The
+    settings also hold the forbidden extensions: such a file is refused (415).
+
+    **Privacy requests.** Drive answers an access or erasure request opened in Home
+    (`app.tunako.home.privacy.requested`) with `app.tunako.drive.privacy.reported`: the files the person
+    owns, and a Drive file holding the export; files under legal retention are not erased.
+
+    **Trash.** Deleting a file or folder moves it to the trash (the owner's and the admin's to read); it
+    can be restored until `trashKeepDays` (30 by default) passes, then Drive deletes it for good.
+    **Versions** are kept at most `versionsMax` (100) and for `versionsKeepDays` (30), the latest always.
+    **Uploads** up to 100 MB can be sent in one multipart call; anything bigger, up to `maxFileSizeBytes`
+    (500 GB by default), goes through resumable uploads (`/api/uploads`): fixed-size chunks, in order,
+    resumed after a cut by asking where the upload stands. The admin settings carry optional quotas
+    (none by default), retention and the size limit. A scan or an image is read by OCR after upload and its
+    text is searchable.
+
+    Events (outbox): `app.tunako.drive.folder.created`, `.file.created` (with `folderUrn` and, for a text
+    file, the first 4096 characters as `textContent`), `.file.updated` (a rename), `.file.version.added`
+    (a new version, or an old one restored as the latest), `.file.moved`, `.file.shared` (one per user
+    the file is shared with; a share with a team writes the tuple but publishes no `file.shared`, since
+    that event names a user), `.file.trashed | .file.restored | .folder.trashed | .folder.restored` (cards
+    elsewhere turn into "file deleted, restore" and back), `.link.created` (the subject is the shared
+    file or folder), `.file.text.extracted` (OCR text for the unified search), `.lifecycle.reported`
+    (how the arrival or departure went, with the URNs of what it made, for People), `.file.quarantined`,
+    `.folder.archived | .folder.unarchived`, `.backup.reported`, `.privacy.reported`, and `.deleted` for a file or a folder removed for
+    good (emptying the trash, or retention; deleting a folder deletes what is inside, one `.deleted`
+    each). Drive consumes `app.tunako.id.user.created | disabled`, `app.tunako.id.team.created | updated`,
+    `app.tunako.people.employee.left` and `.team.changed`.
 servers:
   - url: http://localhost:5103
 security:
@@ -35,20 +95,42 @@ paths:
           }
   /api/refs/describe:
     $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/todo:
+    $ref: "todo.yaml#/paths/~1api~1todo"
+  /api/spaces:
+    get:
+      operationId: listSpaces
+      summary: The spaces the user may view
+      description: My personal space, the spaces of my teams and the company space.
+      responses:
+        "200":
+          description: Spaces (folders with a `spaceKind`), personal first, then company, then teams by name.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Folder" } } } }
+  /api/shared-with-me:
+    get:
+      operationId: listSharedWithMe
+      summary: Files and folders shared with the user, outside the spaces they already see
+      description: Items the user may view only because somebody shared them, directly or through a team.
+      responses:
+        "200":
+          description: Items, newest share first.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Item" } } } }
   /api/folders:
     get:
       operationId: listFolders
-      summary: The folders directly inside a folder (the root when `parentId` is absent) the user may view
+      summary: The folders directly inside a folder the user may view (the spaces when `parentId` is absent)
       parameters:
         - { name: parentId, in: query, schema: { type: string } }
       responses:
         "200":
-          description: Folders, by name.
+          description: Folders, by name. Trashed ones are left out.
           content:
             { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Folder" } } } }
     post:
       operationId: createFolder
-      summary: Create a folder
+      summary: Create a folder (editor of the parent)
       description: Emits `app.tunako.drive.folder.created`. The caller becomes the owner.
       requestBody:
         required: true
@@ -56,23 +138,27 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name]
+              required: [name, parentId]
               properties:
                 name: { type: string, minLength: 1 }
-                parentId: { type: [string, "null"], description: Null or absent for the root. }
+                parentId:
+                  {
+                    type: string,
+                    description: A folder or a space. There is no root folder outside the spaces.,
+                  }
       responses:
         "201":
           description: The created folder.
           content: { application/json: { schema: { $ref: "#/components/schemas/Folder" } } }
-        "403": { description: The user may not view the parent. }
-        "404": { description: Unknown parent. }
+        "403": { description: "The user may not edit the parent." }
+        "404": { description: "Unknown parent." }
   /api/folders/tree:
     get:
       operationId: getFolderTree
       summary: Every folder the user may view, nested (for the sidebar)
       responses:
         "200":
-          description: The roots, each with its `children`.
+          description: The spaces, each with its `children`.
           content:
             {
               application/json:
@@ -88,12 +174,12 @@ paths:
         "200":
           description: The folder.
           content: { application/json: { schema: { $ref: "#/components/schemas/Folder" } } }
-        "403": { description: The user may not view the folder. }
-        "404": { description: Unknown folder. }
+        "403": { description: "The user may not view the folder." }
+        "404": { description: "Unknown folder." }
     patch:
       operationId: updateFolder
-      summary: Rename a folder, or move it under another (owner)
-      description: Moving a folder into itself or one of its descendants is a 400.
+      summary: Rename a folder (editor), or move it under another (owner)
+      description: Moving a folder into itself or one of its descendants is a 400. A space cannot be moved.
       requestBody:
         required: true
         content:
@@ -102,55 +188,115 @@ paths:
               type: object
               properties:
                 name: { type: string, minLength: 1 }
-                parentId: { type: [string, "null"] }
+                parentId: { type: string }
+                externalSharing: { enum: [inherit, allowed, forbidden, approval], description: "Admin only." }
       responses:
         "200":
           description: The folder.
           content: { application/json: { schema: { $ref: "#/components/schemas/Folder" } } }
-        "400": { description: The move would make a cycle. }
-        "403": { description: Only the owner may change it. }
-        "404": { description: Unknown folder. }
+        "400": { description: "The move would make a cycle, or the folder is a space." }
+        "403": { description: "Not allowed." }
+        "404": { description: "Unknown folder." }
     delete:
       operationId: deleteFolder
-      summary: Delete a folder and everything in it (owner)
+      summary: Move a folder and everything in it to the trash (owner)
+      description: Emits `app.tunako.drive.folder.trashed`. A space cannot be deleted.
       responses:
-        "204": { description: Deleted. }
-        "403": { description: Only the owner may delete. }
-        "404": { description: Unknown folder. }
+        "204": { description: "In the trash." }
+        "400": { description: "The folder is a space." }
+        "403": { description: "Only the owner may delete." }
+        "404": { description: "Unknown folder." }
+  /api/folders/{id}/restore:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: restoreFolder
+      summary: Take a folder out of the trash (owner, admin; idempotent)
+      description: Back to where it was; when that parent is gone, into the owner's personal space. Emits `app.tunako.drive.folder.restored`.
+      responses:
+        "200":
+          description: The folder.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Folder" } } }
+        "403": { description: "Only the owner or an admin may restore." }
+        "404": { description: "Unknown folder, or removed for good." }
+  /api/folders/{id}/download:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: downloadFolder
+      summary: Download a folder as a ZIP
+      description: Latest versions of the files the user may view, streamed.
+      responses:
+        "200":
+          description: A ZIP archive.
+          content: { application/zip: { schema: { type: string, format: binary } } }
+        "403": { description: "The user may not view the folder." }
+        "404": { description: "Unknown folder." }
   /api/folders/{id}/shares:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     get:
       operationId: listFolderShares
       summary: Who a folder is shared with (owner)
+      description: Direct shares and the ones inherited from a parent folder or space, those with `inheritedFromUrn`.
       responses:
         "200":
           description: Shares.
           content:
             { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Share" } } } }
-        "403": { description: Only the owner may list shares. }
+        "403": { description: "Only the owner may list shares." }
     post:
       operationId: shareFolder
       summary: Share a folder, and what is inside it, with a user or a team (owner, idempotent)
+      description: Sharing again with another `role` changes the role.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/ShareRequest" }
       responses:
-        "204": { description: Shared. }
-        "403": { description: Only the owner may share. }
-        "404": { description: Unknown folder. }
+        "204": { description: "Shared." }
+        "400": { description: "`owner` is only for a user." }
+        "403": { description: "Only the owner may share." }
+        "404": { description: "Unknown folder." }
     delete:
       operationId: unshareFolder
       summary: Stop sharing a folder with a user or a team (owner, idempotent)
+      description: "Takes effect at once: cards in other apps stop resolving for that person."
       parameters:
         - { name: userId, in: query, schema: { type: string } }
         - { name: teamId, in: query, schema: { type: string } }
       responses:
-        "204": { description: Not shared any more. }
-        "400": { description: Exactly one of `userId` and `teamId` is required. }
-        "403": { description: Only the owner may unshare. }
+        "204": { description: "Not shared any more." }
+        "400": { description: "Exactly one of `userId` and `teamId` is required." }
+        "403": { description: "Only the owner may unshare." }
+  /api/folders/{id}/links:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listFolderLinks
+      summary: The external links of a folder (owner)
+      responses:
+        "200":
+          description: Links, newest first.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Link" } } } }
+        "403": { description: "Only the owner may list links." }
+    post:
+      operationId: createFolderLink
+      summary: Make an external link to a folder (owner)
+      description: A read-only link to the folder and what is inside. Emits `app.tunako.drive.link.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewLink" }
+      responses:
+        "201":
+          description: The link.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Link" } } }
+        "400": { description: "`expiresAt` is past the maximum the settings allow." }
+        "403": { description: "Only the owner may; or external links are forbidden by the settings." }
   /api/files:
     get:
       operationId: listFiles
@@ -160,12 +306,13 @@ paths:
             name: folderId,
             in: query,
             schema: { type: string },
-            description: "Only the files directly in this folder; `root` for the root.",
+            description: Only the files directly in this folder.,
           }
-        - { name: q, in: query, schema: { type: string }, description: Match on the name. }
+        - { name: q, in: query, schema: { type: string }, description: "Match on the name." }
+        - { name: tag, in: query, schema: { type: string }, description: "Only files with this tag." }
       responses:
         "200":
-          description: Files, newest first.
+          description: Files, newest first. Trashed ones are left out.
           content:
             { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/File" } } } }
     post:
@@ -180,21 +327,25 @@ paths:
               required: [name, content]
               properties:
                 name: { type: string, minLength: 1 }
-                content: { type: string, description: Text content. }
+                content: { type: string, description: "Text content." }
                 mimeType: { type: string, default: text/plain }
-                folderId: { type: string }
+                folderId: { type: string, description: "Default the caller's personal space." }
       responses:
         "201":
           {
             description: The created file (version 1).,
             content: { application/json: { schema: { $ref: "#/components/schemas/File" } } },
           }
-        "403": { description: The user may not view the folder. }
+        "403": { description: "The user may not edit the folder." }
+        "415": { description: "The extension is forbidden by the settings." }
+        "507": { description: "A quota is reached." }
   /api/files/upload:
     post:
       operationId: uploadFile
-      summary: Upload a file of any type (multipart)
-      description: Emits `app.tunako.drive.file.created`. The name defaults to the uploaded file name.
+      summary: Upload a file of up to 100 MB (multipart)
+      description: |
+        Emits `app.tunako.drive.file.created`. The name defaults to the uploaded file name, the folder to
+        the caller's personal space. A bigger file goes through `/api/uploads`.
       requestBody:
         required: true
         content:
@@ -210,8 +361,88 @@ paths:
         "201":
           description: The created file (version 1).
           content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
-        "403": { description: The user may not view the folder. }
-        "413": { description: The file is too large. }
+        "403": { description: "The user may not edit the folder." }
+        "413": { description: "Over 100 MB (use a resumable upload), or over the size limit." }
+        "415": { description: "The extension is forbidden by the settings." }
+        "507": { description: "A quota is reached." }
+  /api/uploads:
+    post:
+      operationId: startUpload
+      summary: Start a resumable upload (new file, or a new version when `fileId` is given)
+      description: |
+        For files of any size up to the limit. The answer gives the `chunkSize`; the client cuts the file
+        in chunks of that size (the last one shorter) and sends them in order with
+        `PUT /api/uploads/{id}/chunks/{index}`. If the connection drops it asks `GET /api/uploads/{id}`
+        and goes on from `nextChunk`. An upload nobody touches for seven days is dropped.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewUpload" }
+      responses:
+        "201":
+          description: The upload.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Upload" } } }
+        "403": { description: "The user may not edit the folder or the file." }
+        "413": { description: "`size` is over `maxFileSizeBytes`." }
+        "415": { description: "The extension is forbidden by the settings." }
+        "507": { description: "A quota is reached." }
+  /api/uploads/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getUpload
+      summary: Where a resumable upload stands
+      responses:
+        "200":
+          description: The upload, with `nextChunk` and `received`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Upload" } } }
+        "404": { description: "Unknown or expired upload (only its starter sees it)." }
+    delete:
+      operationId: abortUpload
+      summary: Abandon a resumable upload
+      responses:
+        "204": { description: "Dropped, the chunks are freed." }
+        "404": { description: "Unknown upload." }
+  /api/uploads/{id}/chunks/{index}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: index, in: path, required: true, schema: { type: integer, minimum: 0 } }
+    put:
+      operationId: uploadChunk
+      summary: Send one chunk
+      description: |
+        The raw bytes. Chunks are sent in order: `index` must be `nextChunk`. Sending a chunk that was
+        already received changes nothing and answers 200, so a retry after a cut is safe. Every chunk is
+        `chunkSize` bytes except the last.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: { schema: { type: string, format: binary } }
+      responses:
+        "200":
+          description: The upload after this chunk.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Upload" } } }
+        "400": { description: "The chunk has the wrong size." }
+        "404": { description: "Unknown upload." }
+        "409":
+          { description: "A chunk is missing before this one: the body is the upload, read `nextChunk`." }
+  /api/uploads/{id}/complete:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: completeUpload
+      summary: Finish a resumable upload
+      description: |
+        Checks that all the bytes arrived, makes the file (or its new version) and emits
+        `app.tunako.drive.file.created` or `.file.version.added`. Idempotent: a second call returns the
+        same file.
+      responses:
+        "200":
+          description: The file.
+          content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
+        "404": { description: "Unknown upload." }
+        "409": { description: "Bytes are still missing." }
   /api/files/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -224,11 +455,11 @@ paths:
             description: File metadata.,
             content: { application/json: { schema: { $ref: "#/components/schemas/File" } } },
           }
-        "403": { description: The user may not view the file. }
-        "404": { description: Unknown file. }
+        "403": { description: "The user may not view the file." }
+        "404": { description: "Unknown file." }
     patch:
       operationId: renameFile
-      summary: Rename a file (owner)
+      summary: Rename a file (editor)
       description: Emits `app.tunako.drive.file.updated` with the unchanged `version`.
       requestBody:
         required: true
@@ -242,15 +473,52 @@ paths:
         "200":
           description: The file.
           content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
-        "403": { description: Only the owner may rename. }
-        "404": { description: Unknown file. }
+        "403": { description: "Only an editor may rename." }
+        "404": { description: "Unknown file." }
     delete:
       operationId: deleteFile
-      summary: Delete a file and all its versions (owner)
+      summary: Move a file to the trash (owner)
+      description: Emits `app.tunako.drive.file.trashed`. Its links stop working until it is restored.
       responses:
-        "204": { description: Deleted. }
-        "403": { description: Only the owner may delete. }
-        "404": { description: Unknown file. }
+        "204": { description: "In the trash." }
+        "403": { description: "Only the owner may delete." }
+        "404": { description: "Unknown file." }
+  /api/files/{id}/restore:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: restoreFile
+      summary: Take a file out of the trash (owner, admin; idempotent)
+      description: Back to its folder; when that is gone, into the owner's personal space. Emits `app.tunako.drive.file.restored`.
+      responses:
+        "200":
+          description: The file.
+          content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
+        "403": { description: "Only the owner or an admin may restore." }
+        "404": { description: "Unknown file, or removed for good." }
+  /api/files/{id}/copy:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: copyFile
+      summary: Copy a file, latest version only (viewer of the file, editor of the target folder)
+      description: The copy is owned by the caller. Emits `app.tunako.drive.file.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [folderId]
+              properties:
+                folderId: { type: string }
+                name: { type: string, description: "Default the original name." }
+      responses:
+        "201":
+          description: The copy.
+          content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
+        "403": { description: "Not allowed." }
+        "507": { description: "A quota is reached." }
   /api/files/{id}/content:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -258,9 +526,9 @@ paths:
       operationId: getFileContent
       summary: Content of the latest version of a text file (the proof-of-concept call)
       responses:
-        "200": { description: The raw content., content: { text/plain: { schema: { type: string } } } }
-        "403": { description: The user may not view the file. }
-        "404": { description: Unknown file. }
+        "200": { description: "The raw content.", content: { text/plain: { schema: { type: string } } } }
+        "403": { description: "The user may not view the file." }
+        "404": { description: "Unknown file." }
   /api/files/{id}/download:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -271,8 +539,8 @@ paths:
         "200":
           description: The bytes, with a `Content-Disposition` attachment header.
           content: { application/octet-stream: { schema: { type: string, format: binary } } }
-        "403": { description: The user may not view the file. }
-        "404": { description: Unknown file. }
+        "403": { description: "The user may not view the file." }
+        "404": { description: "Unknown file." }
   /api/files/{id}/versions:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -287,12 +555,14 @@ paths:
               application/json:
                 { schema: { type: array, items: { $ref: "#/components/schemas/FileVersion" } } },
             }
-        "403": { description: The user may not view the file. }
-        "404": { description: Unknown file. }
+        "403": { description: "The user may not view the file." }
+        "404": { description: "Unknown file." }
     post:
       operationId: uploadFileVersion
-      summary: Upload a new version (owner)
-      description: Emits `app.tunako.drive.file.updated` with the new `version`.
+      summary: Upload a new version of up to 100 MB (editor)
+      description: |
+        Emits `app.tunako.drive.file.version.added`. Versions over the retention are removed. A bigger
+        version goes through `/api/uploads` with `fileId`.
       requestBody:
         required: true
         content:
@@ -305,8 +575,31 @@ paths:
         "201":
           description: The file, `version` incremented.
           content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
-        "403": { description: Only the owner may upload a version. }
-        "404": { description: Unknown file. }
+        "403": { description: "Only an editor may upload a version." }
+        "404": { description: "Unknown file." }
+        "413": { description: "Over 100 MB (use a resumable upload), or over the size limit." }
+        "507": { description: "A quota is reached." }
+  /api/files/{id}/versions/{version}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    patch:
+      operationId: labelFileVersion
+      summary: Give a version a name (editor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label]
+              properties: { label: { type: [string, "null"], description: "Null removes the name." } }
+      responses:
+        "200":
+          description: The version.
+          content: { application/json: { schema: { $ref: "#/components/schemas/FileVersion" } } }
+        "403": { description: "Only an editor." }
+        "404": { description: "Unknown file or version." }
   /api/files/{id}/versions/{version}/download:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -318,8 +611,22 @@ paths:
         "200":
           description: The bytes.
           content: { application/octet-stream: { schema: { type: string, format: binary } } }
-        "403": { description: The user may not view the file. }
-        "404": { description: Unknown file or version. }
+        "403": { description: "The user may not view the file." }
+        "404": { description: "Unknown file or version." }
+  /api/files/{id}/versions/{version}/restore:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    post:
+      operationId: restoreFileVersion
+      summary: Make an old version the latest one (editor)
+      description: Adds a new version with the old bytes, nothing is lost. Emits `app.tunako.drive.file.version.added`.
+      responses:
+        "200":
+          description: The file, `version` incremented.
+          content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
+        "403": { description: "Only an editor." }
+        "404": { description: "Unknown file or version." }
   /api/files/{id}/move:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -334,39 +641,40 @@ paths:
             schema:
               type: object
               required: [folderId]
-              properties:
-                { folderId: { type: [string, "null"], description: Target folder; null for the root. } }
+              properties: { folderId: { type: string, description: "Target folder or space." } }
       responses:
         "200":
           description: The file.
           content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
-        "403": { description: "Only the owner may move, or the user may not view the target folder." }
-        "404": { description: Unknown file or folder. }
+        "403": { description: "Only the owner may move, or the user may not edit the target folder." }
+        "404": { description: "Unknown file or folder." }
   /api/files/{id}/shares:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     get:
       operationId: listFileShares
-      summary: Who a file is shared with directly (owner)
+      summary: Who a file is shared with (owner)
+      description: Direct shares and the ones inherited from its folders, those with `inheritedFromUrn`.
       responses:
         "200":
           description: Shares.
           content:
             { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Share" } } } }
-        "403": { description: Only the owner may list shares. }
+        "403": { description: "Only the owner may list shares." }
     post:
       operationId: shareFile
       summary: Share a file with a user or a team (owner, idempotent)
-      description: A user share emits `app.tunako.drive.file.shared`.
+      description: A user share emits `app.tunako.drive.file.shared`. Sharing again with another `role` changes the role.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/ShareRequest" }
       responses:
-        "204": { description: Shared. }
-        "403": { description: Only the owner may share. }
-        "404": { description: Unknown file. }
+        "204": { description: "Shared." }
+        "400": { description: "`owner` is only for a user." }
+        "403": { description: "Only the owner may share." }
+        "404": { description: "Unknown file." }
     delete:
       operationId: unshareFile
       summary: Stop sharing a file with a user or a team (owner, idempotent)
@@ -374,9 +682,718 @@ paths:
         - { name: userId, in: query, schema: { type: string } }
         - { name: teamId, in: query, schema: { type: string } }
       responses:
-        "204": { description: Not shared any more. }
-        "400": { description: Exactly one of `userId` and `teamId` is required. }
-        "403": { description: Only the owner may unshare. }
+        "204": { description: "Not shared any more." }
+        "400": { description: "Exactly one of `userId` and `teamId` is required." }
+        "403": { description: "Only the owner may unshare." }
+  /api/files/{id}/links:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listFileLinks
+      summary: The external links of a file (owner)
+      responses:
+        "200":
+          description: Links, newest first.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Link" } } } }
+        "403": { description: "Only the owner may list links." }
+    post:
+      operationId: createFileLink
+      summary: Make an external link to a file (owner)
+      description: Emits `app.tunako.drive.link.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewLink" }
+      responses:
+        "201":
+          description: The link.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Link" } } }
+        "400": { description: "`expiresAt` is past the maximum the settings allow." }
+        "403": { description: "Only the owner may; or external links are forbidden by the settings." }
+  /api/files/{id}/activity:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listFileActivity
+      summary: What happened to a file
+      description: Creation, versions, renames, moves, shares, links and their openings, downloads, trash and restore.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Entries, latest first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ActivityPage" } } }
+        "403": { description: "The user may not view the file." }
+        "404": { description: "Unknown file." }
+  /api/links/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateLink
+      summary: Change an external link (owner of the target)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expiresAt: { type: [string, "null"], format: date-time }
+                password: { type: [string, "null"], description: "A new password; null removes it." }
+                allowDownload: { type: boolean }
+      responses:
+        "200":
+          description: The link.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Link" } } }
+        "400": { description: "`expiresAt` is past the maximum the settings allow." }
+        "403": { description: "Only the owner of the target." }
+        "404": { description: "Unknown link." }
+    delete:
+      operationId: revokeLink
+      summary: Revoke an external link at once (owner of the target, idempotent)
+      responses:
+        "204": { description: "Revoked." }
+        "403": { description: "Only the owner of the target." }
+  /api/public/links/{token}:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+      - name: X-Link-Password
+        in: header
+        schema: { type: string }
+        description: The link's password, when it has one.
+    get:
+      operationId: openPublicLink
+      summary: What an external link points at (no account)
+      description: |
+        Read only, no bearer token. For a folder link, `folderId` browses a sub-folder of the shared
+        folder. Opening is written to the file's activity (`link-opened`). Wrong or missing password:
+        401 with no detail about the target.
+      security: []
+      parameters:
+        - {
+            name: folderId,
+            in: query,
+            schema: { type: string },
+            description: A folder inside the shared folder.,
+          }
+      responses:
+        "200":
+          description: The target.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PublicLink" } } }
+        "401":
+          description: A password is needed or wrong.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { passwordRequired: { const: true } }
+        "404": { description: "Unknown link." }
+        "410": { description: "Expired, revoked, trashed, or external links are forbidden now." }
+  /api/public/links/{token}/download:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+      - name: X-Link-Password
+        in: header
+        schema: { type: string }
+    get:
+      operationId: downloadPublicLink
+      summary: Download through an external link (no account)
+      security: []
+      parameters:
+        - {
+            name: fileId,
+            in: query,
+            schema: { type: string },
+            description: "For a folder link, the file inside it.",
+          }
+      responses:
+        "200":
+          description: The bytes.
+          content: { application/octet-stream: { schema: { type: string, format: binary } } }
+        "401": { description: "A password is needed or wrong." }
+        "403": { description: "The link does not allow downloading." }
+        "404": { description: "Unknown link or file." }
+        "410": { description: "Expired, revoked, trashed, or external links are forbidden now." }
+  /api/favorites:
+    get:
+      operationId: listFavorites
+      summary: My favourite files and folders
+      responses:
+        "200":
+          {
+            description: "Items, latest first.",
+            content:
+              { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Item" } } } },
+          }
+  /api/favorites/{id}:
+    parameters:
+      - {
+          name: id,
+          in: path,
+          required: true,
+          schema: { type: string },
+          description: "The id of a file or a folder the user may view.",
+        }
+    put:
+      operationId: addFavorite
+      summary: Pin a file or a folder (idempotent)
+      responses:
+        "204": { description: "Pinned." }
+        "403": { description: "The user may not view it." }
+        "404": { description: "Unknown item." }
+    delete:
+      operationId: removeFavorite
+      summary: Unpin (idempotent)
+      responses:
+        "204": { description: "Not a favourite." }
+  /api/recents:
+    get:
+      operationId: listRecents
+      summary: Files the user opened, edited or uploaded lately
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          {
+            description: "Files, latest first, only those still viewable.",
+            content:
+              { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/File" } } } },
+          }
+  /api/tags:
+    get:
+      operationId: listTags
+      summary: The tags in use, with how many items carry each
+      responses:
+        "200":
+          {
+            description: "Tags, by name.",
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: array,
+                        items:
+                          {
+                            type: object,
+                            required: [tag, count],
+                            properties: { tag: { type: string }, count: { type: integer } },
+                          },
+                      },
+                  },
+              },
+          }
+  /api/files/{id}/tags:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setFileTags
+      summary: Replace the tags of a file (editor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TagList" }
+      responses:
+        "200":
+          {
+            description: "The file.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/File" } } },
+          }
+        "403": { description: "Only an editor." }
+        "404": { description: "Unknown file." }
+  /api/folders/{id}/tags:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setFolderTags
+      summary: Replace the tags of a folder (editor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TagList" }
+      responses:
+        "200":
+          {
+            description: "The folder.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Folder" } } },
+          }
+        "403": { description: "Only an editor." }
+        "404": { description: "Unknown folder." }
+  /api/folders/{id}/archive:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: archiveFolder
+      summary: Make a folder read only, versions frozen (owner, admin; idempotent)
+      description: Emits `app.tunako.drive.folder.archived`. OCR and search go on.
+      responses:
+        "200":
+          {
+            description: "The folder.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Folder" } } },
+          }
+        "400": { description: "A space cannot be archived." }
+        "403": { description: "Only the owner or an admin." }
+  /api/folders/{id}/unarchive:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: unarchiveFolder
+      summary: Make an archived folder editable again (admin, idempotent)
+      description: Emits `app.tunako.drive.folder.unarchived`.
+      responses:
+        "200":
+          {
+            description: "The folder.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Folder" } } },
+          }
+        "403": { description: "Not an admin." }
+  /api/folders/{id}/deposit-links:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listDepositLinks
+      summary: The deposit links of a folder (owner)
+      responses:
+        "200":
+          {
+            description: "Links, newest first.",
+            content:
+              { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Link" } } } },
+          }
+        "403": { description: "Only the owner may list links." }
+    post:
+      operationId: createDepositLink
+      summary: Let an outsider add files to a folder (owner)
+      description: |
+        The visitor sees the folder's name and can add files, nothing else. What they add is owned by the
+        link's creator. Same expiry, password and external-sharing rules as other links (it may wait for
+        approval). Emits `app.tunako.drive.link.created` with `kind` deposit.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expiresAt]
+              properties:
+                expiresAt: { type: string, format: date-time, description: "A deposit link always ends." }
+                password: { type: string, minLength: 8 }
+                maxFileSizeBytes:
+                  { type: [integer, "null"], description: "Per file; null = the organization limit." }
+      responses:
+        "201":
+          {
+            description: "The link.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Link" } } },
+          }
+        "400": { description: "`expiresAt` is past the maximum." }
+        "403": { description: "Only the owner may; or external links are forbidden." }
+  /api/public/deposits/{token}:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+      - name: X-Link-Password
+        in: header
+        schema: { type: string }
+    get:
+      operationId: openPublicDeposit
+      summary: What a deposit link is for (no account)
+      security: []
+      responses:
+        "200":
+          description: The folder's name, and the limits.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [folderName, expiresAt]
+                properties:
+                  folderName: { type: string }
+                  expiresAt: { type: string, format: date-time }
+                  maxFileSizeBytes: { type: [integer, "null"] }
+        "401": { description: "A password is needed or wrong." }
+        "404": { description: "Unknown link." }
+        "410": { description: "Expired, revoked, or external links are forbidden now." }
+    post:
+      operationId: depositPublicFile
+      summary: Add a file through a deposit link (no account)
+      description: Up to 100 MB. The deposit is written to the folder's activity and scanned like any file.
+      security: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                name: { type: string }
+      responses:
+        "201":
+          {
+            description: "Received.",
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: object,
+                        required: [name, size],
+                        properties: { name: { type: string }, size: { type: integer } },
+                      },
+                  },
+              },
+          }
+        "401": { description: "A password is needed or wrong." }
+        "410": { description: "Expired, revoked, or external links are forbidden now." }
+        "413": { description: "Too large." }
+        "415": { description: "The extension is forbidden." }
+  /api/links:
+    get:
+      operationId: listLinks
+      summary: External links across Drive (admin)
+      parameters:
+        - {
+            name: status,
+            in: query,
+            schema: { enum: [active, pending-approval, rejected, revoked, expired] },
+          }
+      responses:
+        "200":
+          {
+            description: "Links, newest first.",
+            content:
+              { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Link" } } } },
+          }
+        "403": { description: "Not an admin." }
+  /api/links/{id}/approve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: approveLink
+      summary: Approve an external link that waits for it (admin, idempotent)
+      description: The link becomes active and `app.tunako.drive.link.created` is emitted now. The To do list of the admins carries the waiting links.
+      responses:
+        "200":
+          {
+            description: "The link.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Link" } } },
+          }
+        "403": { description: "Not an admin." }
+        "409": { description: "Already rejected or revoked." }
+  /api/links/{id}/reject:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: rejectLink
+      summary: Reject an external link that waits for approval (admin, idempotent)
+      responses:
+        "200":
+          {
+            description: "The link.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/Link" } } },
+          }
+        "403": { description: "Not an admin." }
+        "409": { description: "Already approved." }
+  /api/access-requests:
+    get:
+      operationId: listAccessRequests
+      summary: Access requests, the ones waiting for me or the ones I sent
+      parameters:
+        - {
+            name: scope,
+            in: query,
+            schema: { enum: [inbox, sent], default: inbox },
+            description: "`inbox` = for items I own.",
+          }
+        - { name: status, in: query, schema: { enum: [pending, approved, refused] } }
+      responses:
+        "200":
+          {
+            description: "Requests, newest first.",
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: "#/components/schemas/AccessRequest" } } },
+              },
+          }
+    post:
+      operationId: requestAccess
+      summary: Ask the owner for access to a file or a folder
+      description: |
+        For a person who followed a link and got "access denied": the answer names whom to ask. Works for
+        any existing URN of Drive, whether or not the person may see it, and never says more than that a
+        request was sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [urn]
+              properties:
+                urn: { type: string }
+                role: { enum: [reader, editor], default: reader }
+                message: { type: string }
+      responses:
+        "201":
+          {
+            description: "Sent.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/AccessRequest" } } },
+          }
+        "400": { description: "Not a Drive file or folder URN." }
+  /api/access-requests/{id}/approve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: approveAccessRequest
+      summary: Grant what was asked (an owner of the item, an admin; idempotent)
+      description: Writes the share (a user share of a file emits `app.tunako.drive.file.shared`). `role` may give less than asked.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role: { enum: [reader, editor] }
+      responses:
+        "200":
+          {
+            description: "The request.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/AccessRequest" } } },
+          }
+        "403": { description: "Not an owner of the item." }
+        "409": { description: "Already refused." }
+  /api/access-requests/{id}/refuse:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: refuseAccessRequest
+      summary: Refuse (an owner of the item, an admin; idempotent)
+      responses:
+        "200":
+          {
+            description: "The request.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/AccessRequest" } } },
+          }
+        "403": { description: "Not an owner of the item." }
+        "409": { description: "Already approved." }
+  /api/quarantine:
+    get:
+      operationId: listQuarantine
+      summary: Files blocked by the scan (admin)
+      responses:
+        "200":
+          {
+            description: "Files, newest first.",
+            content:
+              { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/File" } } } },
+          }
+        "403": { description: "Not an admin." }
+  /api/files/{id}/release:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: releaseFile
+      summary: Release a quarantined file after a manual check (admin)
+      description: Sets `scanStatus` to `clean` for good (it is not scanned again). Audited. To remove it, trash and delete it.
+      responses:
+        "200":
+          {
+            description: "The file.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/File" } } },
+          }
+        "403": { description: "Not an admin." }
+        "409": { description: "The file is not quarantined." }
+  /api/backups:
+    get:
+      operationId: listBackups
+      summary: The restore points Drive has (admin)
+      responses:
+        "200":
+          {
+            description: "Backups, newest first.",
+            content:
+              {
+                application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Backup" } } },
+              },
+          }
+        "403": { description: "Not an admin." }
+  /api/backups/{id}/restore:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: restoreFromBackup
+      summary: Emergency restore of files or folders from a backup (admin)
+      description: |
+        Puts the items back as they were in that backup, with their original owner and rights, under the
+        `targetFolderId` when it is given (a restore folder is made when it is not). Nothing existing is
+        overwritten. Audited. Runs in the background; follow it with `GET /api/restore-jobs/{id}`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [itemIds]
+              properties:
+                itemIds:
+                  {
+                    type: array,
+                    items: { type: string },
+                    minItems: 1,
+                    description: "Ids of files or folders as they were.",
+                  }
+                targetFolderId: { type: string }
+      responses:
+        "202":
+          {
+            description: "Started.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/RestoreJob" } } },
+          }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown backup." }
+  /api/restore-jobs/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getRestoreJob
+      summary: Where an emergency restore stands (admin)
+      responses:
+        "200":
+          {
+            description: "The job.",
+            content: { application/json: { schema: { $ref: "#/components/schemas/RestoreJob" } } },
+          }
+        "403": { description: "Not an admin." }
+        "404": { description: "Unknown job." }
+  /api/trash:
+    get:
+      operationId: listTrash
+      summary: The trash
+      parameters:
+        - name: scope
+          in: query
+          schema: { enum: [mine, all], default: mine }
+          description: "`all` is the admin's."
+      responses:
+        "200":
+          description: Trashed files and folders (only the top of a trashed folder), latest first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/TrashItem" } } },
+            }
+        "403": { description: "`all` without the admin role." }
+    delete:
+      operationId: emptyTrash
+      summary: Delete for good everything of mine in the trash
+      description: Emits `.deleted` for each file and folder.
+      responses:
+        "204": { description: "Emptied." }
+  /api/trash/{id}:
+    parameters:
+      - {
+          name: id,
+          in: path,
+          required: true,
+          schema: { type: string },
+          description: The id of the trashed file or folder.,
+        }
+    delete:
+      operationId: purgeTrashItem
+      summary: Delete one trashed item for good (owner, admin)
+      description: Emits `.deleted` for the item and what is inside it. Cannot be undone.
+      responses:
+        "204": { description: "Gone." }
+        "403": { description: "Only the owner or an admin." }
+        "404": { description: "Not in the trash." }
+  /api/search:
+    get:
+      operationId: searchFiles
+      summary: Search the files the user may view
+      description: |
+        By name, type, owner, date and content. Content means the text of text files and the text OCR read
+        from scans and images. Rights are checked on every hit; trashed files are left out.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - {
+            name: folderId,
+            in: query,
+            schema: { type: string },
+            description: Only inside this folder or space.,
+          }
+        - { name: ownerId, in: query, schema: { type: string } }
+        - { name: tag, in: query, schema: { type: string } }
+        - {
+            name: mimeType,
+            in: query,
+            schema: { type: string },
+            description: "A type or a prefix such as `image/`.",
+          }
+        - {
+            name: from,
+            in: query,
+            schema: { type: string, format: date-time },
+            description: "Modified from.",
+          }
+        - { name: to, in: query, schema: { type: string, format: date-time }, description: "Modified until." }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: Hits, best first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/SearchHit" } } },
+            }
+  /api/settings:
+    get:
+      operationId: getSettings
+      summary: The Drive settings (limits are visible to every member, the rest to admins)
+      responses:
+        "200":
+          description: The settings.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Settings" } } }
+    put:
+      operationId: setSettings
+      summary: Change the Drive settings (admin)
+      description: |
+        Quotas are optional and none by default. A lower retention takes effect at the next pruning, a
+        lower size limit only for new uploads. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Settings" }
+      responses:
+        "200":
+          description: The saved settings.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Settings" } } }
+        "400": { description: "Invalid values." }
+        "403": { description: "Not an admin." }
+  /api/usage:
+    get:
+      operationId: getUsage
+      summary: The space used
+      parameters:
+        - name: scope
+          in: query
+          schema: { enum: [mine, all], default: mine }
+          description: "`all` is the admin's: every user and team."
+      responses:
+        "200":
+          description: Usage. With a quota set, the caller is warned at `quotaAlertPercent`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Usage" } } }
+        "403": { description: "`all` without the admin role." }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -391,9 +1408,25 @@ components:
         id: { type: string }
         urn: { type: string, examples: ["urn:tunako:acme:drive:folder:7a1b..."] }
         name: { type: string }
-        parentId: { type: [string, "null"] }
-        ownerId: { type: string }
+        parentId: { type: [string, "null"], description: "Null for a space and only for a space." }
+        spaceKind: { enum: [personal, team, company, hr, null], description: "Set on a space only." }
+        teamId: { type: [string, "null"], description: "The ID group of a team space." }
+        archived: { type: boolean, default: false, description: "Read only, versions frozen." }
+        externalSharing:
+          {
+            enum: [inherit, allowed, forbidden, approval],
+            default: inherit,
+            description: "This folder's own rule for external links.",
+          }
+        tags: { type: array, items: { type: string } }
+        favorite: { type: boolean, description: "In the caller's favourites." }
+        ownerId:
+          {
+            type: [string, "null"],
+            description: "Null for a team or company space (nobody owns it, the admins manage it).",
+          }
         createdAt: { type: string, format: date-time }
+        trashedAt: { type: [string, "null"], format: date-time }
     FolderNode:
       type: object
       required: [folder, children]
@@ -410,38 +1443,326 @@ components:
         name: { type: string }
         ownerId: { type: string }
         mimeType: { type: string }
-        size: { type: integer, minimum: 0, description: Bytes of the latest version. }
-        folderId: { type: [string, "null"] }
-        version: { type: integer, minimum: 1, description: The latest version number. }
+        size: { type: integer, minimum: 0, description: "Bytes of the latest version." }
+        folderId: { type: string }
+        version: { type: integer, minimum: 1, description: "The latest version number." }
+        ocrStatus:
+          {
+            enum: [none, pending, done, failed],
+            description: "none = nothing to read; pending, done or failed for scans and images.",
+          }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        trashedAt: { type: [string, "null"], format: date-time }
+        scanStatus:
+          {
+            enum: [skipped, pending, clean, infected, failed],
+            description: "skipped when the antivirus is off. An infected file is quarantined: it cannot be downloaded or shared.",
+          }
+        tags: { type: array, items: { type: string } }
+        favorite: { type: boolean, description: "In the caller's favourites." }
+    Item:
+      type: object
+      required: [kind]
+      description: A file or a folder, in lists that mix both.
+      properties:
+        kind: { enum: [file, folder] }
+        file: { $ref: "#/components/schemas/File" }
+        folder: { $ref: "#/components/schemas/Folder" }
     FileVersion:
       type: object
       required: [version, size, createdAt, createdBy]
       properties:
         version: { type: integer, minimum: 1 }
         size: { type: integer, minimum: 0 }
+        label: { type: [string, "null"], description: "A name given by an editor." }
         createdAt: { type: string, format: date-time }
         createdBy: { type: string }
+    NewUpload:
+      type: object
+      required: [name, size, mimeType]
+      properties:
+        name: { type: string, minLength: 1 }
+        size: { type: integer, minimum: 0, description: "Total bytes." }
+        mimeType: { type: string }
+        folderId:
+          {
+            type: string,
+            description: Where the new file goes. Default the personal space. Ignored with `fileId`.,
+          }
+        fileId: { type: string, description: "Add a new version to this file instead of creating one." }
+    Upload:
+      type: object
+      required: [id, name, size, chunkSize, received, nextChunk, expiresAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        size: { type: integer, minimum: 0 }
+        chunkSize: { type: integer, minimum: 1, description: "Bytes per chunk, except the last." }
+        received: { type: integer, minimum: 0, description: "Bytes stored so far." }
+        nextChunk: { type: integer, minimum: 0, description: "The index to send next." }
+        expiresAt: { type: string, format: date-time }
     ShareRequest:
       type: object
-      description: Exactly one of `userId` and `teamId`.
+      description: Exactly one of `userId` and `teamId`, and a `role` (reader by default).
       oneOf:
-        - {
-            type: object,
-            required: [userId],
-            properties: { userId: { type: string } },
-            additionalProperties: false,
-          }
-        - {
-            type: object,
-            required: [teamId],
-            properties: { teamId: { type: string } },
-            additionalProperties: false,
-          }
+        - type: object
+          required: [userId]
+          properties:
+            userId: { type: string }
+            role: { enum: [reader, editor, owner], default: reader }
+          additionalProperties: false
+        - type: object
+          required: [teamId]
+          properties:
+            teamId: { type: string }
+            role: { enum: [reader, editor], default: reader }
+          additionalProperties: false
     Share:
       type: object
-      required: [kind, id]
+      required: [kind, id, role]
       properties:
         kind: { enum: [user, team] }
         id: { type: string }
+        role: { enum: [reader, editor, owner] }
+        inheritedFromUrn:
+          {
+            type: [string, "null"],
+            description: "The folder or space it comes from. Null for a direct share.",
+          }
+    NewLink:
+      type: object
+      properties:
+        expiresAt:
+          {
+            type: [string, "null"],
+            format: date-time,
+            description: "Null = no expiry, unless the settings cap it.",
+          }
+        password: { type: string, minLength: 8 }
+        allowDownload: { type: boolean, default: true }
+    Link:
+      type: object
+      required:
+        [
+          id,
+          url,
+          targetUrn,
+          kind,
+          expiresAt,
+          passwordProtected,
+          allowDownload,
+          createdBy,
+          createdAt,
+          openCount,
+        ]
+      properties:
+        id: { type: string }
+        url: { type: string, description: "The address to give out." }
+        targetUrn: { type: string }
+        kind: { enum: [file, folder, deposit] }
+        status: { enum: [active, pending-approval, rejected, revoked, expired], default: active }
+        expiresAt: { type: [string, "null"], format: date-time }
+        passwordProtected: { type: boolean }
+        allowDownload: { type: boolean }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        revokedAt: { type: [string, "null"], format: date-time }
+        openCount: { type: integer, minimum: 0 }
+        lastOpenedAt: { type: [string, "null"], format: date-time }
+    PublicLink:
+      type: object
+      required: [kind, name, allowDownload, expiresAt]
+      properties:
+        kind: { enum: [file, folder] }
+        name: { type: string }
+        mimeType: { type: string, description: "For a file." }
+        size: { type: integer, description: "For a file." }
+        allowDownload: { type: boolean }
+        expiresAt: { type: [string, "null"], format: date-time }
+        items:
+          type: array
+          description: For a folder, what is inside it.
+          items:
+            type: object
+            required: [id, kind, name]
+            properties:
+              id: { type: string }
+              kind: { enum: [file, folder] }
+              name: { type: string }
+              size: { type: integer }
+              mimeType: { type: string }
+    ActivityPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, at, actorId, action]
+            properties:
+              id: { type: string }
+              at: { type: string, format: date-time }
+              actorId: { type: [string, "null"], description: "Null when somebody used an external link." }
+              action:
+                {
+                  enum:
+                    [
+                      created,
+                      renamed,
+                      moved,
+                      copied,
+                      version-added,
+                      version-restored,
+                      shared,
+                      unshared,
+                      link-created,
+                      link-updated,
+                      link-revoked,
+                      link-opened,
+                      downloaded,
+                      trashed,
+                      restored,
+                    ],
+                }
+              detail: { type: object, additionalProperties: true }
+        nextCursor: { type: [string, "null"] }
+    TagList:
+      type: object
+      required: [tags]
+      properties:
+        tags: { type: array, items: { type: string, minLength: 1 }, maxItems: 20 }
+    AccessRequest:
+      type: object
+      required: [id, targetUrn, requesterId, role, status, createdAt]
+      properties:
+        id: { type: string }
+        targetUrn: { type: string }
+        targetName:
+          { type: [string, "null"], description: "Only for the owners and admins who see the request." }
+        requesterId: { type: string }
+        role: { enum: [reader, editor] }
+        message: { type: [string, "null"] }
+        status: { enum: [pending, approved, refused] }
+        decidedBy: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+    Backup:
+      type: object
+      required: [id, at, sizeBytes, status]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        sizeBytes: { type: integer }
+        status: { enum: [ok, failed] }
+    RestoreJob:
+      type: object
+      required: [id, status, backupId]
+      properties:
+        id: { type: string }
+        backupId: { type: string }
+        status: { enum: [running, done, failed] }
+        restoredFolderId: { type: [string, "null"], description: "Where the items were put." }
+        message: { type: [string, "null"] }
+    TrashItem:
+      type: object
+      required: [id, kind, urn, name, ownerId, trashedAt, purgeAt]
+      properties:
+        id: { type: string }
+        kind: { enum: [file, folder] }
+        urn: { type: string }
+        name: { type: string }
+        ownerId: { type: string }
+        trashedAt: { type: string, format: date-time }
+        trashedBy: { type: string }
+        purgeAt: { type: string, format: date-time, description: "When Drive deletes it for good." }
+        parentId: { type: [string, "null"], description: "Where it was." }
+    SearchHit:
+      type: object
+      required: [file, matches]
+      properties:
+        file: { $ref: "#/components/schemas/File" }
+        matches:
+          type: array
+          items:
+            type: object
+            required: [in, snippet]
+            properties:
+              in: { enum: [name, content, ocr] }
+              snippet: { type: string, description: "The text around the match." }
+    Settings:
+      type: object
+      required:
+        [maxFileSizeBytes, versionsMax, versionsKeepDays, trashKeepDays, quotaAlertPercent, externalSharing]
+      properties:
+        maxFileSizeBytes: { type: integer, minimum: 1, default: 536870912000, description: "500 GB." }
+        versionsMax: { type: integer, minimum: 1, default: 100 }
+        versionsKeepDays: { type: integer, minimum: 1, default: 30 }
+        trashKeepDays: { type: integer, minimum: 1, default: 30 }
+        quotaPerUserBytes: { type: [integer, "null"], default: null, description: "Null = no quota." }
+        quotaPerTeamBytes: { type: [integer, "null"], default: null, description: "Null = no quota." }
+        quotaAlertPercent:
+          {
+            type: integer,
+            minimum: 1,
+            maximum: 100,
+            default: 90,
+            description: The admins are warned (their To do list) when a quota is this full.,
+          }
+        externalSharing:
+          {
+            enum: [allowed, approval, forbidden],
+            default: allowed,
+            description: "approval = a new external link waits for an admin.",
+          }
+        forbiddenExtensions:
+          {
+            type: array,
+            items: { type: string, examples: [exe] },
+            default: [],
+            description: "Lower case, no dot. A file with one is refused with 415.",
+          }
+        antivirusEnabled: { type: boolean, default: true }
+        welcomeTemplateFolderId:
+          {
+            type: [string, "null"],
+            default: null,
+            description: "The folder copied as the welcome folder of each arrival. Null = an empty one.",
+          }
+        externalLinkMaxDays:
+          {
+            type: [integer, "null"],
+            default: null,
+            description: Longest life of an external link. Null = no cap.,
+          }
+    Usage:
+      type: object
+      properties:
+        user:
+          type: object
+          description: The caller (`scope=mine`).
+          required: [usedBytes, quotaBytes]
+          properties:
+            usedBytes: { type: integer }
+            quotaBytes: { type: [integer, "null"] }
+        teams:
+          type: array
+          description: The caller's teams (`scope=mine`), or every team (`scope=all`).
+          items: { $ref: "#/components/schemas/UsageLine" }
+        users:
+          type: array
+          description: Every user (`scope=all`), heaviest first.
+          items: { $ref: "#/components/schemas/UsageLine" }
+    UsageLine:
+      type: object
+      required: [id, usedBytes, quotaBytes]
+      properties:
+        id: { type: string, description: "A user id or a team id." }
+        usedBytes: { type: integer }
+        quotaBytes: { type: [integer, "null"] }
+        heaviestFolders:
+          type: array
+          description: With `scope=all` and a quota nearly reached.
+          items:
+            type: object
+            properties: { folderId: { type: string }, name: { type: string }, usedBytes: { type: integer } }

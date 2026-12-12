@@ -1,0 +1,31 @@
+{
+  "name": "tunako-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Cross-app end-to-end tests of Tunako phase 1 (ID, People, Drive, Home, hub).",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "scripts": {
+    "up": "node scripts/up.mjs",
+    "down": "node scripts/down.mjs",
+    "test": "node scripts/run.mjs",
+    "lint": "biome ci .",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "~4.10.2",
+    "@biomejs/biome": "2.6.10",
+    "@nats-io/jetstream": "^3.5.0",
+    "@nats-io/transport-node": "^3.5.0",
+    "@playwright/test": "~1.63.0",
+    "@types/node": "^22.0.0",
+    "pg": "^8.23.1",
+    "typescript": "~5.9.3"
+  },
+  "overrides": {
+    "playwright-core": "~1.63.0"
+  }
+}
