@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/expenses-report-decided.schema.json",
+  "title": "ExpensesReportDecidedData",
+  "description": "Data of app.tunako.expenses.report.approved, .refused and .changes.requested (one schema, `decision` says which): the approver decided. The subject is the report. Consumers: Chat (a message to the employee in their Tunako conversation with the amount and, for an approval, the planned reimbursement date, or the reason, O-132, EXP-30). The confirmation mail with the detail (O-136, T-073) is not an event consumer: Expenses queues it itself through Mail's transactional call, with this reason and date.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reportUrn", "title", "employeeId", "decidedBy", "decision", "total", "currency", "refs"],
+  "properties": {
+    "reportUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "employeeId": {
+      "type": "string"
+    },
+    "decidedBy": {
+      "type": "string",
+      "description": "The approver."
+    },
+    "decision": {
+      "enum": ["approved", "refused", "changes_requested"]
+    },
+    "reason": {
+      "type": ["string", "null"],
+      "description": "Mandatory for `refused` and `changes_requested`, null for an approval."
+    },
+    "total": {
+      "type": "number",
+      "minimum": 0
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$",
+      "description": "ISO 4217 code, `EUR`."
+    },
+    "reimbursementOn": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "Planned reimbursement day, set by the calendar of the settings. Null unless approved."
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

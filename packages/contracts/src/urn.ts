@@ -55,6 +55,11 @@ export const URN_TYPES = {
   people: ['employee', 'team', 'leave'],
   home: ['request'],
   vault: ['secret'],
+  // Phase 3. Sign's type is `signrequest`, not `request`: `home:request` is already a type name and the OpenFGA
+  // object of a URN is `<type>:<id>` whatever the app. Docs has no type: a document is a `drive:file`.
+  crm: ['account', 'contact', 'opportunity', 'lead'],
+  sign: ['signrequest'],
+  expenses: ['report', 'expense'],
 } as const;
 
 /**
@@ -97,6 +102,17 @@ const PRETTY_PATHS: Record<string, Array<[RegExp, string]>> = {
     [/^\/projects\/([A-Za-z0-9_-]+)\/?$/, 'project'],
   ],
   drive: [[/^\/files\/([A-Za-z0-9_-]+)\/?$/, 'file']],
+  crm: [
+    [/^\/accounts\/([A-Za-z0-9_-]+)\/?$/, 'account'],
+    [/^\/contacts\/([A-Za-z0-9_-]+)\/?$/, 'contact'],
+    [/^\/opportunities\/([A-Za-z0-9_-]+)\/?$/, 'opportunity'],
+    [/^\/leads\/([A-Za-z0-9_-]+)\/?$/, 'lead'],
+  ],
+  sign: [[/^\/requests\/([A-Za-z0-9_-]+)\/?$/, 'signrequest']],
+  expenses: [
+    [/^\/reports\/([A-Za-z0-9_-]+)\/?$/, 'report'],
+    [/^\/expenses\/([A-Za-z0-9_-]+)\/?$/, 'expense'],
+  ],
 };
 
 function originOf(url: string): string | null {

@@ -22,7 +22,7 @@ info:
 
     Each app that takes part in an arrival or a departure answers with
     `app.tunako.<app>.lifecycle.reported` (done or failed, with a reason): that is the tracking board of
-    People. Today `id`, `drive`, `chat`, `mail`, `notes` and `tasks` publish it (with `urns` for what they made:
+    People. Today `id`, `drive`, `chat`, `mail`, `notes`, `tasks`, `crm`, `docs` and `expenses` publish it (with `urns` for what they made:
     `mailbox`, `personalSpace`, `arrivalProject`).
 
     Phase 2 adds Chat, Mail, Notes and Tasks. Their URNs are `urn:tunako:<org>:chat:channel | message | conversation |
@@ -35,6 +35,17 @@ info:
     publishes a `task.assigned` for every assignment, creation included, so Chat, Mail and the hub have one
     event to read; a consumer that already reads `task.created` ignores `reason: creation`. Consumers of each
     event are named in its schema and in the `receive` operations below.
+
+    Phase 3 adds the CRM, Docs, Sign and Expenses. Their URNs are `urn:tunako:<org>:crm:account | contact | opportunity |
+    lead`, `sign:signrequest` and `expenses:report | expense`; Docs has none, a document is a `drive:file`. The
+    CRM publishes only a won or a lost opportunity (Chat announces it); a mail and a meeting reach its timeline by
+    a read through Mail's API with the caller's token, never by an event, because a mail event would copy a private
+    mailbox into the CRM. Sign's five request events (`sent`, `completed`, `refused`, `cancelled`, `expired`) are
+    what the CRM, Docs and People follow, and none carries an address, a phone number or an IP of an external signer,
+    only a name. Expenses publishes the report decisions and a receipt to take again for Chat; no event carries a
+    receipt, a card or a bank detail. Each of CRM, Docs and Expenses answers an arrival or a departure with
+    `lifecycle.reported`. The sign-in and invoicing neighbours that are not in the suite (Invoicerr) are reached by
+    outbound connectors, not by events.
     Events are validated with Ajv on publish AND on consume (an invalid one is dropped and logged).
 defaultContentType: application/json
 servers:
@@ -349,6 +360,79 @@ channels:
     address: tunako.tasks.lifecycle.reported
     messages:
       tasksLifecycleReported: { $ref: "#/components/messages/tasksLifecycleReported" }
+
+  crmOpportunityWon:
+    address: tunako.crm.opportunity.won
+    messages:
+      crmOpportunityWon: { $ref: "#/components/messages/crmOpportunityWon" }
+  crmOpportunityLost:
+    address: tunako.crm.opportunity.lost
+    messages:
+      crmOpportunityLost: { $ref: "#/components/messages/crmOpportunityLost" }
+  crmLifecycleReported:
+    address: tunako.crm.lifecycle.reported
+    messages:
+      crmLifecycleReported: { $ref: "#/components/messages/crmLifecycleReported" }
+  docsDocumentCreated:
+    address: tunako.docs.document.created
+    messages:
+      docsDocumentCreated: { $ref: "#/components/messages/docsDocumentCreated" }
+  docsCommentCreated:
+    address: tunako.docs.comment.created
+    messages:
+      docsCommentCreated: { $ref: "#/components/messages/docsCommentCreated" }
+  docsLifecycleReported:
+    address: tunako.docs.lifecycle.reported
+    messages:
+      docsLifecycleReported: { $ref: "#/components/messages/docsLifecycleReported" }
+  signRequestSent:
+    address: tunako.sign.request.sent
+    messages:
+      signRequestSent: { $ref: "#/components/messages/signRequestSent" }
+  signRequestCompleted:
+    address: tunako.sign.request.completed
+    messages:
+      signRequestCompleted: { $ref: "#/components/messages/signRequestCompleted" }
+  signRequestRefused:
+    address: tunako.sign.request.refused
+    messages:
+      signRequestRefused: { $ref: "#/components/messages/signRequestRefused" }
+  signRequestCancelled:
+    address: tunako.sign.request.cancelled
+    messages:
+      signRequestCancelled: { $ref: "#/components/messages/signRequestCancelled" }
+  signRequestExpired:
+    address: tunako.sign.request.expired
+    messages:
+      signRequestExpired: { $ref: "#/components/messages/signRequestExpired" }
+  expensesReportSubmitted:
+    address: tunako.expenses.report.submitted
+    messages:
+      expensesReportSubmitted: { $ref: "#/components/messages/expensesReportSubmitted" }
+  expensesReportApproved:
+    address: tunako.expenses.report.approved
+    messages:
+      expensesReportApproved: { $ref: "#/components/messages/expensesReportApproved" }
+  expensesReportRefused:
+    address: tunako.expenses.report.refused
+    messages:
+      expensesReportRefused: { $ref: "#/components/messages/expensesReportRefused" }
+  expensesReportChangesRequested:
+    address: tunako.expenses.report.changes.requested
+    messages:
+      expensesReportChangesRequested: { $ref: "#/components/messages/expensesReportChangesRequested" }
+  expensesReportReimbursed:
+    address: tunako.expenses.report.reimbursed
+    messages:
+      expensesReportReimbursed: { $ref: "#/components/messages/expensesReportReimbursed" }
+  expensesReceiptRequested:
+    address: tunako.expenses.receipt.requested
+    messages:
+      expensesReceiptRequested: { $ref: "#/components/messages/expensesReceiptRequested" }
+  expensesLifecycleReported:
+    address: tunako.expenses.lifecycle.reported
+    messages:
+      expensesLifecycleReported: { $ref: "#/components/messages/expensesLifecycleReported" }
 
   anyObjectDeleted:
     address: tunako.{app}.{type}.deleted
@@ -955,6 +1039,270 @@ operations:
     action: receive
     channel: { $ref: "#/channels/idUserDisabled" }
     summary: "Tasks takes the tasks off the queue and tells the project owners."
+  crmPublishesOpportunityWon:
+    action: send
+    channel: { $ref: "#/channels/crmOpportunityWon" }
+    summary: "Crm publishes a won opportunity with its amount and reason (outbox)."
+  chatConsumesCrmOpportunityWon:
+    action: receive
+    channel: { $ref: "#/channels/crmOpportunityWon" }
+    summary: 'Chat posts the card "Opportunité gagnée" in the sales channel of the CRM settings (T-020, CRM-047).'
+  crmPublishesOpportunityLost:
+    action: send
+    channel: { $ref: "#/channels/crmOpportunityLost" }
+    summary: "Crm publishes a lost opportunity with its reason (outbox)."
+  chatConsumesCrmOpportunityLost:
+    action: receive
+    channel: { $ref: "#/channels/crmOpportunityLost" }
+    summary: 'Chat posts the card "Opportunité perdue" with the reason in the sales channel (T-121).'
+  crmPublishesLifecycleReported:
+    action: send
+    channel: { $ref: "#/channels/crmLifecycleReported" }
+    summary: "Crm publishes its part of an arrival or a departure to People (outbox) (outbox)."
+  peopleConsumesCrmLifecycleReported:
+    action: receive
+    channel: { $ref: "#/channels/crmLifecycleReported" }
+    summary: "People shows it on the tracking board."
+  docsPublishesDocumentCreated:
+    action: send
+    channel: { $ref: "#/channels/docsDocumentCreated" }
+    summary: "Docs publishes a document made blank, from a template or from a CRM opportunity (outbox)."
+  hubConsumesDocsDocumentCreated:
+    action: receive
+    channel: { $ref: "#/channels/docsDocumentCreated" }
+    summary: "Hub records the edge from the document to the opportunity it was made from (C-012)."
+  docsPublishesCommentCreated:
+    action: send
+    channel: { $ref: "#/channels/docsCommentCreated" }
+    summary: "Docs publishes a document comment with its mentions (outbox)."
+  hubConsumesDocsCommentCreated:
+    action: receive
+    channel: { $ref: "#/channels/docsCommentCreated" }
+    summary: "Hub makes an inbox item for each mentioned person who may view the file (C-003)."
+  docsPublishesLifecycleReported:
+    action: send
+    channel: { $ref: "#/channels/docsLifecycleReported" }
+    summary: "Docs publishes its part of an arrival or a departure to People (outbox) (outbox)."
+  peopleConsumesDocsLifecycleReported:
+    action: receive
+    channel: { $ref: "#/channels/docsLifecycleReported" }
+    summary: "People shows it on the tracking board."
+  signPublishesRequestSent:
+    action: send
+    channel: { $ref: "#/channels/signRequestSent" }
+    summary: "Sign publishes a request that left draft (outbox)."
+  peopleConsumesSignRequestSent:
+    action: receive
+    channel: { $ref: "#/channels/signRequestSent" }
+    summary: "People shows the contract as being signed (R-009)."
+  signPublishesRequestCompleted:
+    action: send
+    channel: { $ref: "#/channels/signRequestCompleted" }
+    summary: "Sign publishes a request signed by everybody, sealed and archived in Drive (outbox)."
+  peopleConsumesSignRequestCompleted:
+    action: receive
+    channel: { $ref: "#/channels/signRequestCompleted" }
+    summary: "People attaches the signed contract to the employee record and ticks the step (R-112)."
+  chatConsumesSignRequestCompleted:
+    action: receive
+    channel: { $ref: "#/channels/signRequestCompleted" }
+    summary: 'Chat sends the sender a card "Signé".'
+  signPublishesRequestRefused:
+    action: send
+    channel: { $ref: "#/channels/signRequestRefused" }
+    summary: "Sign publishes a refusal with its reason (outbox)."
+  peopleConsumesSignRequestRefused:
+    action: receive
+    channel: { $ref: "#/channels/signRequestRefused" }
+    summary: "People sets the contract step back to waiting."
+  chatConsumesSignRequestRefused:
+    action: receive
+    channel: { $ref: "#/channels/signRequestRefused" }
+    summary: "Chat tells the sender."
+  signPublishesRequestCancelled:
+    action: send
+    channel: { $ref: "#/channels/signRequestCancelled" }
+    summary: "Sign publishes a cancellation by the sender (outbox)."
+  peopleConsumesSignRequestCancelled:
+    action: receive
+    channel: { $ref: "#/channels/signRequestCancelled" }
+    summary: "People sets the contract step back to waiting."
+  signPublishesRequestExpired:
+    action: send
+    channel: { $ref: "#/channels/signRequestExpired" }
+    summary: "Sign publishes an expiry at the deadline (outbox)."
+  peopleConsumesSignRequestExpired:
+    action: receive
+    channel: { $ref: "#/channels/signRequestExpired" }
+    summary: "People sets the contract step back to waiting."
+  chatConsumesSignRequestExpired:
+    action: receive
+    channel: { $ref: "#/channels/signRequestExpired" }
+    summary: "Chat tells the sender (R-117)."
+  expensesPublishesReportSubmitted:
+    action: send
+    channel: { $ref: "#/channels/expensesReportSubmitted" }
+    summary: "Expenses publishes a submitted report (outbox)."
+  chatConsumesExpensesReportSubmitted:
+    action: receive
+    channel: { $ref: "#/channels/expensesReportSubmitted" }
+    summary: "Chat messages the approver with the card and the Approuver and Refuser buttons (O-133)."
+  expensesPublishesReportApproved:
+    action: send
+    channel: { $ref: "#/channels/expensesReportApproved" }
+    summary: "Expenses publishes an approval with the planned reimbursement day (outbox)."
+  chatConsumesExpensesReportApproved:
+    action: receive
+    channel: { $ref: "#/channels/expensesReportApproved" }
+    summary: "Chat messages the employee the amount and the date (O-132)."
+  expensesPublishesReportRefused:
+    action: send
+    channel: { $ref: "#/channels/expensesReportRefused" }
+    summary: "Expenses publishes a refusal with its reason (outbox)."
+  chatConsumesExpensesReportRefused:
+    action: receive
+    channel: { $ref: "#/channels/expensesReportRefused" }
+    summary: "Chat messages the employee the reason."
+  expensesPublishesReportChangesRequested:
+    action: send
+    channel: { $ref: "#/channels/expensesReportChangesRequested" }
+    summary: "Expenses publishes a request for a complement with its reason (outbox)."
+  chatConsumesExpensesReportChangesRequested:
+    action: receive
+    channel: { $ref: "#/channels/expensesReportChangesRequested" }
+    summary: "Chat messages the employee the reason and the link to the report."
+  expensesPublishesReportReimbursed:
+    action: send
+    channel: { $ref: "#/channels/expensesReportReimbursed" }
+    summary: "Expenses publishes the accountant noting the transfer (outbox)."
+  chatConsumesExpensesReportReimbursed:
+    action: receive
+    channel: { $ref: "#/channels/expensesReportReimbursed" }
+    summary: "Chat messages the employee the amount and the date (EXP-45)."
+  expensesPublishesReceiptRequested:
+    action: send
+    channel: { $ref: "#/channels/expensesReceiptRequested" }
+    summary: "Expenses publishes a receipt that is unreadable or sent back (outbox)."
+  chatConsumesExpensesReceiptRequested:
+    action: receive
+    channel: { $ref: "#/channels/expensesReceiptRequested" }
+    summary: 'Chat messages the employee with the link "Reprendre la photo" (O-157).'
+  expensesPublishesLifecycleReported:
+    action: send
+    channel: { $ref: "#/channels/expensesLifecycleReported" }
+    summary: "Expenses publishes its part of an arrival or a departure to People (outbox) (outbox)."
+  peopleConsumesExpensesLifecycleReported:
+    action: receive
+    channel: { $ref: "#/channels/expensesLifecycleReported" }
+    summary: "People shows it on the tracking board."
+  crmConsumesPeopleEmployeeJoined:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeJoined" }
+    summary: "Crm a sales profile and the role of the team."
+  crmConsumesPeopleEmployeeUpdated:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeUpdated" }
+    summary: "Crm keeps the name and the team right."
+  crmConsumesPeopleEmployeeLeft:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeLeft" }
+    summary: "Crm hands the portfolio to the successor or the manager."
+  crmConsumesIdTeamApprolesChanged:
+    action: receive
+    channel: { $ref: "#/channels/idTeamApprolesChanged" }
+    summary: "Crm applies the CRM roles of the groups."
+  crmConsumesIdUserDisabled:
+    action: receive
+    channel: { $ref: "#/channels/idUserDisabled" }
+    summary: "Crm marks the user inactive and keeps the history."
+  crmConsumesTasksTaskCompleted:
+    action: receive
+    channel: { $ref: "#/channels/tasksTaskCompleted" }
+    summary: "Crm updates the last activity of the opportunity (T-110, O-017)."
+  crmConsumesDriveFileCreated:
+    action: receive
+    channel: { $ref: "#/channels/driveFileCreated" }
+    summary: "Crm puts the file added to the account folder on the timeline (C-082)."
+  crmConsumesSignRequestSent:
+    action: receive
+    channel: { $ref: "#/channels/signRequestSent" }
+    summary: "Crm shows the signature on the timeline."
+  crmConsumesSignRequestCompleted:
+    action: receive
+    channel: { $ref: "#/channels/signRequestCompleted" }
+    summary: "Crm makes the opportunity Gagnée."
+  crmConsumesSignRequestRefused:
+    action: receive
+    channel: { $ref: "#/channels/signRequestRefused" }
+    summary: "Crm shows the refusal."
+  crmConsumesSignRequestCancelled:
+    action: receive
+    channel: { $ref: "#/channels/signRequestCancelled" }
+    summary: "Crm shows the cancellation."
+  crmConsumesSignRequestExpired:
+    action: receive
+    channel: { $ref: "#/channels/signRequestExpired" }
+    summary: "Crm shows the expiry."
+  docsConsumesSignRequestSent:
+    action: receive
+    channel: { $ref: "#/channels/signRequestSent" }
+    summary: "Docs locks the source document."
+  docsConsumesSignRequestCompleted:
+    action: receive
+    channel: { $ref: "#/channels/signRequestCompleted" }
+    summary: "Docs shows it as signed."
+  docsConsumesSignRequestRefused:
+    action: receive
+    channel: { $ref: "#/channels/signRequestRefused" }
+    summary: "Docs unlocks it."
+  docsConsumesSignRequestCancelled:
+    action: receive
+    channel: { $ref: "#/channels/signRequestCancelled" }
+    summary: "Docs unlocks it."
+  docsConsumesSignRequestExpired:
+    action: receive
+    channel: { $ref: "#/channels/signRequestExpired" }
+    summary: "Docs unlocks it."
+  docsConsumesDriveLifecycleReported:
+    action: receive
+    channel: { $ref: "#/channels/driveLifecycleReported" }
+    summary: "Docs copies the onboarding templates into the welcome folder (DOC-028)."
+  docsConsumesDriveFileTrashed:
+    action: receive
+    channel: { $ref: "#/channels/driveFileTrashed" }
+    summary: "Docs closes the sessions of the file."
+  docsConsumesIdUserDisabled:
+    action: receive
+    channel: { $ref: "#/channels/idUserDisabled" }
+    summary: "Docs revokes the WOPI tokens of the person (DOC-057)."
+  signConsumesIdUserDisabled:
+    action: receive
+    channel: { $ref: "#/channels/idUserDisabled" }
+    summary: "Sign flags the pending signer as unavailable."
+  signConsumesIdTeamApprolesChanged:
+    action: receive
+    channel: { $ref: "#/channels/idTeamApprolesChanged" }
+    summary: "Sign applies the sender and signatory roles."
+  expensesConsumesPeopleEmployeeJoined:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeJoined" }
+    summary: "Expenses creates the expense profile."
+  expensesConsumesPeopleEmployeeUpdated:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeUpdated" }
+    summary: "Expenses follows a change of manager."
+  expensesConsumesPeopleEmployeeLeft:
+    action: receive
+    channel: { $ref: "#/channels/peopleEmployeeLeft" }
+    summary: "Expenses blocks new reports and settles the pending ones."
+  expensesConsumesIdTeamApprolesChanged:
+    action: receive
+    channel: { $ref: "#/channels/idTeamApprolesChanged" }
+    summary: "Expenses applies the accountant and finance roles."
+  expensesConsumesDriveFileTextExtracted:
+    action: receive
+    channel: { $ref: "#/channels/driveFileTextExtracted" }
+    summary: "Expenses reads the receipt from the text Drive extracted."
   appsPublishDeleted:
     action: send
     channel: { $ref: "#/channels/anyObjectDeleted" }
@@ -1659,4 +2007,166 @@ components:
           - { $ref: "events/envelope.schema.json" }
           - properties:
               type: { const: app.tunako.tasks.lifecycle.reported }
+              data: { $ref: "events/lifecycle-reported.schema.json" }
+    crmOpportunityWon:
+      name: app.tunako.crm.opportunity.won
+      title: An opportunity was won
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.crm.opportunity.won }
+              data: { $ref: "events/crm-opportunity-closed.schema.json" }
+    crmOpportunityLost:
+      name: app.tunako.crm.opportunity.lost
+      title: An opportunity was lost
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.crm.opportunity.lost }
+              data: { $ref: "events/crm-opportunity-closed.schema.json" }
+    crmLifecycleReported:
+      name: app.tunako.crm.lifecycle.reported
+      title: CRM reported its part of an arrival or a departure
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.crm.lifecycle.reported }
+              data: { $ref: "events/lifecycle-reported.schema.json" }
+    docsDocumentCreated:
+      name: app.tunako.docs.document.created
+      title: A document was created in Docs
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.docs.document.created }
+              data: { $ref: "events/docs-document-created.schema.json" }
+    docsCommentCreated:
+      name: app.tunako.docs.comment.created
+      title: A comment or a mention was written in a document
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.docs.comment.created }
+              data: { $ref: "events/docs-comment-created.schema.json" }
+    docsLifecycleReported:
+      name: app.tunako.docs.lifecycle.reported
+      title: Docs reported its part of an arrival or a departure
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.docs.lifecycle.reported }
+              data: { $ref: "events/lifecycle-reported.schema.json" }
+    signRequestSent:
+      name: app.tunako.sign.request.sent
+      title: A signature request was sent
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.sign.request.sent }
+              data: { $ref: "events/sign-request-sent.schema.json" }
+    signRequestCompleted:
+      name: app.tunako.sign.request.completed
+      title: A signature request was completed
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.sign.request.completed }
+              data: { $ref: "events/sign-request-completed.schema.json" }
+    signRequestRefused:
+      name: app.tunako.sign.request.refused
+      title: A signer refused to sign
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.sign.request.refused }
+              data: { $ref: "events/sign-request-closed.schema.json" }
+    signRequestCancelled:
+      name: app.tunako.sign.request.cancelled
+      title: A signature request was cancelled
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.sign.request.cancelled }
+              data: { $ref: "events/sign-request-closed.schema.json" }
+    signRequestExpired:
+      name: app.tunako.sign.request.expired
+      title: A signature request expired
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.sign.request.expired }
+              data: { $ref: "events/sign-request-closed.schema.json" }
+    expensesReportSubmitted:
+      name: app.tunako.expenses.report.submitted
+      title: An expense report was submitted
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.expenses.report.submitted }
+              data: { $ref: "events/expenses-report-submitted.schema.json" }
+    expensesReportApproved:
+      name: app.tunako.expenses.report.approved
+      title: An expense report was approved
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.expenses.report.approved }
+              data: { $ref: "events/expenses-report-decided.schema.json" }
+    expensesReportRefused:
+      name: app.tunako.expenses.report.refused
+      title: An expense report was refused
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.expenses.report.refused }
+              data: { $ref: "events/expenses-report-decided.schema.json" }
+    expensesReportChangesRequested:
+      name: app.tunako.expenses.report.changes.requested
+      title: A complement was asked on an expense report
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.expenses.report.changes.requested }
+              data: { $ref: "events/expenses-report-decided.schema.json" }
+    expensesReportReimbursed:
+      name: app.tunako.expenses.report.reimbursed
+      title: An expense report was reimbursed
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.expenses.report.reimbursed }
+              data: { $ref: "events/expenses-report-reimbursed.schema.json" }
+    expensesReceiptRequested:
+      name: app.tunako.expenses.receipt.requested
+      title: A receipt has to be taken again
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.expenses.receipt.requested }
+              data: { $ref: "events/expenses-receipt-requested.schema.json" }
+    expensesLifecycleReported:
+      name: app.tunako.expenses.lifecycle.reported
+      title: Expenses reported its part of an arrival or a departure
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.expenses.lifecycle.reported }
               data: { $ref: "events/lifecycle-reported.schema.json" }

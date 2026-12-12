@@ -3,7 +3,10 @@ model
 type user
 # Roles other than plain membership are tuples on the organization. `admin` is written by ID when a
 # user's role changes, `hr`, `dpo` and `director` by People from its role settings. The director is who
-# People and Home notify about an immediate departure.
+# People and Home notify about an immediate departure. `crm_admin` (CRM), `accountant` and `finance`
+# (Expenses) are written by the app that owns the role when it applies the app roles an ID group gives
+# (`app.tunako.id.team.approles.changed`): the CRM administrator sees every account whatever the team, the
+# accountant checks, reimburses and closes, finance reads every expense report.
 type organization
   relations
     define member: [user]
@@ -11,6 +14,9 @@ type organization
     define hr: [user]
     define dpo: [user]
     define director: [user]
+    define crm_admin: [user]
+    define accountant: [user]
+    define finance: [user]
 # Chat. A channel is public when Chat writes the `org` tuple (every member of the organization may read it,
 # that is how the directory and the search see it) and private when there is none. `roster` is who joined or
 # was added: they may post and they get the notifications; Chat writes it on join, add, leave and removal.
@@ -73,7 +79,7 @@ type task
 type team
   relations
     define member: [user]
-# Drive. A space is a folder with no parent: personal (owner = the user), team (editor = team#member),
+# Drive. `commenter` (phase 3) reads and comments in Docs, changes nothing. A space is a folder with no parent: personal (owner = the user), team (editor = team#member),
 # company (reader = organization#member, editor = organization#admin) or hr (reader and editor =
 # organization#hr, one folder per employee below it). Anything below a space
 # inherits. External links are NOT here: a link is a random token checked by Drive itself, it grants no
@@ -84,16 +90,20 @@ type folder
     define owner: [user]
     define editor: [user, team#member, organization#member, organization#admin, organization#hr, channel#roster, space#can_edit, project#can_edit]
     define reader: [user, team#member, organization#member, organization#hr, channel#reader, space#viewer, project#viewer, mailbox#viewer]
+    define commenter: [user, team#member]
     define can_edit: owner or editor or can_edit from parent
-    define viewer: owner or editor or reader or viewer from parent
+    define can_comment: can_edit or commenter or can_comment from parent
+    define viewer: owner or editor or reader or commenter or viewer from parent
 type file
   relations
     define parent: [folder]
     define owner: [user]
     define editor: [user, team#member, organization#member, organization#admin, organization#hr, channel#roster, space#can_edit, project#can_edit]
     define reader: [user, team#member, organization#member, organization#hr, channel#reader, space#viewer, project#viewer, mailbox#viewer]
+    define commenter: [user, team#member]
     define can_edit: owner or editor or can_edit from parent
-    define viewer: owner or editor or reader or viewer from parent
+    define can_comment: can_edit or commenter or can_comment from parent
+    define viewer: owner or editor or reader or commenter or viewer from parent
 # People. `viewer` is the directory card, open to the whole organization. The sections of a record each
 # have a level in People's settings (all, manager, hr, self), and the level names the relation to check.
 # `person` is the user the record is about; they always see their own record.
@@ -178,3 +188,79 @@ type addressbook
     define reader: [user, team#member, organization#member]
     define can_edit: owner or editor
     define viewer: owner or editor or reader
+# CRM. `crmteam` is the CRM's view of an ID group (same id as the team): what its members may do on the
+# records the team owns. The CRM writes `reader` for every group that has a CRM role, `editor` for a group
+# whose role is sales, manager or admin, and `organization#member` as reader when the admin made the team's
+# records visible to everybody. A change of role is one or two tuples here, not one per record, so it
+# applies at once.
+type crmteam
+  relations
+    define reader: [team#member, organization#member]
+    define editor: [team#member]
+    define can_edit: editor
+    define viewer: can_edit or reader
+# An account is visible to the team that owns it, then to whoever it is shared with (`reader`, `editor`,
+# a user or an ID group). The `owner` is the responsible person. The CRM administrator sees all.
+type account
+  relations
+    define org: [organization]
+    define owner: [user]
+    define team: [crmteam]
+    define reader: [user, team#member]
+    define editor: [user, team#member]
+    define can_edit: owner or editor or can_edit from team or crm_admin from org
+    define viewer: can_edit or reader or viewer from team
+# A contact and an opportunity follow their account, and the team that owns them when they have no account
+# (a contact made from a lead, an opportunity not yet attached).
+type contact
+  relations
+    define org: [organization]
+    define account: [account]
+    define owner: [user]
+    define team: [crmteam]
+    define can_edit: owner or can_edit from account or can_edit from team or crm_admin from org
+    define viewer: can_edit or viewer from account or viewer from team
+type opportunity
+  relations
+    define org: [organization]
+    define account: [account]
+    define owner: [user]
+    define team: [crmteam]
+    define can_edit: owner or can_edit from account or can_edit from team or crm_admin from org
+    define viewer: can_edit or viewer from account or viewer from team
+type lead
+  relations
+    define org: [organization]
+    define owner: [user]
+    define team: [crmteam]
+    define can_edit: owner or can_edit from team or crm_admin from org
+    define viewer: can_edit or viewer from team
+# Sign. A signature request is seen by its sender, its internal signers, reviewers and copy recipients (an
+# external signer has no account: the unique link is the right) and by an admin, who reads the journal.
+# Only the sender manages it (remind, replace, cancel). Docs needs nothing beyond Drive's `file` rights.
+type signrequest
+  relations
+    define org: [organization]
+    define sender: [user]
+    define signer: [user]
+    define reviewer: [user]
+    define copy: [user]
+    define can_manage: sender
+    define viewer: sender or signer or reviewer or copy or admin from org
+# Expenses. A report is seen by the person it belongs to, by their approver (the manager of People, written
+# when the report is created and moved when the manager changes), by the accounting and by finance. Only the
+# approver approves, only the accountant marks it reimbursed. An expense that is in no report yet is private
+# to its owner.
+type report
+  relations
+    define org: [organization]
+    define owner: [user]
+    define approver: [user]
+    define can_approve: approver
+    define can_reimburse: accountant from org
+    define viewer: owner or approver or accountant from org or finance from org
+type expense
+  relations
+    define report: [report]
+    define owner: [user]
+    define viewer: owner or viewer from report

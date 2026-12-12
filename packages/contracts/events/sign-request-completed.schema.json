@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/sign-request-completed.schema.json",
+  "title": "SignRequestCompletedData",
+  "description": "Data of app.tunako.sign.request.completed: the last signer signed, the PDF is sealed (PAdES) and the signed file and the proof are in Drive next to the source. The subject is the request. Consumers: the CRM (the opportunity of `originUrn` becomes Gagn\u00e9e and the card of the signature is added, T-113, R-110, CRM-052), Docs (the source document shows \"Sign\u00e9\" and the signed version is added to its history, C-121, DOC-034), People (the signed contract is attached to the employee's record and the step \"contrat sign\u00e9\" is ticked, R-112) and Chat (a card \"Sign\u00e9\" to the sender). Invoicerr is not a consumer: the CRM asks it for the deposit invoice.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "requestUrn",
+    "title",
+    "senderId",
+    "fileUrn",
+    "signedFileUrn",
+    "proofFileUrn",
+    "completedAt",
+    "signers",
+    "refs"
+  ],
+  "properties": {
+    "requestUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "senderId": {
+      "type": "string"
+    },
+    "fileUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The PDF that was frozen."
+    },
+    "signedFileUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The sealed PDF, a Drive file next to the source."
+    },
+    "proofFileUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$",
+      "description": "The proof file (PDF), next to it."
+    },
+    "sourceFileUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "originUrn": {
+      "type": ["string", "null"],
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "completedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the last signature was made."
+    },
+    "signers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "signedAt"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "userId": {
+            "type": ["string", "null"],
+            "description": "The ID user, null for an external signer."
+          },
+          "signedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When this person signed."
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

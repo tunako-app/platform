@@ -844,3 +844,251 @@ describe('phase 2: Chat, Mail, Notes and Tasks', () => {
       expect(validateEvent(envelope(deletedTypeOf(subject), subject, {})).ok).toBe(true);
   });
 });
+
+describe('phase 3: CRM, Docs, Sign and Expenses', () => {
+  const OPP = 'urn:tunako:acme:crm:opportunity:o1';
+  const ACCOUNT = 'urn:tunako:acme:crm:account:a1';
+  const REQ = 'urn:tunako:acme:sign:signrequest:s1';
+  const PDF = 'urn:tunako:acme:drive:file:pdf1';
+  const REPORT = 'urn:tunako:acme:expenses:report:r1';
+  const EXPENSE = 'urn:tunako:acme:expenses:expense:x1';
+  const valid = (type: string, subject: string, data: Record<string, unknown>) =>
+    validateEvent(envelope(type, subject, { ...data, refs: [] }));
+
+  const closed = {
+    opportunityUrn: OPP,
+    accountUrn: ACCOUNT,
+    name: 'Parc de fenêtres Villeurbanne',
+    accountName: 'Verdier Menuiseries',
+    outcome: 'won',
+    amount: 18420,
+    currency: 'EUR',
+    ownerId: 'camille',
+    pipeline: 'Ventes menuiserie',
+    reason: 'Prix compétitif',
+    closedOn: '2026-12-12',
+    signRequestUrn: REQ,
+  };
+  const sent = {
+    requestUrn: REQ,
+    title: 'Devis Verdier Menuiseries v3',
+    senderId: 'camille',
+    fileUrn: PDF,
+    fileVersion: 3,
+    sourceFileUrn: FILE,
+    originUrn: OPP,
+    dueAt: '2026-12-18T17:00:00.000Z',
+    level: 'simple',
+    signers: [
+      { name: 'Hélène Verdier', internal: false, userId: null, role: 'signer', step: 1 },
+      { name: 'Camille Roux', internal: true, userId: 'camille', role: 'signer', step: 2 },
+      { name: 'Sofia Lambert', internal: true, userId: 'sofia', role: 'copy', step: 1 },
+    ],
+  };
+  const decided = {
+    reportUrn: REPORT,
+    title: 'Frais de novembre 2026',
+    employeeId: 'camille',
+    decidedBy: 'sofia',
+    decision: 'approved',
+    reason: null,
+    total: 137.28,
+    currency: 'EUR',
+    reimbursementOn: '2026-12-15',
+  };
+
+  it('accepts one event of each new type', () => {
+    const results = [
+      ...['won', 'lost'].map((verb) =>
+        valid(`app.tunako.crm.opportunity.${verb}`, OPP, { ...closed, outcome: verb }),
+      ),
+      valid('app.tunako.docs.document.created', FILE, {
+        fileUrn: FILE,
+        name: 'Devis Verdier v3',
+        kind: 'text',
+        format: 'docx',
+        templateId: 'tpl-devis',
+        templateName: 'Devis client, menuiserie',
+        folderUrn: FOLDER,
+        createdBy: 'camille',
+        mergedFromUrn: OPP,
+      }),
+      valid('app.tunako.docs.comment.created', FILE, {
+        fileUrn: FILE,
+        fileName: 'Contrat-cadre Verdier.docx',
+        commentId: 'c1',
+        parentCommentId: null,
+        authorId: 'karim',
+        text: '@Marion doit confirmer la marge',
+        mentions: ['marion'],
+      }),
+      valid('app.tunako.sign.request.sent', REQ, sent),
+      valid('app.tunako.sign.request.completed', REQ, {
+        requestUrn: REQ,
+        title: 'Devis Verdier Menuiseries v3',
+        senderId: 'camille',
+        fileUrn: PDF,
+        signedFileUrn: 'urn:tunako:acme:drive:file:pdf2',
+        proofFileUrn: 'urn:tunako:acme:drive:file:pdf3',
+        sourceFileUrn: FILE,
+        originUrn: OPP,
+        completedAt: '2026-12-12T10:02:11.000Z',
+        signers: [
+          { name: 'Hélène Verdier', userId: null, signedAt: '2026-12-12T09:14:38.000Z' },
+          { name: 'Camille Roux', userId: 'camille', signedAt: '2026-12-12T10:02:11.000Z' },
+        ],
+      }),
+      ...['refused', 'cancelled', 'expired'].map((outcome) =>
+        valid(`app.tunako.sign.request.${outcome}`, REQ, {
+          requestUrn: REQ,
+          title: 'Contrat de sous-traitance',
+          senderId: 'sofia',
+          outcome,
+          reason: outcome === 'expired' ? null : 'Montant à revoir',
+          refusedBy: outcome === 'refused' ? { name: 'Marc Morel', userId: null } : null,
+          fileUrn: PDF,
+          sourceFileUrn: null,
+          originUrn: null,
+          closedAt: '2026-12-11T17:40:00.000Z',
+        }),
+      ),
+      valid('app.tunako.expenses.report.submitted', REPORT, {
+        reportUrn: REPORT,
+        title: 'Déplacement Grenoble, Atelier Morel',
+        employeeId: 'camille',
+        approverId: 'sofia',
+        total: 249.5,
+        currency: 'EUR',
+        expenseCount: 5,
+        period: '2026-12',
+        capExceeded: true,
+        rebillable: false,
+        resubmission: false,
+      }),
+      ...['approved', 'refused', 'changes.requested'].map((verb) =>
+        valid(`app.tunako.expenses.report.${verb}`, REPORT, {
+          ...decided,
+          decision: verb === 'changes.requested' ? 'changes_requested' : verb,
+          reason: verb === 'approved' ? null : 'Ticket sans détail de TVA',
+          reimbursementOn: verb === 'approved' ? '2026-12-15' : null,
+        }),
+      ),
+      valid('app.tunako.expenses.report.reimbursed', REPORT, {
+        reportUrn: REPORT,
+        title: 'Frais de novembre 2026',
+        employeeId: 'camille',
+        markedBy: 'marion',
+        reimbursedOn: '2026-12-15',
+        amount: 137.28,
+        currency: 'EUR',
+      }),
+      valid('app.tunako.expenses.receipt.requested', EXPENSE, {
+        expenseUrn: EXPENSE,
+        employeeId: 'camille',
+        reason: 'unreadable',
+        note: null,
+        receiptFileUrn: FILE,
+      }),
+      ...['crm', 'docs', 'expenses'].map((app) =>
+        valid(`app.tunako.${app}.lifecycle.reported`, EMP, {
+          employeeUrn: EMP,
+          phase: 'arrival',
+          status: 'done',
+          reason: null,
+          urns: {},
+        }),
+      ),
+    ];
+    for (const r of results) expect(r).toMatchObject({ ok: true });
+  });
+
+  it('keeps the personal data of an external signer to a name', () => {
+    const external = { ...sent.signers[0], email: 'h.verdier@verdier-menuiseries.fr' };
+    expect(valid('app.tunako.sign.request.sent', REQ, { ...sent, signers: [external] }).ok).toBe(false);
+    expect(
+      valid('app.tunako.sign.request.sent', REQ, { ...sent, signers: [{ ...external, ip: '1.2.3.4' }] }).ok,
+    ).toBe(false);
+    expect(valid('app.tunako.sign.request.sent', REQ, { ...sent, signers: [] }).ok).toBe(false);
+  });
+
+  it('rejects bad values in the new events', () => {
+    const bad = [
+      valid('app.tunako.crm.opportunity.won', OPP, { ...closed, outcome: 'open' }),
+      valid('app.tunako.crm.opportunity.won', OPP, { ...closed, currency: 'euro' }),
+      valid('app.tunako.crm.opportunity.won', OPP, { ...closed, closedOn: '12/12/2026' }),
+      valid('app.tunako.docs.document.created', FILE, {
+        fileUrn: FILE,
+        name: 'x',
+        kind: 'database',
+        createdBy: 'a',
+        folderUrn: FOLDER,
+      }),
+      valid('app.tunako.sign.request.sent', REQ, { ...sent, level: 'basic' }),
+      valid('app.tunako.sign.request.sent', REQ, { ...sent, fileVersion: 0 }),
+      valid('app.tunako.sign.request.sent', REQ, {
+        ...sent,
+        signers: [{ name: 'x', internal: true, role: 'witness', step: 1 }],
+      }),
+      valid('app.tunako.sign.request.refused', REQ, {
+        requestUrn: REQ,
+        title: 't',
+        senderId: 's',
+        outcome: 'deleted',
+        closedAt: '2026-12-11T17:40:00.000Z',
+      }),
+      valid('app.tunako.expenses.report.submitted', REPORT, {
+        reportUrn: REPORT,
+        title: 't',
+        employeeId: 'a',
+        approverId: 'b',
+        total: 10,
+        currency: 'EUR',
+        expenseCount: 0,
+        period: '2026-12',
+      }),
+      valid('app.tunako.expenses.report.submitted', REPORT, {
+        reportUrn: REPORT,
+        title: 't',
+        employeeId: 'a',
+        approverId: 'b',
+        total: 10,
+        currency: 'EUR',
+        expenseCount: 1,
+        period: 'December',
+      }),
+      valid('app.tunako.expenses.report.refused', REPORT, { ...decided, decision: 'rejected' }),
+      valid('app.tunako.expenses.report.reimbursed', REPORT, {
+        reportUrn: REPORT,
+        title: 't',
+        employeeId: 'a',
+        markedBy: 'm',
+        reimbursedOn: 'yesterday',
+        amount: 1,
+        currency: 'EUR',
+      }),
+      valid('app.tunako.expenses.receipt.requested', EXPENSE, {
+        expenseUrn: EXPENSE,
+        employeeId: 'a',
+        reason: 'torn',
+        receiptFileUrn: FILE,
+      }),
+      // No card number or bank detail has a field in an Expenses event.
+      valid('app.tunako.expenses.report.approved', REPORT, { ...decided, iban: 'FR76...' }),
+    ];
+    for (const r of bad) expect(r.ok).toBe(false);
+  });
+
+  it('keeps .deleted working for the new URN types', () => {
+    for (const subject of [
+      ACCOUNT,
+      OPP,
+      'urn:tunako:acme:crm:contact:c1',
+      'urn:tunako:acme:crm:lead:l1',
+      REQ,
+      REPORT,
+      EXPENSE,
+    ]) {
+      expect(validateEvent(envelope(deletedTypeOf(subject), subject, {})).ok).toBe(true);
+    }
+  });
+});

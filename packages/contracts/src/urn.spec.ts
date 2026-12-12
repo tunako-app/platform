@@ -69,6 +69,18 @@ describe('urn', () => {
     ] as const) {
       expect(fgaObjectOf(urn)).toEqual({ object, relation: 'viewer' });
     }
+    // Phase 3: the CRM records, a signature request and the expense report and expense all have a `viewer`.
+    for (const [urn, object] of [
+      ['urn:tunako:acme:crm:account:a1', 'account:a1'],
+      ['urn:tunako:acme:crm:contact:c1', 'contact:c1'],
+      ['urn:tunako:acme:crm:opportunity:o1', 'opportunity:o1'],
+      ['urn:tunako:acme:crm:lead:l1', 'lead:l1'],
+      ['urn:tunako:acme:sign:signrequest:s1', 'signrequest:s1'],
+      ['urn:tunako:acme:expenses:report:r1', 'report:r1'],
+      ['urn:tunako:acme:expenses:expense:x1', 'expense:x1'],
+    ] as const) {
+      expect(fgaObjectOf(urn)).toEqual({ object, relation: 'viewer' });
+    }
     // A user is a subject, not a viewable object.
     expect(fgaObjectOf('urn:tunako:acme:id:user:alice')).toBeNull();
     expect(fgaObjectOf('nope')).toBeNull();
@@ -98,6 +110,25 @@ describe('urn', () => {
       expect(urlToUrn('http://localhost:4101/conversations/d1', ctx)).toBe(
         'urn:tunako:acme:chat:conversation:d1',
       );
+    });
+    it('converts the phase 3 pretty URLs', () => {
+      const phase3 = {
+        ...ctx,
+        apps: {
+          ...ctx.apps,
+          crm: 'http://localhost:4106',
+          sign: 'http://localhost:4115',
+          expenses: 'http://localhost:4112',
+        },
+      };
+      expect(urlToUrn('http://localhost:4106/accounts/a1', phase3)).toBe('urn:tunako:acme:crm:account:a1');
+      expect(urlToUrn('http://localhost:4106/opportunities/o1', phase3)).toBe(
+        'urn:tunako:acme:crm:opportunity:o1',
+      );
+      expect(urlToUrn('http://localhost:4115/requests/s1', phase3)).toBe(
+        'urn:tunako:acme:sign:signrequest:s1',
+      );
+      expect(urlToUrn('http://localhost:4112/reports/r1', phase3)).toBe('urn:tunako:acme:expenses:report:r1');
     });
     it('returns null for unknown origins and unknown paths', () => {
       expect(urlToUrn(`http://evil.example/r/${FILE}`, ctx)).toBeNull();

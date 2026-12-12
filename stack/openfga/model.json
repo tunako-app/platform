@@ -23,6 +23,15 @@
         },
         "director": {
           "this": {}
+        },
+        "crm_admin": {
+          "this": {}
+        },
+        "accountant": {
+          "this": {}
+        },
+        "finance": {
+          "this": {}
         }
       },
       "metadata": {
@@ -56,6 +65,27 @@
             ]
           },
           "director": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "crm_admin": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "accountant": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "finance": {
             "directly_related_user_types": [
               {
                 "type": "user"
@@ -616,6 +646,9 @@
         "reader": {
           "this": {}
         },
+        "commenter": {
+          "this": {}
+        },
         "can_edit": {
           "union": {
             "child": [
@@ -642,6 +675,32 @@
             ]
           }
         },
+        "can_comment": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "can_edit"
+                }
+              },
+              {
+                "computedUserset": {
+                  "relation": "commenter"
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "can_comment"
+                  },
+                  "tupleset": {
+                    "relation": "parent"
+                  }
+                }
+              }
+            ]
+          }
+        },
         "viewer": {
           "union": {
             "child": [
@@ -658,6 +717,11 @@
               {
                 "computedUserset": {
                   "relation": "reader"
+                }
+              },
+              {
+                "computedUserset": {
+                  "relation": "commenter"
                 }
               },
               {
@@ -760,7 +824,21 @@
               }
             ]
           },
+          "commenter": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "type": "team",
+                "relation": "member"
+              }
+            ]
+          },
           "can_edit": {
+            "directly_related_user_types": []
+          },
+          "can_comment": {
             "directly_related_user_types": []
           },
           "viewer": {
@@ -784,6 +862,9 @@
         "reader": {
           "this": {}
         },
+        "commenter": {
+          "this": {}
+        },
         "can_edit": {
           "union": {
             "child": [
@@ -810,6 +891,32 @@
             ]
           }
         },
+        "can_comment": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "can_edit"
+                }
+              },
+              {
+                "computedUserset": {
+                  "relation": "commenter"
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "can_comment"
+                  },
+                  "tupleset": {
+                    "relation": "parent"
+                  }
+                }
+              }
+            ]
+          }
+        },
         "viewer": {
           "union": {
             "child": [
@@ -826,6 +933,11 @@
               {
                 "computedUserset": {
                   "relation": "reader"
+                }
+              },
+              {
+                "computedUserset": {
+                  "relation": "commenter"
                 }
               },
               {
@@ -928,7 +1040,21 @@
               }
             ]
           },
+          "commenter": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "type": "team",
+                "relation": "member"
+              }
+            ]
+          },
           "can_edit": {
+            "directly_related_user_types": []
+          },
+          "can_comment": {
             "directly_related_user_types": []
           },
           "viewer": {
@@ -1787,6 +1913,812 @@
           },
           "can_edit": {
             "directly_related_user_types": []
+          },
+          "viewer": {
+            "directly_related_user_types": []
+          }
+        }
+      }
+    },
+    {
+      "type": "crmteam",
+      "relations": {
+        "reader": {
+          "this": {}
+        },
+        "editor": {
+          "this": {}
+        },
+        "can_edit": {
+          "computedUserset": {
+            "relation": "editor"
+          }
+        },
+        "viewer": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "can_edit"
+                }
+              },
+              {
+                "computedUserset": {
+                  "relation": "reader"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "relations": {
+          "reader": {
+            "directly_related_user_types": [
+              {
+                "type": "team",
+                "relation": "member"
+              },
+              {
+                "type": "organization",
+                "relation": "member"
+              }
+            ]
+          },
+          "editor": {
+            "directly_related_user_types": [
+              {
+                "type": "team",
+                "relation": "member"
+              }
+            ]
+          },
+          "can_edit": {
+            "directly_related_user_types": []
+          },
+          "viewer": {
+            "directly_related_user_types": []
+          }
+        }
+      }
+    },
+    {
+      "type": "account",
+      "relations": {
+        "org": {
+          "this": {}
+        },
+        "owner": {
+          "this": {}
+        },
+        "team": {
+          "this": {}
+        },
+        "reader": {
+          "this": {}
+        },
+        "editor": {
+          "this": {}
+        },
+        "can_edit": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "owner"
+                }
+              },
+              {
+                "computedUserset": {
+                  "relation": "editor"
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "can_edit"
+                  },
+                  "tupleset": {
+                    "relation": "team"
+                  }
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "crm_admin"
+                  },
+                  "tupleset": {
+                    "relation": "org"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "viewer": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "can_edit"
+                }
+              },
+              {
+                "computedUserset": {
+                  "relation": "reader"
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "viewer"
+                  },
+                  "tupleset": {
+                    "relation": "team"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "relations": {
+          "org": {
+            "directly_related_user_types": [
+              {
+                "type": "organization"
+              }
+            ]
+          },
+          "owner": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "team": {
+            "directly_related_user_types": [
+              {
+                "type": "crmteam"
+              }
+            ]
+          },
+          "reader": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "type": "team",
+                "relation": "member"
+              }
+            ]
+          },
+          "editor": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              },
+              {
+                "type": "team",
+                "relation": "member"
+              }
+            ]
+          },
+          "can_edit": {
+            "directly_related_user_types": []
+          },
+          "viewer": {
+            "directly_related_user_types": []
+          }
+        }
+      }
+    },
+    {
+      "type": "contact",
+      "relations": {
+        "org": {
+          "this": {}
+        },
+        "account": {
+          "this": {}
+        },
+        "owner": {
+          "this": {}
+        },
+        "team": {
+          "this": {}
+        },
+        "can_edit": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "owner"
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "can_edit"
+                  },
+                  "tupleset": {
+                    "relation": "account"
+                  }
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "can_edit"
+                  },
+                  "tupleset": {
+                    "relation": "team"
+                  }
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "crm_admin"
+                  },
+                  "tupleset": {
+                    "relation": "org"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "viewer": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "can_edit"
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "viewer"
+                  },
+                  "tupleset": {
+                    "relation": "account"
+                  }
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "viewer"
+                  },
+                  "tupleset": {
+                    "relation": "team"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "relations": {
+          "org": {
+            "directly_related_user_types": [
+              {
+                "type": "organization"
+              }
+            ]
+          },
+          "account": {
+            "directly_related_user_types": [
+              {
+                "type": "account"
+              }
+            ]
+          },
+          "owner": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "team": {
+            "directly_related_user_types": [
+              {
+                "type": "crmteam"
+              }
+            ]
+          },
+          "can_edit": {
+            "directly_related_user_types": []
+          },
+          "viewer": {
+            "directly_related_user_types": []
+          }
+        }
+      }
+    },
+    {
+      "type": "opportunity",
+      "relations": {
+        "org": {
+          "this": {}
+        },
+        "account": {
+          "this": {}
+        },
+        "owner": {
+          "this": {}
+        },
+        "team": {
+          "this": {}
+        },
+        "can_edit": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "owner"
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "can_edit"
+                  },
+                  "tupleset": {
+                    "relation": "account"
+                  }
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "can_edit"
+                  },
+                  "tupleset": {
+                    "relation": "team"
+                  }
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "crm_admin"
+                  },
+                  "tupleset": {
+                    "relation": "org"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "viewer": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "can_edit"
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "viewer"
+                  },
+                  "tupleset": {
+                    "relation": "account"
+                  }
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "viewer"
+                  },
+                  "tupleset": {
+                    "relation": "team"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "relations": {
+          "org": {
+            "directly_related_user_types": [
+              {
+                "type": "organization"
+              }
+            ]
+          },
+          "account": {
+            "directly_related_user_types": [
+              {
+                "type": "account"
+              }
+            ]
+          },
+          "owner": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "team": {
+            "directly_related_user_types": [
+              {
+                "type": "crmteam"
+              }
+            ]
+          },
+          "can_edit": {
+            "directly_related_user_types": []
+          },
+          "viewer": {
+            "directly_related_user_types": []
+          }
+        }
+      }
+    },
+    {
+      "type": "lead",
+      "relations": {
+        "org": {
+          "this": {}
+        },
+        "owner": {
+          "this": {}
+        },
+        "team": {
+          "this": {}
+        },
+        "can_edit": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "owner"
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "can_edit"
+                  },
+                  "tupleset": {
+                    "relation": "team"
+                  }
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "crm_admin"
+                  },
+                  "tupleset": {
+                    "relation": "org"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "viewer": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "can_edit"
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "viewer"
+                  },
+                  "tupleset": {
+                    "relation": "team"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "relations": {
+          "org": {
+            "directly_related_user_types": [
+              {
+                "type": "organization"
+              }
+            ]
+          },
+          "owner": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "team": {
+            "directly_related_user_types": [
+              {
+                "type": "crmteam"
+              }
+            ]
+          },
+          "can_edit": {
+            "directly_related_user_types": []
+          },
+          "viewer": {
+            "directly_related_user_types": []
+          }
+        }
+      }
+    },
+    {
+      "type": "signrequest",
+      "relations": {
+        "org": {
+          "this": {}
+        },
+        "sender": {
+          "this": {}
+        },
+        "signer": {
+          "this": {}
+        },
+        "reviewer": {
+          "this": {}
+        },
+        "copy": {
+          "this": {}
+        },
+        "can_manage": {
+          "computedUserset": {
+            "relation": "sender"
+          }
+        },
+        "viewer": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "sender"
+                }
+              },
+              {
+                "computedUserset": {
+                  "relation": "signer"
+                }
+              },
+              {
+                "computedUserset": {
+                  "relation": "reviewer"
+                }
+              },
+              {
+                "computedUserset": {
+                  "relation": "copy"
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "admin"
+                  },
+                  "tupleset": {
+                    "relation": "org"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "relations": {
+          "org": {
+            "directly_related_user_types": [
+              {
+                "type": "organization"
+              }
+            ]
+          },
+          "sender": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "signer": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "reviewer": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "copy": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "can_manage": {
+            "directly_related_user_types": []
+          },
+          "viewer": {
+            "directly_related_user_types": []
+          }
+        }
+      }
+    },
+    {
+      "type": "report",
+      "relations": {
+        "org": {
+          "this": {}
+        },
+        "owner": {
+          "this": {}
+        },
+        "approver": {
+          "this": {}
+        },
+        "can_approve": {
+          "computedUserset": {
+            "relation": "approver"
+          }
+        },
+        "can_reimburse": {
+          "tupleToUserset": {
+            "computedUserset": {
+              "relation": "accountant"
+            },
+            "tupleset": {
+              "relation": "org"
+            }
+          }
+        },
+        "viewer": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "owner"
+                }
+              },
+              {
+                "computedUserset": {
+                  "relation": "approver"
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "accountant"
+                  },
+                  "tupleset": {
+                    "relation": "org"
+                  }
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "finance"
+                  },
+                  "tupleset": {
+                    "relation": "org"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "relations": {
+          "org": {
+            "directly_related_user_types": [
+              {
+                "type": "organization"
+              }
+            ]
+          },
+          "owner": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "approver": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "can_approve": {
+            "directly_related_user_types": []
+          },
+          "can_reimburse": {
+            "directly_related_user_types": []
+          },
+          "viewer": {
+            "directly_related_user_types": []
+          }
+        }
+      }
+    },
+    {
+      "type": "expense",
+      "relations": {
+        "report": {
+          "this": {}
+        },
+        "owner": {
+          "this": {}
+        },
+        "viewer": {
+          "union": {
+            "child": [
+              {
+                "computedUserset": {
+                  "relation": "owner"
+                }
+              },
+              {
+                "tupleToUserset": {
+                  "computedUserset": {
+                    "relation": "viewer"
+                  },
+                  "tupleset": {
+                    "relation": "report"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "relations": {
+          "report": {
+            "directly_related_user_types": [
+              {
+                "type": "report"
+              }
+            ]
+          },
+          "owner": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
           },
           "viewer": {
             "directly_related_user_types": []

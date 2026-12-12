@@ -1,0 +1,2019 @@
+openapi: 3.1.0
+info:
+  title: Tunako Expenses API
+  version: 2026.12.4
+  description: |
+    Expense reports. An **expense** is one spending: a date, a merchant, a category, an amount (in euros or in a
+    foreign currency), a VAT rate and amount with a recoverable flag, a **payment means** and one or more
+    **receipts**. A **report** ("note de frais") groups expenses and goes through `draft`, `submitted`,
+    `changes_requested` (the approver wants something added: it comes back to the employee with a reason and is
+    submitted again), `approved`, `refused`, `reimbursed` and `closed`. There are **two payment means only**:
+    `employee_advance` (the employee paid, the company reimburses) and `company_paid` (already settled, nothing to
+    reimburse); there is no company card, no card import, no bank statement. Expenses makes **no payment** and
+    holds no IBAN: the accountant makes the transfer from the bank and notes it here.
+
+    **Receipts are Drive files.** A receipt is `receipts` of the expense: the Drive file URN, the page, the
+    reading result. The file is stored in Drive in `Notes de frais / <employee> / <YYYY-MM>`, created and kept by
+    Expenses (its ID service account acts for the employee with `X-Tunako-Act-As`): the employee owns it, the
+    accounting group (and finance) read it, the approver gets read access when the report is submitted. The
+    expense keeps only the reference. Several pages are several receipts of one expense (multi-page photo).
+    The **reader** is local and sends nothing out: Expenses uses the text Drive's own OCR extracts from a
+    photo or a scan (`app.tunako.drive.file.text.extracted`, one OCR engine for the suite) and reads a PDF's text layer
+    itself, then looks for the date, the merchant, the total, the currency and the VAT. What it finds fills the
+    expense and is **marked as read** (`readFields`): the screen shows "Lu sur le reçu" and the employee corrects
+    it; a field the employee changes stops being marked. A receipt nothing could be read from is `unreadable`: the
+    expense is flagged, the employee gets a message "Reprendre la photo" (`app.tunako.expenses.receipt.requested`). When the AI app
+    is enabled and the admin turned it on, the reading goes through AI instead (`receiptReading.ai` in the
+    settings): that is then AI's provider policy, not ours.
+
+    **Amounts and currencies.** The organization has a base currency (EUR by default) and the foreign currencies
+    the admin accepts. An expense in another currency carries the original amount and currency, and Expenses
+    converts it at the **reference rate of the day of the expense** and stores `fx` (rate, the rate's own date,
+    source) **on the expense**: it never changes afterwards. The rate comes from the admin's table
+    (`/api/admin/fx-rates`) or, when the setting says `ecb`, from the European Central Bank's daily reference rates
+    that Expenses fetches. VAT is entered or proposed by the category: **no country rule is built in** (EXP-56 is
+    later), the admin types the rates of the organization and the employee may correct them.
+
+    **Warnings never block.** `POST /api/expenses/check` and the answer of every save list `warnings`: a
+    **duplicate** (same amount, same day, same merchant after normalisation, no AI involved) and a **cap**
+    exceeded (the category's cap for the unit, or the employee's own cap in their profile, `excess` says by how
+    much). A cap warning needs a **reason** (`capReason`) before the report is submitted, if the policy says so; the
+    approver reads it. A duplicate can be saved after `ackDuplicate`. A receipt missing is a warning on the expense
+    and a blocker only when the policy says a receipt is required.
+
+    **One approver in this version.** The approver is the employee's **manager in People** (the `manager`
+    relation of the employee record; Expenses follows `app.tunako.people.employee.updated` with `managerId` in
+    `changed` and reads the record), or the profile's override, or the admin's default approver for somebody with
+    no manager. Nobody approves their own report. When the manager changes, the reports **waiting** (`submitted`)
+    go to the new one at once (R-041); when somebody leaves, their pending reports are settled (see below).
+    Two levels, a deputy during a leave, and approval in a task are V2 and have no endpoint.
+
+    **The accountant** (ID group role `expenses:accountant`) checks the receipts of approved reports, marks a
+    report **reimbursed** once the transfer is done (it records the date, nothing else), **closes accounting
+    periods** and **exports** them. **Finance** (`expenses:finance`) reads every report. The two roles come from
+    ID groups (`app.tunako.id.team.approles.changed`): taking somebody out of the group takes the right away.
+    Reports are visible to the employee, their approver, the accountants and finance (OpenFGA `report`).
+
+    **Dates.** The planned reimbursement day is set when a report is approved, from the calendar of the settings
+    (day of the month, in the month after the approval by default: approved in November, reimbursed on 15
+    December). The accountant records the real day.
+
+    **Periods.** A period is a calendar month. A report belongs to the period of its last expense and the employee
+    may choose another open one while it is a draft. **A period cannot be closed while a report of it is still
+    `submitted`** (409 `submitted-reports`, with the list: the button is inactive and says why). Closing locks every
+    report of the period: `reimbursed` ones become `closed`, approved ones stay `approved` and can still be
+    marked reimbursed (they close then), nothing about an amount, a category or a receipt changes any more (409
+    `period-closed`). Drafts and `changes_requested` reports of the period move to the next open period. A change
+    made to an approved report before closing (an account, a VAT rate) is allowed to the accountant and
+    journaled as "modification après approbation".
+
+    **Exports.** One CSV file per period, **one line per expense**: date, employee, merchant, category, account,
+    amount excluding tax, VAT, amount including tax, payment means, rebillable, link to the receipt. It is written to
+    Drive in `Comptabilité / Exports / <YYYY-MM>` and is **not sent to any accounting software** (no connector:
+    decision 2). Before the close the export is `provisional`. The spreadsheet in Docs (EXP-48), the audit
+    folder (EXP-51), kilometre and per diem rates (EXP-14, EXP-15), the two level approval, the deputy, the
+    drafts reminder and the analyses are V2 or later and have no endpoint.
+
+    **Rebilling.** An expense marked `rebillable` with a customer is added, by the accountant or on approval by
+    the accountant's choice, as a line to a **draft invoice in Invoicerr** (`POST /api/expenses/{id}/rebill`): through an
+    outbound connector the admin configures (base URL and a reference to a Vault secret), the receipt linked.
+    What it asks Invoicerr: a draft invoice for this customer to which this line (description, amount excluding
+    tax, VAT rate) is added, the Drive file of the receipt as an attachment link; Expenses keeps the invoice's
+    reference on the expense, which protects it from being added twice. Without the connector the field
+    disappears.
+
+    **Arrival and departure.** `app.tunako.people.employee.joined` creates the profile (approver and caps from
+    People); `app.tunako.people.employee.left` records the end date: new expenses and reports after it are refused
+    (409 `employee-left`), the draft reports are submitted to the approver on the last day by Expenses with the
+    mention "départ", the reports in progress are settled normally and the last reimbursement is the amount
+    `GET /api/admin/profiles/{userId}` shows as `balance`, for the final pay. Expenses publishes
+    `app.tunako.expenses.lifecycle.reported` for both phases.
+
+    **Home.** Expenses implements the shared "To do" contract (`todo.yaml`): the reports waiting for the caller's
+    approval (with an Approve button, and Home's Refuse and complement go through opening the report), the
+    caller's own reports that came back with a complement request, and for an accountant the approved reports
+    whose reimbursement day has come. The tile counter is its `count`.
+
+    **Objects.** URN types `expenses:report` and `expenses:expense`; the card of a report shows its title, the
+    state and the total, the card of an expense the merchant, amount and date. OpenFGA types `report` and `expense`.
+    Mail's confirmation of an approval or a refusal, with the detail and the date (O-136, T-073), is sent by
+    Expenses through Mail's `POST /api/transactional`; Chat shows the card and the Approve and Refuse buttons
+    from the events.
+
+    **Events** (outbox): `app.tunako.expenses.report.submitted | approved | refused | changes.requested |
+    reimbursed`, `app.tunako.expenses.receipt.requested`, `.lifecycle.reported` and the open `.deleted` for a draft
+    report or an expense removed. Consumed: `app.tunako.people.employee.joined | updated | left`,
+    `app.tunako.id.team.approles.changed`, `app.tunako.drive.file.text.extracted`.
+servers:
+  - url: http://localhost:5112
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      operationId: health
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          {
+            description: Alive.,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } },
+          }
+  /api/config:
+    get:
+      operationId: getExpensesConfig
+      summary: What the web needs to know about Expenses (any member)
+      description: |
+        The caller's roles in Expenses (`approver` because somebody reports to them, `accountant`, `finance`),
+        their profile (approver, own caps, end date), the active categories, the currencies and the policy toggles
+        (receipt required, reason for a cap), the planned reimbursement day a report approved today would get
+        (`reimbursementIfApprovedToday`, the "Remboursement prévu le 15 janv. 2027 si approuvée en décembre" line),
+        and what is there to show: the receipt reader, AI, Chat, the Invoicerr connector.
+      responses:
+        "200":
+          description: The configuration.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExpensesConfig" } } }
+  /api/refs/describe:
+    $ref: "refs.yaml#/paths/~1api~1refs~1describe"
+  /api/todo:
+    $ref: "todo.yaml#/paths/~1api~1todo"
+  /api/search:
+    get:
+      operationId: searchExpenses
+      summary: Search the expenses and reports the caller may view
+      description: "Merchant, title, category, employee name and amount; each hit passes OpenFGA (the caller's own, their reports' as approver, everything for accounting and finance). Home's federated search calls it (O-091)."
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: Hits, best first.
+          content:
+            {
+              application/json:
+                { schema: { type: array, items: { $ref: "#/components/schemas/SearchHit" } } },
+            }
+  /api/categories:
+    get:
+      operationId: listCategories
+      summary: The expense categories in use (any member)
+      description: "Name, accounting account, proposed VAT rate and recoverable flag, cap, whether a prior agreement is asked. Inactive categories are left out (they stay on old expenses). The caller's own cap overrides are in `GET /api/config`."
+      responses:
+        "200":
+          description: In the admin's order.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Category" } } },
+            }
+  /api/fx-rates:
+    get:
+      operationId: getFxRate
+      summary: The reference rate of a currency on a day (any member)
+      description: 'What the new expense form shows before saving ("1 CHF = 1,0700 €, taux du 18 nov. 2026"). When the day has no rate (a weekend), the last earlier one is answered with its own date in `rateDate`. 404 for a currency the admin does not accept.'
+      parameters:
+        - { name: currency, in: query, required: true, schema: { type: string, pattern: "^[A-Z]{3}$" } }
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: The rate.
+          content: { application/json: { schema: { $ref: "#/components/schemas/FxRate" } } }
+        "404": { description: "Currency not accepted, or no rate known on or before that day." }
+  /api/receipts:
+    post:
+      operationId: uploadReceipt
+      summary: Upload a receipt (photo or PDF) to Drive and read it
+      description: |
+        The file is stored in the employee's folder of the month in Drive, and read by the local reader; the
+        answer is immediate with `reading.status` `pending` when the reading is not done yet, and the screen
+        polls `GET /api/receipts/{id}` (or the expense is filled in when it arrives). `clientId` makes a retry
+        of an upload queued offline on the phone (EXP-01, "hors ligne avec envoi différé") create one receipt.
+        A receipt is first attached to nothing; `expenseId` attaches it to an expense of the caller. Images up to 15
+        MB, PDF up to 20 MB, 20 pages per expense.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                clientId: { type: string, maxLength: 128 }
+                expenseId: { type: string }
+                page: { type: integer, minimum: 1 }
+      responses:
+        "201":
+          description: The receipt.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Receipt" } } }
+        "200":
+          description: "This `clientId` was already uploaded: the first receipt."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Receipt" } } }
+        "403": { description: "The caller has no expense profile, or `expenseId` is not theirs." }
+        "409": { description: "The expense is in a submitted, approved or closed report." }
+        "413": { description: "Over the size limit." }
+        "415": { description: "Not an image or a PDF." }
+        "423": { description: "Drive is unavailable (`drive-unavailable`): storage is mandatory." }
+  /api/receipts/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getReceipt
+      summary: A receipt and its reading (the employee, the approver, accounting, finance)
+      responses:
+        "200":
+          description: The receipt.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Receipt" } } }
+        "403": { description: "Not allowed." }
+    delete:
+      operationId: deleteReceipt
+      summary: Remove a receipt from an expense that is not submitted (the employee)
+      description: "Detaches it and puts the Drive file in the trash (it is restorable there for the usual 30 days). A receipt of a submitted or later report is never removed."
+      responses:
+        "204": { description: "Removed." }
+        "403": { description: "Not the employee." }
+        "409": { description: "The expense is in a submitted, approved or closed report." }
+  /api/expenses:
+    get:
+      operationId: listExpenses
+      summary: Expenses, mine by default
+      description: |
+        `scope` `mine` is the employee's own list, "Mes dépenses", by month; `accounting` is every expense of
+        the organization (accountant and finance, with `ownerId` to narrow it); `team` the expenses of the
+        reports the caller approves. `state` is the state of the report it belongs to, plus `unattached` (the
+        "Hors note" ones) and `unreadable` (a receipt that could not be read); `reportId` lists one report's.
+        `rebill` `pending` lists the rebillable expenses not yet added to an invoice (the "Refacturation" block of
+        the Exports screen). `totals` gives what the tiles show: to reimburse, waiting for approval, not yet
+        submitted.
+      parameters:
+        - { name: scope, in: query, schema: { enum: [mine, team, accounting], default: mine } }
+        - { name: state, in: query, schema: { $ref: "#/components/schemas/ExpenseStateFilter" } }
+        - { name: reportId, in: query, schema: { type: string } }
+        - { name: period, in: query, schema: { type: string, pattern: "^\\d{4}-\\d{2}$" } }
+        - { name: ownerId, in: query, schema: { type: string } }
+        - { name: categoryId, in: query, schema: { type: string } }
+        - { name: rebill, in: query, schema: { enum: [pending, billed] } }
+        - { name: q, in: query, schema: { type: string }, description: "Merchant, category or amount." }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page, most recent date first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExpensePage" } } }
+        "403":
+          { description: "`accounting` without the accountant or finance role, or `team` without reports." }
+    post:
+      operationId: createExpense
+      summary: Create an expense (an employee with a profile)
+      description: |
+        The fields the reader filled come from the receipts (`receiptIds`) and are overridden by what is sent;
+        what is sent unchanged from the reader's values stays in `readFields`. Without a `categoryId` the first
+        category of the settings is not assumed: the field is required. `amount` in another currency is converted
+        at the reference rate of `date` and `fx` stored (404 if the currency or the rate is unknown); the VAT
+        defaults to the category's proposal when `tax` is omitted. `reportId` adds it to one of the caller's reports
+        that is still a draft or `changes_requested`; without it the expense is "hors note". The answer has
+        `warnings` (duplicate, cap, no receipt); a duplicate is saved only with `ackDuplicate`, otherwise 409
+        `duplicate` carrying the first expense, so the screen can show it and let the person insist.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExpenseInput" }
+      responses:
+        "201":
+          description: The expense.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Expense" } } }
+        "400":
+          {
+            description: "A missing field, an unknown category, a negative amount, a VAT amount over the total, or a date in the future.",
+          }
+        "403": { description: "No profile, or the report is not the caller's." }
+        "404": { description: "The currency is not accepted or no rate is known." }
+        "409":
+          {
+            description: "A duplicate without `ackDuplicate` (`duplicate`), the report is not editable, the period is closed (`period-closed`), or the employee has left (`employee-left`).",
+          }
+  /api/expenses/check:
+    post:
+      operationId: checkExpense
+      summary: Warnings for an expense that is being typed (an employee with a profile)
+      description: |
+        Nothing is saved. Answers what the form shows live: the duplicates, the cap and the excess with the
+        unit, the category's proposed VAT and account, and the conversion at the reference rate. The fields are
+        the same as `ExpenseInput`, all optional.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExpenseCheckRequest" }
+      responses:
+        "200":
+          description: The checks.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExpenseCheck" } } }
+        "403": { description: "No profile." }
+  /api/expenses/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getExpense
+      summary: One expense (viewer)
+      responses:
+        "200":
+          description: The expense.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Expense" } } }
+        "403": { description: "Not allowed. Same answer whether or not it exists." }
+    patch:
+      operationId: updateExpense
+      summary: Change an expense (the employee until it is submitted; the accountant until the period is closed)
+      description: |
+        The employee changes it while it is unattached, or in a `draft` or `changes_requested` report. The
+        accountant changes the category, account and VAT of an approved or reimbursed report's expense; each such
+        change is journaled as "modification après approbation" with the old and new values, and the approver
+        and the employee are not re-asked. A closed period: 409 `period-closed`. Changing the amount, the currency
+        or the date recomputes `fx` at the new day's rate.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExpensePatch" }
+      responses:
+        "200":
+          description: The expense.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Expense" } } }
+        "400": { description: "Invalid values." }
+        "403": { description: "Neither the employee at the right moment nor an accountant." }
+        "409":
+          {
+            description: "The report is submitted, refused or closed, or the period is closed (`period-closed`), or a duplicate (`duplicate`).",
+          }
+    delete:
+      operationId: deleteExpense
+      summary: Delete an expense that is not in a submitted report (the employee)
+      description: "Its receipts are detached and put in the trash in Drive. Publishes `.deleted`."
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not the employee." }
+        "409": { description: "The expense is in a submitted, approved or closed report." }
+  /api/expenses/{id}/receipt-check:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    put:
+      operationId: checkReceipt
+      summary: Check a receipt (accountant)
+      description: |
+        `ok` (conforme), `to_review` (à revoir, with a note: "Ticket de carte sans détail de TVA"), or `returned`:
+        the receipt goes back to the employee, who is told (`app.tunako.expenses.receipt.requested` with reason
+        `returned`) and may attach another before the report is reimbursed. The check never blocks a
+        reimbursement by itself.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status]
+              properties:
+                status: { enum: [ok, to_review, returned] }
+                note: { type: string, maxLength: 1000 }
+      responses:
+        "200":
+          description: The expense.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Expense" } } }
+        "400": { description: "`to_review` or `returned` without a note." }
+        "403": { description: "Not an accountant." }
+        "409": { description: "The period is closed." }
+  /api/expenses/{id}/rebill:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: rebillExpense
+      summary: Add the expense as a line of a draft invoice in Invoicerr (accountant)
+      description: |
+        Only an approved or later expense that is marked `rebillable` with a customer and not yet billed. Expenses
+        asks Invoicerr for a draft invoice of that customer (the oldest draft of the customer, or a new one) and adds
+        the line (description `<merchant>, <date>`, amount excluding tax, VAT rate) with the receipt's Drive link.
+        The expense then carries the invoice reference and `rebill.status` `billed`, which protects it from a
+        double count. The invoice is never sent from here.
+      responses:
+        "200":
+          description: The expense, with `rebill` filled.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Expense" } } }
+        "403": { description: "Not an accountant." }
+        "409": { description: "Not rebillable, not approved, or already billed." }
+        "422": { description: "No connector (`no-connector`), or Invoicerr does not know the customer." }
+        "502": { description: "Invoicerr refused or did not answer; its status is in the body." }
+  /api/invoicerr/customers:
+    get:
+      operationId: searchInvoicerrCustomers
+      summary: Look up the customer to rebill to (any member, when the connector is set)
+      description: 'For the select "Refacturable à un client": asks Invoicerr for customers whose name matches `q` (at most 20). Each is `ref` (Invoicerr''s id) and `name`. Without the connector the field is not offered and this answers 422 `no-connector`.'
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: Customers.
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 20
+                items:
+                  type: object
+                  required: [ref, name]
+                  properties: { ref: { type: string }, name: { type: string } }
+        "422": { description: "No connector." }
+        "502": { description: "Invoicerr did not answer." }
+  /api/reports:
+    get:
+      operationId: listReports
+      summary: Expense reports by view
+      description: |
+        `mine` the employee's own ("Mes notes"), `to-approve` the reports the caller approves (`submitted`, and
+        `changes_requested` to follow up), `accounting` every report (accountant and finance) with `ownerId`,
+        `period`, `state` to narrow it; `reimbursable` true lists the approved reports with something to reimburse,
+        grouped by planned date in `totals`. `counts` has the tab counters of the current scope; `totals` the sums
+        shown above a list (selection total, amount to reimburse).
+      parameters:
+        - { name: scope, in: query, schema: { enum: [mine, to-approve, accounting], default: mine } }
+        - { name: state, in: query, schema: { $ref: "#/components/schemas/ReportState" } }
+        - { name: period, in: query, schema: { type: string, pattern: "^\\d{4}-\\d{2}$" } }
+        - { name: ownerId, in: query, schema: { type: string } }
+        - { name: reimbursable, in: query, schema: { type: boolean } }
+        - { name: rebillable, in: query, schema: { type: boolean } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page, most recent first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ReportPage" } } }
+        "403": { description: "`accounting` without the role; `to-approve` for somebody nobody reports to." }
+    post:
+      operationId: createReport
+      summary: Create a report, optionally with expenses (an employee with a profile)
+      description: |
+        A draft with a title (default "Frais de <month> <year>"), a period (default the month of the latest
+        expense, else the current open month) and the expenses of `expenseIds` that are the caller's and
+        unattached. The approver is resolved now and shown ("Approbation: Sofia Lambert, désignée dans votre
+        fiche People") and moves with the manager until the report is submitted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReportInput" }
+      responses:
+        "201":
+          description: The report.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Report" } } }
+        "400":
+          {
+            description: "An expense that is not the caller's or is already in a report, or a closed period.",
+          }
+        "403": { description: "No expense profile." }
+        "409": { description: "The employee has left (`employee-left`)." }
+        "422":
+          { description: "No approver can be found (no manager and no default approver): the body says so." }
+  /api/reports/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getReport
+      summary: One report with its expenses, totals and receipts (viewer)
+      responses:
+        "200":
+          description: The report.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ReportDetail" } } }
+        "403": { description: "Not allowed. Same answer whether or not it exists." }
+    patch:
+      operationId: updateReport
+      summary: Retitle or re-period a draft or a report that came back (the employee)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+                period: { type: string, pattern: "^\\d{4}-\\d{2}$" }
+      responses:
+        "200":
+          description: The report.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Report" } } }
+        "400": { description: "A closed period." }
+        "403": { description: "Not the employee." }
+        "409": { description: "Not a draft nor `changes_requested`." }
+    delete:
+      operationId: deleteReport
+      summary: Delete a draft report; its expenses become unattached (the employee)
+      description: Publishes `.deleted`.
+      responses:
+        "204": { description: "Deleted." }
+        "403": { description: "Not the employee." }
+        "409": { description: "Not a draft." }
+  /api/reports/{id}/expenses:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    put:
+      operationId: setReportExpenses
+      summary: Choose which expenses are in a draft report (the employee)
+      description: "The whole list, as the checkboxes of the composition screen have it: expenses not listed go back to unattached, listed unattached ones are added. Totals follow."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expenseIds]
+              properties: { expenseIds: { type: array, items: { type: string } } }
+      responses:
+        "200":
+          description: The report.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ReportDetail" } } }
+        "400": { description: "An expense that is not the caller's or is in another report." }
+        "403": { description: "Not the employee." }
+        "409": { description: "Not a draft nor `changes_requested`, or the period is closed." }
+  /api/reports/{id}/checks:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getReportChecks
+      summary: The checks before submission (the employee)
+      description: "A receipt on every line, the required fields, the caps (and the reason still missing for each excess), the duplicates left. `blocking` true means submission would be refused (409); a warning only asks for a reason or for attention. Same rules as `submit`, so the screen and the call cannot disagree."
+      responses:
+        "200":
+          description: The checks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [canSubmit, checks]
+                properties:
+                  canSubmit: { type: boolean }
+                  checks: { type: array, items: { $ref: "#/components/schemas/ReportCheck" } }
+        "403": { description: "Not the employee." }
+  /api/reports/{id}/submit:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: submitReport
+      summary: Submit a report to the approver (the employee)
+      description: |
+        Refused (409 with the failing checks) when an expense has no receipt and the policy requires one, a
+        required field is empty, a cap is exceeded without a reason in `capReasons` (the reasons are stored on
+        the expenses), or the report is empty. The approver is fixed to the manager of the moment, gets read access
+        to the receipts folder, Chat and the To do list tell them. Publishes `app.tunako.expenses.report.submitted`.
+        A report that came back is submitted again the same way (`resubmission`). Idempotent: submitting a
+        report already submitted answers 200.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                capReasons:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [expenseId, reason]
+                    properties:
+                      expenseId: { type: string }
+                      reason: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        "200":
+          description: The report, `submitted`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Report" } } }
+        "403": { description: "Not the employee." }
+        "409": { description: "Not submittable: the body lists the checks that fail." }
+        "422": { description: "No approver can be found." }
+  /api/reports/{id}/approve:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: approveReport
+      summary: Approve a submitted report (its approver)
+      description: |
+        Sets the planned reimbursement day from the calendar, tells the employee (Chat, and a mail with the
+        detail), publishes `app.tunako.expenses.report.approved`. A report with nothing to reimburse (everything
+        `company_paid`) is approved with no planned date and never `reimbursed`. Quick action of the To do list.
+        Idempotent.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              {
+                type: object,
+                additionalProperties: false,
+                properties: { comment: { type: string, maxLength: 2000 } },
+              }
+      responses:
+        "200":
+          description: The report, `approved`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Report" } } }
+        "403": { description: "Not the approver of this report." }
+        "409": { description: "Not submitted." }
+  /api/reports/approve:
+    post:
+      operationId: approveReports
+      summary: Approve several reports at once (their approver)
+      description: "The grouped approval of the manager's screen. One result per report; a report the caller does not approve or that is not submitted is reported, not failed for the others."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reportIds]
+              properties: { reportIds: { type: array, minItems: 1, maxItems: 100, items: { type: string } } }
+      responses:
+        "200":
+          description: Results in the order asked.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [reportId, status]
+                  properties:
+                    reportId: { type: string }
+                    status: { enum: [approved, not-submitted, not-approver, not-found] }
+                    plannedReimbursementOn: { type: [string, "null"], format: date }
+  /api/reports/{id}/refuse:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: refuseReport
+      summary: Refuse a submitted report, with a reason (its approver)
+      description: "The reason is mandatory and goes to the employee in Chat and by mail. The report is `refused` and final: its expenses become unattached again and the employee may put them in a new report. Publishes `app.tunako.expenses.report.refused`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "200":
+          description: The report, `refused`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Report" } } }
+        "400": { description: "No reason." }
+        "403": { description: "Not the approver." }
+        "409": { description: "Not submitted." }
+  /api/reports/{id}/request-changes:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: requestReportChanges
+      summary: Ask the employee for a complement, with a reason (its approver)
+      description: "The report goes back to the employee as `changes_requested`, editable again; the employee corrects it and submits it again, to the same approver. Publishes `app.tunako.expenses.report.changes.requested`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "200":
+          description: The report, `changes_requested`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Report" } } }
+        "400": { description: "No reason." }
+        "403": { description: "Not the approver." }
+        "409": { description: "Not submitted." }
+  /api/reports/{id}/validate-receipts:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: validateReceipts
+      summary: '"Valider le contrôle": mark the unchecked receipts of a report conforming (accountant)'
+      description: "Sets every `pending` receipt check of the approved report to `ok` and stamps `receiptsCheckedAt`. Refused while one is `to_review` or `returned`."
+      responses:
+        "200":
+          description: The report.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Report" } } }
+        "403": { description: "Not an accountant." }
+        "409": { description: "A receipt is still to review, or the report is not approved." }
+  /api/reports/{id}/reimburse:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    post:
+      operationId: reimburseReport
+      summary: Note that the transfer was made (accountant; idempotent)
+      description: |
+        "Marquer remboursée": records the day (`reimbursedOn`, today by default) and who. **Nothing is paid.**
+        Only an approved report with an amount to reimburse (an employee advance). Publishes
+        `app.tunako.expenses.report.reimbursed`. If the period is already closed the report goes straight to
+        `closed`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reimbursedOn: { type: string, format: date }
+                note: { type: string, maxLength: 1000 }
+      responses:
+        "200":
+          description: The report, `reimbursed` (or `closed`).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Report" } } }
+        "400": { description: "A day in the future." }
+        "403": { description: "Not an accountant." }
+        "409": { description: "Not approved, or nothing to reimburse." }
+  /api/reports/{id}/comments:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: listReportComments
+      summary: The comments on a report (viewer)
+      description: "The exchange between the employee, the approver and the accounting: the motive of a refusal or of a complement, the answer. Plain text."
+      responses:
+        "200":
+          description: Oldest first.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/ReportComment" } }
+        "403": { description: "Not allowed." }
+    post:
+      operationId: addReportComment
+      summary: Comment on a report (viewer)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties: { text: { type: string, minLength: 1, maxLength: 4000 } }
+      responses:
+        "201":
+          description: The comment.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ReportComment" } } }
+        "403": { description: "Not allowed." }
+  /api/reports/{id}/history:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    get:
+      operationId: getReportHistory
+      summary: What happened to a report (viewer)
+      description: "Creation, submission, approval or refusal, complement asked, reimbursement, closing, and each modification after approval with old and new values. Append only."
+      responses:
+        "200":
+          description: Oldest first.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/HistoryEntry" } }
+        "403": { description: "Not allowed." }
+  /api/accounting/summary:
+    get:
+      operationId: getAccountingSummary
+      summary: The counters of the accounting screen (accountant, finance)
+      description: "To check (approved reports with a receipt to review or not checked), to reimburse (count, total and the next planned day), periods open, to close and closed."
+      responses:
+        "200":
+          description: The summary.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AccountingSummary" } } }
+        "403": { description: "Not an accountant or finance." }
+  /api/periods:
+    get:
+      operationId: listPeriods
+      summary: The accounting periods and their state (accountant, finance)
+      description: "Months, latest first, from the oldest with a report to the current one: state, counts of reports by state, expenses, total and recoverable VAT (null while the period is open and the figure is not final), what is not yet reimbursed, and whether it can be closed (`closable`, and what blocks it)."
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 60, default: 12 } }
+      responses:
+        "200":
+          description: The periods.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Period" } }
+        "403": { description: "Not an accountant or finance." }
+  /api/periods/{period}:
+    parameters:
+      - { $ref: "#/components/parameters/PeriodParam" }
+    get:
+      operationId: getPeriod
+      summary: One period with its reports (accountant, finance)
+      description: 'The month''s reports (employee, title, state, total, recoverable VAT) and the totals, for "Détail de novembre".'
+      responses:
+        "200":
+          description: The period.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PeriodDetail" } } }
+        "403": { description: "Not an accountant or finance." }
+        "404": { description: "No report in that month." }
+  /api/periods/{period}/close:
+    parameters:
+      - { $ref: "#/components/parameters/PeriodParam" }
+    post:
+      operationId: closePeriod
+      summary: Close and lock a period (accountant; idempotent)
+      description: |
+        **Refused while a report of the period is `submitted`** (409 `submitted-reports`, the body lists them with
+        their employee and total, which is what the inactive button says). Otherwise locks every report of the
+        period (see the introduction), moves the drafts and the reports that came back to the next open period (the
+        count is in the answer), stamps `closedAt` and `closedBy`, and journals it. The final export of the
+        period is then available. A closed period is never reopened by this API.
+      responses:
+        "200":
+          description: The period, `closed`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Period" } } }
+        "403": { description: "Not an accountant." }
+        "409":
+          description: "A report is still submitted."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, reports]
+                properties:
+                  code: { const: submitted-reports }
+                  reports:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, title, ownerName, total]
+                      properties:
+                        id: { type: string }
+                        title: { type: string }
+                        ownerName: { type: string }
+                        total: { type: number }
+  /api/exports:
+    get:
+      operationId: listExports
+      summary: The exports made (accountant, finance)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Latest first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExportPage" } } }
+        "403": { description: "Not an accountant or finance." }
+    post:
+      operationId: createExport
+      summary: Export a period as a CSV file in Drive (accountant)
+      description: |
+        One line per expense (columns in the introduction), written to Drive in `Comptabilité / Exports /
+        <YYYY-MM>` as `comptabilite-<YYYY-MM>.csv` (a later one is `-2`...), UTF-8 with a byte order mark, the
+        delimiter and the decimal separator of the settings (`;` and `,` by default). A period not yet closed gives a
+        `provisional` export that is to be redone after the close. The file is Drive's: its rights are the
+        accounting folder's. Journaled. Sent to nobody.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [period]
+              properties:
+                period: { type: string, pattern: "^\\d{4}-\\d{2}$" }
+                format: { enum: [csv], default: csv, description: "The Docs spreadsheet is V2." }
+      responses:
+        "201":
+          description: The export.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Export" } } }
+        "403": { description: "Not an accountant." }
+        "404": { description: "No report to export in that period." }
+        "423": { description: "Drive is unavailable." }
+  /api/exports/preview:
+    get:
+      operationId: previewExport
+      summary: The first lines of an export and its totals (accountant, finance)
+      description: '"Aperçu: 5 premières lignes sur 14" and "14 lignes, 365,78 € TTC. Période pas encore clôturée: export provisoire".'
+      parameters:
+        - { name: period, in: query, required: true, schema: { type: string, pattern: "^\\d{4}-\\d{2}$" } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 5 } }
+      responses:
+        "200":
+          description: The preview.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExportPreview" } } }
+        "403": { description: "Not an accountant or finance." }
+  /api/admin/settings:
+    get:
+      operationId: getExpensesAdminSettings
+      summary: The Expenses settings (accountant, admin)
+      responses:
+        "200":
+          description: The settings.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "403": { description: "Neither an accountant nor an admin." }
+    put:
+      operationId: setExpensesAdminSettings
+      summary: Change the Expenses settings (accountant, admin)
+      description: |
+        The policy (a receipt required for every expense, a reason required for a cap, warning before the
+        submission), the reimbursement calendar (day of the month, `monthsAfter`), the base currency and the accepted
+        currencies, the source of the reference rates, the receipt reader (local always; `ai` only when the AI app
+        is enabled), the default approver for somebody with no manager, the retention of the receipts (years, 10 by
+        default: after it the accountant is proposed their destruction, it is never automatic) and the CSV format.
+        Takes effect for what is entered or decided from then on, never on a closed period. Journaled with old and
+        new values.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminSettings" }
+      responses:
+        "200":
+          description: The settings as saved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSettings" } } }
+        "400":
+          {
+            description: "A day outside 1 to 28 and not `last`, a base currency that is also an accepted one, or a retention under 1 year.",
+          }
+        "403": { description: "Neither an accountant nor an admin." }
+        "422": { description: "`receiptReading.ai` while the AI app is not enabled." }
+  /api/admin/categories:
+    get:
+      operationId: listAdminCategories
+      summary: Every category, inactive ones included (accountant, admin)
+      responses:
+        "200":
+          description: In order.
+          content:
+            {
+              application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Category" } } },
+            }
+        "403": { description: "Neither an accountant nor an admin." }
+    post:
+      operationId: createCategory
+      summary: Add a category (accountant, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CategoryInput" }
+      responses:
+        "201":
+          description: The category.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Category" } } }
+        "400": { description: "A cap with no unit, or a VAT rate out of range." }
+        "403": { description: "Neither an accountant nor an admin." }
+        "409": { description: "A category of that name exists." }
+  /api/admin/categories/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+    patch:
+      operationId: updateCategory
+      summary: Change or deactivate a category (accountant, admin)
+      description: "A category in use is never deleted, it is deactivated (`active` false) and stays on the old expenses. A change of account, VAT or cap applies to expenses entered from then on; the expenses already in reports keep the values they were entered with (their snapshot)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CategoryPatch" }
+      responses:
+        "200":
+          description: The category.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Category" } } }
+        "403": { description: "Neither an accountant nor an admin." }
+        "404": { description: "Unknown category." }
+  /api/admin/fx-rates:
+    get:
+      operationId: listFxRates
+      summary: The reference rates of the table (accountant, admin)
+      parameters:
+        - { name: currency, in: query, schema: { type: string, pattern: "^[A-Z]{3}$" } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Rates, latest first (the daily ones fetched when the source is `ecb` are included).
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/FxRate" } } } }
+        "403": { description: "Neither an accountant nor an admin." }
+    put:
+      operationId: setFxRates
+      summary: Enter reference rates by hand (accountant, admin)
+      description: "Adds or replaces rates for days that are not in a closed period. A rate already used by an expense is never changed there: the expense carries its own copy."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 1
+              maxItems: 400
+              items:
+                type: object
+                additionalProperties: false
+                required: [currency, date, rate]
+                properties:
+                  currency: { type: string, pattern: "^[A-Z]{3}$" }
+                  date: { type: string, format: date }
+                  rate:
+                    {
+                      type: number,
+                      exclusiveMinimum: 0,
+                      description: "Units of the base currency for one unit of `currency`.",
+                    }
+      responses:
+        "200":
+          description: The rates as saved.
+          content:
+            { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/FxRate" } } } }
+        "400": { description: "A currency that is not accepted, or a day in a closed period." }
+        "403": { description: "Neither an accountant nor an admin." }
+  /api/admin/profiles:
+    get:
+      operationId: listProfiles
+      summary: The expense profiles, one per employee (accountant, admin)
+      description: 'Created from People at arrival: the employee, their approver and where it comes from (the manager of People, an override, or the default), their own caps, their end date and situation (`active`, `leaving`, `left`). A leaving employee''s situation shows "départ le 31 déc. 2026".'
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: situation, in: query, schema: { enum: [active, leaving, left] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page, by name.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ProfilePage" } } }
+        "403": { description: "Neither an accountant nor an admin." }
+  /api/admin/profiles/{userId}:
+    parameters:
+      - { name: userId, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getProfile
+      summary: One profile, with the balance of a leaver (accountant, admin)
+      description: "`balance` is what the company still owes the person: approved and submitted reports not yet reimbursed, to include in the final pay (EXP-41, O-149)."
+      responses:
+        "200":
+          description: The profile.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } }
+        "403": { description: "Neither an accountant nor an admin." }
+        "404": { description: "No profile." }
+    put:
+      operationId: setProfile
+      summary: Override the approver or set personal caps (accountant, admin)
+      description: "`approverId` null goes back to the manager of People. A personal cap replaces the policy's for that category (EXP-37); it never raises a cap the report already exceeded when it was submitted. Reports already `submitted` keep their approver unless the manager changed in People. Journaled."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                approverId: { type: [string, "null"] }
+                capOverrides: { type: array, items: { $ref: "#/components/schemas/CapOverride" } }
+      responses:
+        "200":
+          description: The profile.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } }
+        "400": { description: "The approver is the employee, or an unknown category." }
+        "403": { description: "Neither an accountant nor an admin." }
+  /api/admin/roles:
+    get:
+      operationId: listExpensesRoles
+      summary: Who has which role in Expenses, and from which ID group (accountant, admin)
+      description: "Read only: the accountant and finance roles come from the ID groups that give `expenses:accountant` and `expenses:finance`; managers approve through People and are not listed."
+      responses:
+        "200":
+          description: One entry per role.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [role, teams, members]
+                  properties:
+                    role: { enum: [accountant, finance] }
+                    teams:
+                      {
+                        type: array,
+                        items: { type: object, properties: { id: { type: string }, name: { type: string } } },
+                      }
+                    members:
+                      {
+                        type: array,
+                        items:
+                          { type: object, properties: { userId: { type: string }, name: { type: string } } },
+                      }
+        "403": { description: "Neither an accountant nor an admin." }
+  /api/admin/connectors/invoicerr:
+    get:
+      operationId: getInvoicerrConnector
+      summary: The connection to Invoicerr, for rebilling (accountant, admin)
+      description: "A base URL and a reference to a Vault secret that holds Invoicerr's API key (or a write-only key). Same shape as in the CRM and Docs. The key is never returned."
+      responses:
+        "200":
+          description: The connector.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Connector" } } }
+        "403": { description: "Neither an accountant nor an admin." }
+    put:
+      operationId: setInvoicerrConnector
+      summary: Set the connection to Invoicerr (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Connector" }
+      responses:
+        "200":
+          description: The connector as saved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Connector" } } }
+        "400": { description: "A base URL that is not https." }
+        "403": { description: "Not an admin." }
+        "422": { description: "The secret does not exist in Vault." }
+  /api/admin/connectors/invoicerr/test:
+    post:
+      operationId: testInvoicerrConnector
+      summary: Check that Invoicerr answers with that key (admin)
+      responses:
+        "200":
+          description: Reachable and the key is accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties: { ok: { type: boolean }, status: { type: integer }, message: { type: string } }
+        "403": { description: "Not an admin." }
+        "422": { description: "No connector is set." }
+  /api/admin/audit:
+    get:
+      operationId: listExpensesAudit
+      summary: The Expenses journal (accountant, finance, admin)
+      description: "Submission, approval, refusal, complement asked, modification after approval, reimbursement, closing, export, settings and category changes, profile overrides, and the opening of a report by somebody who is neither its owner nor its approver. Timestamped, append only."
+      parameters:
+        - { name: type, in: query, schema: { type: string } }
+        - { name: actorId, in: query, schema: { type: string } }
+        - { name: subject, in: query, schema: { $ref: "#/components/schemas/Urn" } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Entries, latest first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AuditPage" } } }
+        "403": { description: "Not allowed." }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    PeriodParam:
+      name: period
+      in: path
+      required: true
+      description: The month, `2026-11`.
+      schema: { type: string, pattern: "^\\d{4}-\\d{2}$" }
+  schemas:
+    Health:
+      type: object
+      properties: { status: { const: ok }, app: { type: string } }
+    Urn:
+      type: string
+      pattern: "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    Currency: { type: string, pattern: "^[A-Z]{3}$", examples: [EUR] }
+    Money:
+      type: object
+      additionalProperties: false
+      required: [amount, currency]
+      properties:
+        amount: { type: number, minimum: 0 }
+        currency: { $ref: "#/components/schemas/Currency" }
+    PaymentMeans:
+      enum: [employee_advance, company_paid]
+      description: "employee_advance: the employee paid and is reimbursed. company_paid: already settled, nothing to reimburse. There is no card."
+    ReportState: { enum: [draft, submitted, changes_requested, approved, refused, reimbursed, closed] }
+    ExpenseStateFilter:
+      enum:
+        [unattached, draft, submitted, changes_requested, approved, refused, reimbursed, closed, unreadable]
+    SearchHit:
+      type: object
+      required: [urn, type, title]
+      properties:
+        urn: { $ref: "#/components/schemas/Urn" }
+        type: { enum: [report, expense] }
+        title: { type: string }
+        excerpt: { type: string, maxLength: 280 }
+        state: { type: string }
+        ownerName: { type: string }
+        amount: { type: number }
+        currency: { $ref: "#/components/schemas/Currency" }
+    Cap:
+      type: object
+      additionalProperties: false
+      required: [amount, unit]
+      properties:
+        amount: { type: number, exclusiveMinimum: 0, description: "In the base currency." }
+        unit:
+          {
+            enum: [expense, night, guest, day],
+            description: "expense: per receipt (`25 € par repas`, `150 € par achat`); night: per night of an accommodation; guest: per person of an invitation; day: per day of an expense dated over several.",
+          }
+    Category:
+      type: object
+      required: [id, name, accountCode, vatRatePercent, vatRecoverable, active, position]
+      properties:
+        id: { type: string }
+        name: { type: string, examples: [Repas] }
+        accountCode:
+          {
+            type: string,
+            examples: ["6256"],
+            description: "The account of the organization's chart. Free text.",
+          }
+        vatRatePercent:
+          {
+            type: number,
+            minimum: 0,
+            maximum: 100,
+            description: "The proposed rate; the employee may change it.",
+          }
+        vatRecoverable: { type: boolean, description: "The proposed flag." }
+        cap: { oneOf: [{ $ref: "#/components/schemas/Cap" }, { type: "null" }] }
+        priorApproval:
+          {
+            type: boolean,
+            description: "No cap, but the manager's agreement is asked before (`Location de matériel`): the screen says so, nothing is enforced.",
+          }
+        active: { type: boolean }
+        position: { type: integer, minimum: 0 }
+        units:
+          {
+            enum: [none, nights, guests],
+            description: "Which count the employee gives on this category, so that a per night or per guest cap can be checked.",
+          }
+    CategoryInput:
+      type: object
+      additionalProperties: false
+      required: [name, accountCode, vatRatePercent, vatRecoverable]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        accountCode: { type: string, minLength: 1, maxLength: 20 }
+        vatRatePercent: { type: number, minimum: 0, maximum: 100 }
+        vatRecoverable: { type: boolean }
+        cap: { oneOf: [{ $ref: "#/components/schemas/Cap" }, { type: "null" }] }
+        priorApproval: { type: boolean, default: false }
+        units: { enum: [none, nights, guests], default: none }
+        position: { type: integer, minimum: 0 }
+    CategoryPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        accountCode: { type: string, minLength: 1, maxLength: 20 }
+        vatRatePercent: { type: number, minimum: 0, maximum: 100 }
+        vatRecoverable: { type: boolean }
+        cap: { oneOf: [{ $ref: "#/components/schemas/Cap" }, { type: "null" }] }
+        priorApproval: { type: boolean }
+        units: { enum: [none, nights, guests] }
+        active: { type: boolean }
+        position: { type: integer, minimum: 0 }
+    CapOverride:
+      type: object
+      additionalProperties: false
+      required: [categoryId]
+      properties:
+        categoryId: { type: string }
+        cap:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Cap" }, { type: "null" }],
+            description: "Null: no cap for this person on this category.",
+          }
+    FxRate:
+      type: object
+      required: [currency, base, date, rate]
+      properties:
+        currency: { $ref: "#/components/schemas/Currency" }
+        base: { $ref: "#/components/schemas/Currency" }
+        date: { type: string, format: date, description: "The day asked." }
+        rateDate:
+          { type: string, format: date, description: "The day the rate is from, when earlier than `date`." }
+        rate:
+          {
+            type: number,
+            exclusiveMinimum: 0,
+            description: "Units of the base currency for one unit of `currency`.",
+          }
+        source: { enum: [manual, ecb] }
+    Fx:
+      type: object
+      required: [rate, rateDate, source, originalAmount, originalCurrency]
+      description: "What an expense in a foreign currency keeps, never recomputed."
+      properties:
+        originalAmount: { type: number }
+        originalCurrency: { $ref: "#/components/schemas/Currency" }
+        rate: { type: number }
+        rateDate: { type: string, format: date }
+        source: { enum: [manual, ecb] }
+    Reading:
+      type: object
+      required: [status]
+      properties:
+        status:
+          {
+            enum: [pending, read, unreadable, skipped],
+            description: "skipped: a receipt the reader does not handle (a PDF without text and without an image).",
+          }
+        engine: { enum: [local, ai] }
+        fields:
+          type: object
+          description: What was found. Absent fields were not found.
+          properties:
+            date: { type: string, format: date }
+            merchant: { type: string }
+            amount: { type: number }
+            currency: { $ref: "#/components/schemas/Currency" }
+            vatAmount: { type: number }
+            vatRatePercent: { type: number }
+        readAt: { type: [string, "null"], format: date-time }
+    Receipt:
+      type: object
+      required: [id, fileUrn, name, mimeType, page, reading, createdAt]
+      properties:
+        id: { type: string }
+        fileUrn: { $ref: "#/components/schemas/Urn" }
+        name: { type: string }
+        mimeType: { type: string }
+        size: { type: integer }
+        page: { type: integer, minimum: 1 }
+        expenseId: { type: [string, "null"] }
+        reading: { $ref: "#/components/schemas/Reading" }
+        driveFolderUrn:
+          { $ref: "#/components/schemas/Urn", description: "`Notes de frais / Camille Roux / 2026-12`." }
+        createdAt: { type: string, format: date-time }
+    Tax:
+      type: object
+      additionalProperties: false
+      required: [ratePercent, amount, recoverable]
+      properties:
+        ratePercent: { type: number, minimum: 0, maximum: 100 }
+        amount: { type: number, minimum: 0, description: "In the expense's own currency." }
+        recoverable:
+          { type: boolean, description: "False for a foreign VAT, or a category the company cannot deduct." }
+    Warning:
+      type: object
+      required: [kind, message]
+      properties:
+        kind: { enum: [duplicate, cap, no-receipt, receipt-unreadable] }
+        message: { type: string, description: "In the user's language." }
+        duplicateOf: { type: [string, "null"], description: "Id of the expense it looks like." }
+        cap:
+          type: [object, "null"]
+          properties:
+            limit: { type: number }
+            unit: { enum: [expense, night, guest, day] }
+            excess: { type: number }
+            reasonRequired: { type: boolean }
+            reason: { type: [string, "null"], description: "The reason given so far." }
+    Rebill:
+      type: object
+      required: [rebillable]
+      properties:
+        rebillable: { type: boolean }
+        customer:
+          type: [object, "null"]
+          properties:
+            {
+              ref: { type: [string, "null"], description: "Invoicerr's customer id." },
+              name: { type: string },
+            }
+        status: { enum: [none, pending, billed] }
+        invoiceRef:
+          { type: [string, "null"], description: "Invoicerr's reference of the draft the line was added to." }
+        invoiceUrl: { type: [string, "null"], format: uri }
+        billedAt: { type: [string, "null"], format: date-time }
+    ExpenseInput:
+      type: object
+      additionalProperties: false
+      required: [date, merchant, categoryId, amount, paymentMeans]
+      properties:
+        date: { type: string, format: date }
+        merchant: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 500 }
+        categoryId: { type: string }
+        amount: { $ref: "#/components/schemas/Money" }
+        tax: { $ref: "#/components/schemas/Tax" }
+        paymentMeans: { $ref: "#/components/schemas/PaymentMeans" }
+        units:
+          { type: integer, minimum: 1, description: "Nights or guests, for a category that counts them." }
+        comment: { type: string, maxLength: 1000 }
+        receiptIds: { type: array, maxItems: 20, items: { type: string } }
+        reportId: { type: string }
+        rebill:
+          {
+            type: object,
+            additionalProperties: false,
+            properties:
+              {
+                rebillable: { type: boolean },
+                customerRef: { type: string },
+                customerName: { type: string },
+              },
+          }
+        capReason: { type: string, maxLength: 1000 }
+        ackDuplicate: { type: boolean, default: false }
+        accountUrn:
+          {
+            $ref: "#/components/schemas/Urn",
+            description: "V2 tag: a CRM account or a Tasks project (EXP-23). Stored, not yet used.",
+          }
+    ExpensePatch:
+      type: object
+      additionalProperties: false
+      properties:
+        date: { type: string, format: date }
+        merchant: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: [string, "null"] }
+        categoryId: { type: string }
+        amount: { $ref: "#/components/schemas/Money" }
+        tax: { $ref: "#/components/schemas/Tax" }
+        paymentMeans: { $ref: "#/components/schemas/PaymentMeans" }
+        units: { type: [integer, "null"], minimum: 1 }
+        comment: { type: [string, "null"] }
+        receiptIds: { type: array, maxItems: 20, items: { type: string } }
+        rebill:
+          {
+            type: object,
+            additionalProperties: false,
+            properties:
+              {
+                rebillable: { type: boolean },
+                customerRef: { type: [string, "null"] },
+                customerName: { type: [string, "null"] },
+              },
+          }
+        capReason: { type: [string, "null"] }
+        ackDuplicate: { type: boolean }
+        accountCode: { type: string, description: "The accountant's correction after approval." }
+    ExpenseCheckRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        expenseId:
+          { type: string, description: "The expense being edited, excluded from the duplicate search." }
+        date: { type: string, format: date }
+        merchant: { type: string }
+        categoryId: { type: string }
+        amount: { $ref: "#/components/schemas/Money" }
+        units: { type: integer, minimum: 1 }
+        receiptIds: { type: array, items: { type: string } }
+    ExpenseCheck:
+      type: object
+      required: [warnings]
+      properties:
+        warnings: { type: array, items: { $ref: "#/components/schemas/Warning" } }
+        duplicates: { type: array, items: { $ref: "#/components/schemas/Expense" } }
+        suggestedTax:
+          {
+            type: [object, "null"],
+            properties: { ratePercent: { type: number }, recoverable: { type: boolean } },
+          }
+        accountCode: { type: [string, "null"] }
+        conversion:
+          type: [object, "null"]
+          properties:
+            rate: { type: number }
+            rateDate: { type: string, format: date }
+            amountBase: { type: number }
+        reading: { $ref: "#/components/schemas/Reading" }
+    Expense:
+      type: object
+      required:
+        [
+          id,
+          urn,
+          ownerId,
+          date,
+          merchant,
+          categoryId,
+          amount,
+          amountBase,
+          tax,
+          paymentMeans,
+          state,
+          receipts,
+          warnings,
+        ]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        ownerId: { type: string }
+        ownerName: { type: string }
+        date: { type: string, format: date }
+        merchant: { type: string }
+        description: { type: [string, "null"] }
+        categoryId: { type: string }
+        categoryName: { type: string }
+        accountCode:
+          {
+            type: string,
+            description: "The account when the expense was entered, corrected by the accountant if need be.",
+          }
+        amount: { $ref: "#/components/schemas/Money" }
+        amountBase:
+          {
+            type: number,
+            description: "Including tax, in the base currency: the amount, or the converted one.",
+          }
+        fx: { oneOf: [{ $ref: "#/components/schemas/Fx" }, { type: "null" }] }
+        tax: { $ref: "#/components/schemas/Tax" }
+        amountExclTaxBase: { type: number }
+        paymentMeans: { $ref: "#/components/schemas/PaymentMeans" }
+        units: { type: [integer, "null"] }
+        comment: { type: [string, "null"] }
+        state: { $ref: "#/components/schemas/ExpenseStateFilter" }
+        reportId: { type: [string, "null"] }
+        reportUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        reportTitle: { type: [string, "null"] }
+        receipts: { type: array, items: { $ref: "#/components/schemas/Receipt" } }
+        readFields:
+          {
+            type: array,
+            items: { enum: [date, merchant, amount, currency, vat] },
+            description: 'Fields filled by the reader and not changed since: the screen marks them "Lu sur le reçu".',
+          }
+        warnings: { type: array, items: { $ref: "#/components/schemas/Warning" } }
+        capReason: { type: [string, "null"] }
+        rebill: { $ref: "#/components/schemas/Rebill" }
+        receiptCheck:
+          type: object
+          properties:
+            status: { enum: [pending, ok, to_review, returned] }
+            note: { type: [string, "null"] }
+            by: { type: [string, "null"] }
+            at: { type: [string, "null"], format: date-time }
+        locked: { type: boolean, description: "Its period is closed." }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ExpensePage:
+      type: object
+      required: [items, totals, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Expense" } }
+        totals:
+          type: object
+          description: "What the tiles show, for the caller's own expenses (`scope` mine) or for the list."
+          properties:
+            toReimburse: { type: number }
+            awaitingApproval: { type: number }
+            notYetSubmitted: { type: number }
+            notYetSubmittedCount: { type: integer }
+            unattachedCount: { type: integer }
+            nextReimbursementOn: { type: [string, "null"], format: date }
+            currency: { $ref: "#/components/schemas/Currency" }
+        nextCursor: { type: [string, "null"] }
+    ReportInput:
+      type: object
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        period: { type: string, pattern: "^\\d{4}-\\d{2}$" }
+        expenseIds: { type: array, items: { type: string } }
+    ReportTotals:
+      type: object
+      required: [total, currency, vatRecoverable, toReimburse, companyPaid]
+      properties:
+        total: { type: number, description: "Including tax, base currency." }
+        currency: { $ref: "#/components/schemas/Currency" }
+        vatRecoverable: { type: number }
+        toReimburse: { type: number, description: "The employee advances." }
+        companyPaid: { type: number }
+    Report:
+      type: object
+      required: [id, urn, title, ownerId, state, period, totals, expenseCount]
+      properties:
+        id: { type: string }
+        urn: { $ref: "#/components/schemas/Urn" }
+        title: { type: string }
+        ownerId: { type: string }
+        ownerName: { type: string }
+        state: { $ref: "#/components/schemas/ReportState" }
+        period: { type: string, pattern: "^\\d{4}-\\d{2}$" }
+        from: { type: [string, "null"], format: date, description: "First expense date." }
+        to: { type: [string, "null"], format: date }
+        approverId: { type: [string, "null"] }
+        approverName: { type: [string, "null"] }
+        totals: { $ref: "#/components/schemas/ReportTotals" }
+        expenseCount: { type: integer, minimum: 0 }
+        capExceededCount: { type: integer, minimum: 0 }
+        rebillable:
+          {
+            type: [object, "null"],
+            properties: { count: { type: integer }, customers: { type: array, items: { type: string } } },
+          }
+        reason:
+          { type: [string, "null"], description: "The motive of the last refusal or complement request." }
+        submittedAt: { type: [string, "null"], format: date-time }
+        decidedAt: { type: [string, "null"], format: date-time }
+        decidedBy: { type: [string, "null"] }
+        plannedReimbursementOn: { type: [string, "null"], format: date }
+        reimbursedOn: { type: [string, "null"], format: date }
+        reimbursedBy: { type: [string, "null"] }
+        receiptsCheckedAt: { type: [string, "null"], format: date-time }
+        receiptsToReview: { type: integer, minimum: 0 }
+        closedAt: { type: [string, "null"], format: date-time }
+        locked: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ReportDetail:
+      allOf:
+        - { $ref: "#/components/schemas/Report" }
+        - type: object
+          required: [expenses]
+          properties:
+            expenses: { type: array, items: { $ref: "#/components/schemas/Expense" } }
+            unattached:
+              type: array
+              description: "For the owner of an editable report: their unattached expenses, to add."
+              items: { $ref: "#/components/schemas/Expense" }
+            drive:
+              {
+                type: object,
+                properties: { folderUrn: { $ref: "#/components/schemas/Urn" } },
+                description: "The month folder of the receipts.",
+              }
+    ReportPage:
+      type: object
+      required: [items, counts, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Report" } }
+        counts:
+          type: object
+          description: "Tab counters of the scope, by state."
+          properties:
+            all: { type: integer }
+            draft: { type: integer }
+            submitted: { type: integer }
+            changes_requested: { type: integer }
+            approved: { type: integer }
+            refused: { type: integer }
+            reimbursed: { type: integer }
+            closed: { type: integer }
+        totals:
+          type: object
+          properties:
+            total: { type: number }
+            toReimburse: { type: number }
+            currency: { $ref: "#/components/schemas/Currency" }
+            byPlannedDate:
+              type: array
+              items:
+                {
+                  type: object,
+                  properties:
+                    {
+                      date: { type: string, format: date },
+                      toReimburse: { type: number },
+                      reports: { type: integer },
+                    },
+                }
+        nextCursor: { type: [string, "null"] }
+    ReportCheck:
+      type: object
+      required: [code, status, message]
+      properties:
+        code: { enum: [receipts, required-fields, caps, duplicates, period] }
+        status: { enum: [ok, warning, blocking] }
+        message: { type: string }
+        expenseIds: { type: array, items: { type: string }, description: The lines it is about. }
+    Reason:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+    ReportComment:
+      type: object
+      required: [id, authorId, text, createdAt]
+      properties:
+        id: { type: string }
+        authorId: { type: string }
+        authorName: { type: string }
+        text: { type: string }
+        createdAt: { type: string, format: date-time }
+    HistoryEntry:
+      type: object
+      required: [id, at, type, actorId]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        type:
+          {
+            enum:
+              [
+                created,
+                submitted,
+                approved,
+                refused,
+                changes_requested,
+                reimbursed,
+                closed,
+                modified-after-approval,
+                receipt-checked,
+                receipt-returned,
+                moved-to-period,
+              ],
+          }
+        actorId: { type: string }
+        detail: { type: object, additionalProperties: true }
+    AccountingSummary:
+      type: object
+      required: [toCheck, toReimburse, periods]
+      properties:
+        toCheck: { type: integer, description: "Approved reports with a receipt to review or never checked." }
+        toReimburse:
+          type: object
+          properties:
+            count: { type: integer }
+            total: { type: number }
+            currency: { $ref: "#/components/schemas/Currency" }
+            nextPlannedOn: { type: [string, "null"], format: date }
+        periods:
+          {
+            type: object,
+            properties: { open: { type: integer }, toClose: { type: integer }, closed: { type: integer } },
+          }
+    Period:
+      type: object
+      required: [period, state, reports, expenseCount, closable]
+      properties:
+        period: { type: string, pattern: "^\\d{4}-\\d{2}$" }
+        state:
+          {
+            enum: [open, to_close, closed],
+            description: "to_close: the month is over and it is not closed. open: the current month, or later.",
+          }
+        reports:
+          type: object
+          properties:
+            total: { type: integer }
+            draft: { type: integer }
+            submitted: { type: integer }
+            changes_requested: { type: integer }
+            approved: { type: integer }
+            refused: { type: integer }
+            reimbursed: { type: integer }
+            closed: { type: integer }
+        expenseCount: { type: integer }
+        total: { type: number }
+        vatRecoverable:
+          { type: [number, "null"], description: "Null while the period is open: final at the close." }
+        notYetReimbursed: { type: integer }
+        currency: { $ref: "#/components/schemas/Currency" }
+        closable: { type: boolean }
+        blockedBy:
+          type: [object, "null"]
+          properties: { submittedReports: { type: integer } }
+        closedAt: { type: [string, "null"], format: date-time }
+        closedBy: { type: [string, "null"] }
+        movedToNext:
+          {
+            type: integer,
+            description: "On the answer of a close: drafts and returned reports moved to the next open period.",
+          }
+        exportedAt: { type: [string, "null"], format: date-time }
+    PeriodDetail:
+      allOf:
+        - { $ref: "#/components/schemas/Period" }
+        - type: object
+          required: [items]
+          properties:
+            items: { type: array, items: { $ref: "#/components/schemas/Report" } }
+    ExportLine:
+      type: object
+      required:
+        [
+          date,
+          employee,
+          merchant,
+          category,
+          accountCode,
+          amountExclTax,
+          vat,
+          amountInclTax,
+          paymentMeans,
+          rebillable,
+        ]
+      properties:
+        date: { type: string, format: date }
+        employee: { type: string }
+        merchant: { type: string }
+        category: { type: string }
+        accountCode: { type: string }
+        amountExclTax: { type: number }
+        vat: { type: number }
+        amountInclTax: { type: number }
+        paymentMeans: { $ref: "#/components/schemas/PaymentMeans" }
+        rebillable: { type: boolean }
+        receiptFileUrn:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }],
+            description: "The Drive link of the receipt.",
+          }
+    ExportPreview:
+      type: object
+      required: [period, provisional, lineCount, total, currency, lines]
+      properties:
+        period: { type: string }
+        provisional: { type: boolean }
+        lineCount: { type: integer }
+        total: { type: number }
+        currency: { $ref: "#/components/schemas/Currency" }
+        lines: { type: array, items: { $ref: "#/components/schemas/ExportLine" } }
+        destination: { type: string, examples: ["Comptabilité / Exports / 2026-11"] }
+    Export:
+      type: object
+      required: [id, period, format, lineCount, total, currency, fileUrn, provisional, createdAt, createdBy]
+      properties:
+        id: { type: string }
+        period: { type: string }
+        format: { enum: [csv] }
+        lineCount: { type: integer }
+        total: { type: number }
+        currency: { $ref: "#/components/schemas/Currency" }
+        fileUrn: { $ref: "#/components/schemas/Urn" }
+        fileName: { type: string }
+        provisional: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string }
+    ExportPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Export" } }
+        nextCursor: { type: [string, "null"] }
+    Profile:
+      type: object
+      required: [userId, name, approver, situation]
+      properties:
+        userId: { type: string }
+        employeeUrn: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+        name: { type: string }
+        jobTitle: { type: [string, "null"] }
+        approver:
+          type: object
+          properties:
+            userId: { type: [string, "null"] }
+            name: { type: [string, "null"] }
+            source: { enum: [people, override, default, none] }
+        capOverrides: { type: array, items: { $ref: "#/components/schemas/CapOverride" } }
+        situation: { enum: [active, leaving, left] }
+        endsOn: { type: [string, "null"], format: date }
+        balance:
+          type: object
+          description: "What the company still owes the person."
+          properties:
+            amount: { type: number }
+            currency: { $ref: "#/components/schemas/Currency" }
+            reports: { type: integer }
+    ProfilePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Profile" } }
+        nextCursor: { type: [string, "null"] }
+    ExpensesConfig:
+      type: object
+      required:
+        [roles, profile, categories, baseCurrency, currencies, policy, reimbursementIfApprovedToday, apps]
+      properties:
+        roles:
+          type: object
+          required: [approver, accountant, finance]
+          properties:
+            approver:
+              {
+                type: boolean,
+                description: "Somebody reports to the caller, or they are an approver by override.",
+              }
+            accountant: { type: boolean }
+            finance: { type: boolean }
+            admin: { type: boolean }
+        profile:
+          {
+            oneOf: [{ $ref: "#/components/schemas/Profile" }, { type: "null" }],
+            description: "Null for a person with no profile (an external, a service).",
+          }
+        categories: { type: array, items: { $ref: "#/components/schemas/Category" } }
+        baseCurrency: { $ref: "#/components/schemas/Currency" }
+        currencies:
+          {
+            type: array,
+            items: { $ref: "#/components/schemas/Currency" },
+            description: "Accepted besides the base.",
+          }
+        policy:
+          type: object
+          required: [receiptRequired, capReasonRequired, warnBeforeSubmit]
+          properties:
+            receiptRequired: { type: boolean }
+            capReasonRequired: { type: boolean }
+            warnBeforeSubmit: { type: boolean }
+        reimbursementIfApprovedToday: { type: string, format: date }
+        apps:
+          type: object
+          properties:
+            chat: { type: boolean }
+            mail: { type: boolean }
+            ai: { type: boolean }
+            people: { type: boolean }
+            invoicerr: { type: boolean, description: "The connector is set (not an app of the suite)." }
+    AdminSettings:
+      type: object
+      required:
+        [policy, reimbursement, baseCurrency, currencies, fxSource, receiptReading, retentionYears, csv]
+      properties:
+        policy:
+          type: object
+          required: [receiptRequired, capReasonRequired, warnBeforeSubmit]
+          properties:
+            receiptRequired: { type: boolean, default: true }
+            capReasonRequired: { type: boolean, default: true }
+            warnBeforeSubmit: { type: boolean, default: true }
+        reimbursement:
+          type: object
+          required: [day, monthsAfter]
+          properties:
+            day: { oneOf: [{ type: integer, minimum: 1, maximum: 28 }, { const: last }], default: 15 }
+            monthsAfter:
+              {
+                type: integer,
+                minimum: 0,
+                maximum: 3,
+                default: 1,
+                description: "0: the same month, 1: the month after the approval.",
+              }
+        baseCurrency: { $ref: "#/components/schemas/Currency" }
+        currencies: { type: array, items: { $ref: "#/components/schemas/Currency" } }
+        fxSource:
+          {
+            enum: [manual, ecb],
+            default: manual,
+            description: "`manual` by default: nothing leaves the server until the admin turns the ECB feed on.",
+          }
+        receiptReading:
+          type: object
+          required: [local]
+          properties:
+            local: { const: true, readOnly: true }
+            ai: { type: boolean, default: false, description: "Only with the AI app." }
+        defaultApproverId: { type: [string, "null"], description: "For somebody with no manager." }
+        retentionYears: { type: integer, minimum: 1, maximum: 30, default: 10 }
+        csv:
+          type: object
+          required: [delimiter, decimalSeparator]
+          properties:
+            delimiter: { enum: [";", ","], default: ";" }
+            decimalSeparator: { enum: [",", "."], default: "," }
+    Connector:
+      type: object
+      additionalProperties: false
+      required: [enabled, baseUrl]
+      properties:
+        enabled: { type: boolean }
+        baseUrl: { type: string, format: uri, description: "https only (http for localhost)." }
+        secretRef:
+          {
+            type: [string, "null"],
+            description: "URN of the Vault secret that holds Invoicerr's API key. Preferred.",
+          }
+        apiKey:
+          {
+            type: string,
+            writeOnly: true,
+            description: "A key typed here instead; stored encrypted, never returned.",
+          }
+        apiKeySet: { type: boolean, readOnly: true }
+    AuditPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, at, type, actorId]
+            properties:
+              id: { type: string }
+              at: { type: string, format: date-time }
+              type:
+                {
+                  type: string,
+                  examples:
+                    [
+                      report.submitted,
+                      report.approved,
+                      report.modified-after-approval,
+                      period.closed,
+                      export.created,
+                      settings.changed,
+                    ],
+                }
+              actorId: { type: string }
+              subject: { oneOf: [{ $ref: "#/components/schemas/Urn" }, { type: "null" }] }
+              detail: { type: object, additionalProperties: true }
+        nextCursor: { type: [string, "null"] }
