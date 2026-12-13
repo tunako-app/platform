@@ -361,6 +361,14 @@ channels:
     messages:
       tasksLifecycleReported: { $ref: "#/components/messages/tasksLifecycleReported" }
 
+  crmAccountCreated:
+    address: tunako.crm.account.created
+    messages:
+      crmAccountCreated: { $ref: "#/components/messages/crmAccountCreated" }
+  crmAccountUpdated:
+    address: tunako.crm.account.updated
+    messages:
+      crmAccountUpdated: { $ref: "#/components/messages/crmAccountUpdated" }
   crmOpportunityWon:
     address: tunako.crm.opportunity.won
     messages:
@@ -1039,6 +1047,22 @@ operations:
     action: receive
     channel: { $ref: "#/channels/idUserDisabled" }
     summary: "Tasks takes the tasks off the queue and tells the project owners."
+  crmPublishesAccountCreated:
+    action: send
+    channel: { $ref: "#/channels/crmAccountCreated" }
+    summary: "Crm publishes a new client account: its name, owner, SIREN and city (outbox)."
+  hubConsumesCrmAccountCreated:
+    action: receive
+    channel: { $ref: "#/channels/crmAccountCreated" }
+    summary: "Hub puts the account in the search, found by whoever OpenFGA lets view it."
+  crmPublishesAccountUpdated:
+    action: send
+    channel: { $ref: "#/channels/crmAccountUpdated" }
+    summary: "Crm publishes an account whose name, SIREN or city changed (outbox)."
+  hubConsumesCrmAccountUpdated:
+    action: receive
+    channel: { $ref: "#/channels/crmAccountUpdated" }
+    summary: "Hub refreshes the account's search document."
   crmPublishesOpportunityWon:
     action: send
     channel: { $ref: "#/channels/crmOpportunityWon" }
@@ -2008,6 +2032,24 @@ components:
           - properties:
               type: { const: app.tunako.tasks.lifecycle.reported }
               data: { $ref: "events/lifecycle-reported.schema.json" }
+    crmAccountCreated:
+      name: app.tunako.crm.account.created
+      title: A client account was created
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.crm.account.created }
+              data: { $ref: "events/crm-account-changed.schema.json" }
+    crmAccountUpdated:
+      name: app.tunako.crm.account.updated
+      title: A client account was changed
+      payload:
+        allOf:
+          - { $ref: "events/envelope.schema.json" }
+          - properties:
+              type: { const: app.tunako.crm.account.updated }
+              data: { $ref: "events/crm-account-changed.schema.json" }
     crmOpportunityWon:
       name: app.tunako.crm.opportunity.won
       title: An opportunity was won

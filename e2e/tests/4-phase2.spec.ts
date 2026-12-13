@@ -3,6 +3,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import {
   api,
+  arrivalSummary,
   as,
   boardRow,
   createEmployee,
@@ -100,7 +101,7 @@ test.describe('an arrival, from People to Mail, Chat, Tasks and Notes', () => {
       await createEmployee(page, { ...nora, job: 'Commerciale', team, manager: marc.name });
       await expect(page.getByRole('heading', { name: `Arrivée de ${nora.name}` })).toBeVisible();
       await waitForArrival(page);
-      await expect(page.getByText('6 applis sur 6 prêtes')).toBeVisible();
+      await expect(page.getByText(arrivalSummary)).toBeVisible();
       // Each app's own report, in its own words, not just "Fait".
       for (const app of ['Mail', 'Chat', 'Tasks', 'Notes'])
         await expect(boardRow(page, app)).not.toContainText('En erreur');
@@ -204,7 +205,7 @@ test.describe('what each app made for the new employee', () => {
         .getByRole('link', { name: new RegExp(nora.name) })
         .first()
         .click();
-      await expect(page.getByText('6 applis sur 6 prêtes')).toBeVisible();
+      await expect(page.getByText(arrivalSummary)).toBeVisible();
       for (const app of ['Mail', 'Chat', 'Tasks', 'Notes'])
         await expect(boardRow(page, app)).toContainText('Fait');
     });

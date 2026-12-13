@@ -94,8 +94,9 @@ info:
     account carries the app role `drive:act-as` and sends `X-Tunako-Act-As: <userId>`. Drive then checks
     OpenFGA for that user, not for the service account, writes the user as the author of the version and adds
     `via` (the service account) to the file's activity. A token without the role that sends the header
-    gets 403. The header is accepted on the operations that list it and nowhere else, and never to share or
-    to delete.
+    gets 403. The header is accepted on the operations that list it and nowhere else, never to delete or to
+    unshare, and to share only read access with a person (`POST /api/files/{id}/shares` with `role` reader:
+    Expenses opens a report's receipts to its approver; the user owns them).
 servers:
   - url: http://localhost:5103
 security:
@@ -786,6 +787,8 @@ paths:
         "403": { description: "Only the owner may list shares." }
     post:
       operationId: shareFile
+      parameters:
+        - { $ref: "#/components/parameters/ActAs" }
       summary: Share a file with a user or a team (owner, idempotent)
       description: A user share emits `app.tunako.drive.file.shared`. Sharing again with another `role` changes the role.
       requestBody:
@@ -796,7 +799,7 @@ paths:
       responses:
         "204": { description: "Shared." }
         "400": { description: "`owner` is only for a user." }
-        "403": { description: "Only the owner may share." }
+        "403": { description: "Only the owner may share; acting for a user, only `reader` for a user." }
         "404": { description: "Unknown file." }
     delete:
       operationId: unshareFile
@@ -1525,7 +1528,7 @@ components:
       name: X-Tunako-Act-As
       in: header
       required: false
-      description: "User id the call is made for. Only the ID service accounts of Docs and Sign (role `drive:act-as`) may send it; the rights checked are the user's."
+      description: "User id the call is made for. Only an ID service account with the role `drive:act-as` (Docs, Sign, Expenses, CRM) may send it; the rights checked are the user's."
       schema: { type: string }
   schemas:
     FileLock:

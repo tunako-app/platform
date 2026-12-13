@@ -7,12 +7,31 @@ import { connect } from '@nats-io/transport-node';
 import { type Browser, type BrowserContext, expect, type Page } from '@playwright/test';
 import pg from 'pg';
 
-const e2eDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+export const e2eDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const run = JSON.parse(readFileSync(join(e2eDir, '.run', 'state.json'), 'utf8')) as {
   run: string;
   org: string;
-  urls: Record<'id' | 'people' | 'drive' | 'home' | 'hub' | 'chat' | 'tasks' | 'mail' | 'notes', string>;
+  urls: Record<
+    | 'id'
+    | 'people'
+    | 'drive'
+    | 'home'
+    | 'hub'
+    | 'chat'
+    | 'tasks'
+    | 'mail'
+    | 'notes'
+    | 'crm'
+    | 'docs'
+    | 'sign'
+    | 'expenses',
+    string
+  >;
   mailDomain: string;
+  /** The mailbox of the outside signer of the Sign story, made in Stalwart by `up`. */
+  externalMail: { address: string; accountId: string };
+  /** The fakes standing for Invoicerr and the public company register. */
+  fakes: { invoicerr: string; register: string };
   admin: { id: string; name: string; enrolUrl: string };
   cli: { cwd: string; env: Record<string, string> };
 };
@@ -124,6 +143,33 @@ export async function api(token: string, app: App, path: string) {
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
 
+/** Any call to an app's API with a person's token: the status, the JSON body (or the text) and the headers. */
+export async function call(
+  token: string,
+  app: App,
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+) {
+  const res = await fetch(urls[app] + path, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...headers,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let parsed: unknown = text;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {}
+  // biome-ignore lint/suspicious/noExplicitAny: the body of any route; each test reads the fields it knows
+  return { status: res.status, body: parsed as any, headers: res.headers };
+}
+
 /** The token's payload. */
 export function claims(token: string): Record<string, unknown> {
   return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
@@ -158,8 +204,9 @@ export async function createEmployee(
 /** The arrival board's row of an app ("ID", "Drive"). */
 export const boardRow = (page: Page, app: string) => page.getByRole('row', { name: new RegExp(`^${app} `) });
 
-/** The apps that report an arrival to People's board: the six of TUNAKO_APPS that have something to do. */
-export const arrivalApps = ['ID', 'Mail', 'Chat', 'Drive', 'Notes', 'Tasks'];
+/** The apps that report an arrival to People's board: the eight of TUNAKO_APPS that have something to do (Docs only when it has onboarding templates, Sign never). */
+export const arrivalApps = ['ID', 'Mail', 'Chat', 'Drive', 'Notes', 'Tasks', 'Expenses', 'CRM'];
+export const arrivalSummary = `${arrivalApps.length} applis sur ${arrivalApps.length} prêtes`;
 
 /** Waits for every enabled app to report on the arrival board. */
 export async function waitForArrival(page: Page) {
@@ -257,4 +304,77 @@ export async function sql<T = Record<string, unknown>>(
   } finally {
     await client.end();
   }
+}
+
+/**
+ * The mails of an account of the local Stalwart, read with the server's own administrator (the way Mail reads any
+ * mailbox): the outside signer of the Sign story is not a person of the organisation, so no screen shows her mail.
+ * The product is not changed for this: the mail leaves Sign through Mail, reaches Stalwart and lands in the box.
+ */
+export async function mailsOf(
+  accountId: string,
+): Promise<Array<{ subject: string; text: string; at: string }>> {
+  const stalwart = process.env.STALWART_URL ?? 'http://127.0.0.1:5190';
+  const password = readFileSync(
+    join(process.env.MAIL_DIR ?? join(e2eDir, '..', '..', 'mail'), '.env.dev'),
+    'utf8',
+  ).match(/^STALWART_ADMIN_PASSWORD=(.*)$/m)?.[1];
+  const res = await fetch(`${stalwart}/jmap/`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${Buffer.from(`admin:${password}`).toString('base64')}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'],
+      methodCalls: [
+        ['Email/query', { accountId, sort: [{ property: 'receivedAt', isAscending: true }] }, 'q'],
+        [
+          'Email/get',
+          {
+            accountId,
+            '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
+            properties: ['subject', 'receivedAt', 'textBody', 'bodyValues'],
+            fetchTextBodyValues: true,
+          },
+          'g',
+        ],
+      ],
+    }),
+  });
+  const body = await res.json();
+  const list = body.methodResponses.find((m: [string]) => m[0] === 'Email/get')?.[1].list ?? [];
+  return list.map(
+    (m: {
+      subject: string;
+      receivedAt: string;
+      textBody: Array<{ partId: string }>;
+      bodyValues: Record<string, { value: string }>;
+    }) => ({
+      subject: m.subject,
+      at: m.receivedAt,
+      text: m.textBody.map((p) => m.bodyValues[p.partId]?.value ?? '').join('\n'),
+    }),
+  );
+}
+
+/**
+ * Gives a team the app roles of ID's `app-roles` (a group's roles, which every app reads from its members' tokens). ID makes
+ * the group a moment after People makes the team, so the call is repeated until ID knows it.
+ */
+export async function setTeamRoles(
+  page: Page,
+  teamName: string,
+  roles: Array<{ app: string; role: string }>,
+) {
+  const teams = await api(await tokenOf(page, 'people'), 'people', '/api/teams');
+  const team = teams.body.find((t: { name: string }) => t.name === teamName);
+  expect(team, `the team ${teamName}`).toBeTruthy();
+  await open(page, 'id', '/account/security');
+  const idToken = await tokenOf(page, 'id');
+  await expect
+    .poll(async () => (await call(idToken, 'id', 'PUT', `/api/teams/${team.id}/app-roles`, roles)).status, {
+      timeout: 30_000,
+    })
+    .toBe(200);
 }

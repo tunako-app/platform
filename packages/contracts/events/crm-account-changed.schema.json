@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunako.dev/events/crm-account-changed.schema.json",
+  "title": "CrmAccountChangedData",
+  "description": "Data of app.tunako.crm.account.created and .updated (one schema): a client account was made, or its name, SIREN or city changed. The subject is the account. Consumers: the hub (the search document: the account's name, SIREN and city, found by whoever OpenFGA lets view `account:<id>`, so a colleague outside the owning team never gets it). The CRM sends no contact, no amount and no note: those stay in the CRM. A deleted account is the open `.deleted` event.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["accountUrn", "name", "ownerId", "refs"],
+  "properties": {
+    "accountUrn": {
+      "type": "string",
+      "pattern": "^urn:tunako:[a-z0-9-]+:[a-z]+:[a-z]+:[A-Za-z0-9_-]+$"
+    },
+    "name": {
+      "type": "string",
+      "description": "The account's legal name."
+    },
+    "ownerId": {
+      "type": "string",
+      "description": "User id of the salesperson who owns it."
+    },
+    "siren": {
+      "type": ["string", "null"],
+      "description": "The nine digits, null when unknown."
+    },
+    "city": {
+      "type": ["string", "null"]
+    },
+    "refs": {
+      "$ref": "refs.schema.json"
+    }
+  }
+}

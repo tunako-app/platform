@@ -197,6 +197,49 @@ describe('hub (real Postgres, JetStream, OpenFGA, Meilisearch)', () => {
     });
   });
 
+  describe('phase 3: CRM accounts', () => {
+    const ACCOUNT = urn('crm', 'account', 'a1'); // alice owns it, bob reads it, carol is outside the owning team
+    const ACCOUNT_WORD = `vrd${id}`;
+    const accountEvent = (type: 'created' | 'updated', extra: Record<string, unknown> = {}) =>
+      hub.event(`app.tunako.crm.account.${type}` as never, ACCOUNT, {
+        accountUrn: ACCOUNT,
+        name: `Menuiserie ${ACCOUNT_WORD}`,
+        ownerId: 'alice',
+        siren: null,
+        city: 'Lyon',
+        refs: [],
+        ...extra,
+      } as never);
+
+    beforeAll(() =>
+      hub.grant([
+        { user: 'user:alice', relation: 'owner', object: `account:${rawId(ACCOUNT)}` },
+        { user: 'user:bob', relation: 'reader', object: `account:${rawId(ACCOUNT)}` },
+      ]),
+    );
+
+    it('indexes an account for who may view it, follows a rename, and forgets it when it is deleted', async () => {
+      await hub.publish(accountEvent('created'));
+      await hub.drained();
+      expect((await queries.search('alice', ACCOUNT_WORD)).map((h) => [h.urn, h.app, h.type])).toEqual([
+        [ACCOUNT, 'crm', 'account'],
+      ]);
+      expect((await queries.search('bob', ACCOUNT_WORD)).map((h) => h.urn)).toEqual([ACCOUNT]);
+      // Outside the owning team: OpenFGA says no, so the hit never reaches carol.
+      expect(await queries.search('carol', ACCOUNT_WORD)).toEqual([]);
+
+      await hub.publish(accountEvent('updated', { name: `Atelier ${ACCOUNT_WORD}`, siren: '552100554' }));
+      await hub.drained();
+      expect((await queries.search('alice', '552100554')).map((h) => h.title)).toEqual([
+        `Atelier ${ACCOUNT_WORD}`,
+      ]);
+
+      await hub.publish(deleted(ACCOUNT, 'crm', 'account'));
+      await hub.drained();
+      expect(await queries.search('alice', ACCOUNT_WORD)).toEqual([]);
+    });
+  });
+
   describe('phase 2: Notes pages, reassigned tasks and encrypted conversations', () => {
     const SPACE = urn('notes', 'space', 's1'); // alice writes, bob reads, carol is outside
     const PAGE = urn('notes', 'page', 'p1');
