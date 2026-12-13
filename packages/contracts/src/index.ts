@@ -6,6 +6,7 @@ import type { ChatChannelArchivedData } from './generated/chat-channel-archived.
 import type { ChatChannelCreatedData } from './generated/chat-channel-created.js';
 import type { ChatConversationNotifiedData } from './generated/chat-conversation-notified.js';
 import type { ChatMessageCreatedData } from './generated/chat-message-created.js';
+import type { CrmAccountChangedData } from './generated/crm-account-changed.js';
 import type { CrmOpportunityClosedData } from './generated/crm-opportunity-closed.js';
 import type { DeletedData } from './generated/deleted.js';
 import type { DevicesEquipmentReturnedData } from './generated/devices-equipment-returned.js';
@@ -84,6 +85,7 @@ export type {
   ChatChannelCreatedData,
   ChatConversationNotifiedData,
   ChatMessageCreatedData,
+  CrmAccountChangedData,
   CrmOpportunityClosedData,
   DeletedData,
   DevicesEquipmentReturnedData,
@@ -238,6 +240,8 @@ export interface EventDataByType {
   'app.tunako.tasks.project.created': TasksProjectCreatedData;
   'app.tunako.tasks.project.members.changed': TasksProjectMembersChangedData;
   'app.tunako.tasks.lifecycle.reported': LifecycleReportedData;
+  'app.tunako.crm.account.created': CrmAccountChangedData;
+  'app.tunako.crm.account.updated': CrmAccountChangedData;
   'app.tunako.crm.opportunity.won': CrmOpportunityClosedData;
   'app.tunako.crm.opportunity.lost': CrmOpportunityClosedData;
   'app.tunako.crm.lifecycle.reported': LifecycleReportedData;
@@ -335,6 +339,8 @@ export const EVENT_TYPES = Object.keys({
   'app.tunako.tasks.project.created': 0,
   'app.tunako.tasks.project.members.changed': 0,
   'app.tunako.tasks.lifecycle.reported': 0,
+  'app.tunako.crm.account.created': 0,
+  'app.tunako.crm.account.updated': 0,
   'app.tunako.crm.opportunity.won': 0,
   'app.tunako.crm.opportunity.lost': 0,
   'app.tunako.crm.lifecycle.reported': 0,
@@ -477,6 +483,8 @@ const DATA_SCHEMA_BY_TYPE: Record<EventType, keyof typeof schemas> = {
   'app.tunako.tasks.project.created': 'tasks-project-created',
   'app.tunako.tasks.project.members.changed': 'tasks-project-members-changed',
   'app.tunako.tasks.lifecycle.reported': 'lifecycle-reported',
+  'app.tunako.crm.account.created': 'crm-account-changed',
+  'app.tunako.crm.account.updated': 'crm-account-changed',
   'app.tunako.crm.opportunity.won': 'crm-opportunity-closed',
   'app.tunako.crm.opportunity.lost': 'crm-opportunity-closed',
   'app.tunako.crm.lifecycle.reported': 'lifecycle-reported',

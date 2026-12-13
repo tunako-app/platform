@@ -22,19 +22,48 @@ export const services = {
   tasks: { port: 5102, dir: resolve(env.TASKS_DIR ?? join(platformDir, '..', 'tasks')) },
   mail: { port: 5105, dir: resolve(env.MAIL_DIR ?? join(platformDir, '..', 'mail')) },
   notes: { port: 5109, dir: resolve(env.NOTES_DIR ?? join(platformDir, '..', 'notes')) },
+  // Phase 3. Docs needs Collabora and Sign its sealer: `up` checks they run. Drive needs Tesseract to read receipts.
+  crm: { port: 5106, dir: resolve(env.CRM_DIR ?? join(platformDir, '..', 'crm')) },
+  docs: { port: 5108, dir: resolve(env.DOCS_DIR ?? join(platformDir, '..', 'docs')) },
+  expenses: { port: 5112, dir: resolve(env.EXPENSES_DIR ?? join(platformDir, '..', 'expenses')) },
+  sign: { port: 5115, dir: resolve(env.SIGN_DIR ?? join(platformDir, '..', 'sign')) },
 };
 
 /** The apps `TUNAKO_APPS` enables, in the order they are started (the hub is a service, not an app). */
-export const appIds = ['id', 'home', 'people', 'drive', 'chat', 'tasks', 'mail', 'notes'];
+export const appIds = [
+  'id',
+  'home',
+  'people',
+  'drive',
+  'chat',
+  'tasks',
+  'mail',
+  'notes',
+  'crm',
+  'docs',
+  'sign',
+  'expenses',
+];
 
-/** The engines of phase 2, where each app's own compose file puts them (see its README). */
+/** The engines, where each app's own compose file or dev script puts them (see its README). */
 export const engines = {
+  collabora: env.COLLABORA_URL ?? 'http://127.0.0.1:5140',
+  sealer: env.SEALER_URL ?? 'http://127.0.0.1:5150',
   livekit: env.LIVEKIT_HEALTH_URL ?? 'http://127.0.0.1:5134',
   stalwart: env.STALWART_URL ?? 'http://127.0.0.1:5190',
 };
 
 /** Where the shared stack listens (platform `npm run stack:services`). */
 export const pgAdminUrl = env.E2E_PG_URL ?? 'postgres://postgres@127.0.0.1:5132/postgres';
+
+/**
+ * Two fake HTTP servers (`scripts/fake-invoicerr.mjs`, `scripts/fake-register.mjs`) stand for Invoicerr and the public
+ * company register, which are outside the suite. Each is started by `up` and keeps what it received for the tests.
+ */
+export const fakes = {
+  invoicerr: { port: 5160, file: 'fake-invoicerr.mjs' },
+  register: { port: 5161, file: 'fake-register.mjs' },
+};
 
 export const url = (app) => `http://localhost:${services[app].port}`;
 

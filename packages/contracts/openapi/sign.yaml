@@ -1150,6 +1150,11 @@ components:
       properties:
         fileUrn: { $ref: "#/components/schemas/Urn" }
         version: { type: integer, minimum: 1, description: "Default: the latest." }
+        sourceFileUrn:
+          {
+            $ref: "#/components/schemas/Urn",
+            description: "For a caller that froze the PDF itself (Docs sends a PDF copy of the document): the Drive file the PDF was made from, which the caller may view. It comes back in `document.sourceFileUrn` and in `app.tunako.sign.request.sent | completed`, so Docs locks that document while the request is open. Ignored when Sign converts an Office file (then `fileUrn` is the source).",
+          }
         title: { type: string, maxLength: 200 }
         originUrn: { $ref: "#/components/schemas/Urn" }
         originLabel: { type: string }

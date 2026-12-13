@@ -195,7 +195,18 @@ describe('the contract revision for the four phase 1 apps', () => {
     validateEvent(envelope(type, subject, { ...data, refs: [] }));
 
   it('accepts one event of each new type', () => {
+    const account = {
+      accountUrn: 'urn:tunako:acme:crm:account:a1',
+      name: 'Verdier Menuiseries',
+      ownerId: 'sophie',
+      siren: '552100554',
+      city: 'Lyon',
+      refs: [],
+    };
     const results = [
+      ...['created', 'updated'].map((verb) =>
+        valid(`app.tunako.crm.account.${verb}`, account.accountUrn, account),
+      ),
       valid('app.tunako.id.team.updated', TEAM, { teamUrn: TEAM, changed: ['name'] }),
       valid('app.tunako.people.team.created', TEAM_P, {
         teamUrn: TEAM_P,
@@ -1013,6 +1024,11 @@ describe('phase 3: CRM, Docs, Sign and Expenses', () => {
 
   it('rejects bad values in the new events', () => {
     const bad = [
+      valid('app.tunako.crm.account.created', 'urn:tunako:acme:crm:account:a1', {
+        accountUrn: 'urn:tunako:acme:crm:account:a1',
+        ownerId: 'sophie',
+        refs: [],
+      }),
       valid('app.tunako.crm.opportunity.won', OPP, { ...closed, outcome: 'open' }),
       valid('app.tunako.crm.opportunity.won', OPP, { ...closed, currency: 'euro' }),
       valid('app.tunako.crm.opportunity.won', OPP, { ...closed, closedOn: '12/12/2026' }),

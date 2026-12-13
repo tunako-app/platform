@@ -213,6 +213,20 @@ export class HubConsumers implements OnModuleInit {
           ...('textContent' in d && typeof d.textContent === 'string' ? { text: d.textContent } : {}),
         };
       }
+      case 'app.tunako.crm.account.created':
+      case 'app.tunako.crm.account.updated': {
+        // Who may find it is asked at query time, on `account:<id>` (the CRM's own rights: the owning team and the
+        // explicit shares), so a colleague outside the team never gets the hit.
+        const d = event.data;
+        return {
+          id: docId(d.accountUrn),
+          urn: d.accountUrn,
+          app: 'crm',
+          type: 'account',
+          title: d.name,
+          text: [d.siren, d.city].filter(Boolean).join(' '),
+        };
+      }
       case 'app.tunako.drive.file.created': {
         const d = event.data;
         return {

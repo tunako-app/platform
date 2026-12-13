@@ -108,7 +108,8 @@ info:
     account), a lead (name and source); a CRM that is off makes Chat, Mail, Docs, Notes and Tasks show
     "objet indisponible". Home's search calls `GET /api/search`.
 
-    **Events** (outbox): `app.tunako.crm.opportunity.won | lost`, `app.tunako.crm.lifecycle.reported` and the open
+    **Events** (outbox): `app.tunako.crm.account.created | updated` (the name, SIREN and city of an account, for the hub's search),
+    `app.tunako.crm.opportunity.won | lost`, `app.tunako.crm.lifecycle.reported` and the open
     `.deleted` for an account, a contact, an opportunity or a lead. Consumed: `app.tunako.people.employee.joined |
     left | updated` (a new salesperson gets a profile and a sales team's role; at a departure the portfolio goes
     to `successors.crm`, else the manager, and the manager re-assigns by hand afterwards), `app.tunako.id.team.approles.changed`

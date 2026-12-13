@@ -3,6 +3,7 @@
 import { expect, test } from '@playwright/test';
 import {
   api,
+  arrivalSummary,
   as,
   claims,
   createEmployee,
@@ -78,7 +79,7 @@ test.describe('an arrival, from People to the other apps', () => {
       await expect(page.getByRole('heading', { name: `Arrivée de ${people.employee.name}` })).toBeVisible();
       // Every app reports back: the board shows the six done (ID, Mail, Chat, Drive, Notes, Tasks).
       await waitForArrival(page);
-      await expect(page.getByText('6 applis sur 6 prêtes')).toBeVisible();
+      await expect(page.getByText(arrivalSummary)).toBeVisible();
 
       const { body } = await api(await tokenOf(page, 'people'), 'people', '/api/employees');
       expect(body.map((e: { email: string }) => e.email)).toContain(people.employee.email);
@@ -224,31 +225,35 @@ test('a leave request by the employee reaches the admin\'s "À faire" and approv
   });
 });
 
-test("Home's admin console shows the eight apps on, ID and Home locked, and the cascade for Drive", async ({
+test("Home's admin console shows the twelve apps on, ID and Home locked, and the cascade for Drive", async ({
   browser,
 }) => {
   await as(browser, 'admin', async ({ page }) => {
     await open(page, 'home', '/admin');
-    await expect(page.getByText('8 applis actives sur 16')).toBeVisible();
+    await expect(page.getByText('12 applis actives sur 16')).toBeVisible();
     for (const app of ['Drive', 'People', 'Mail', 'Chat', 'Notes', 'Tasks']) {
       await expect(page.getByRole('row', { name: new RegExp(`^${app} `) })).toContainText('Active');
     }
     for (const app of ['ID', 'Home']) {
       await expect(page.getByRole('row', { name: new RegExp(`^${app} `) })).toContainText('Toujours active');
     }
-    // Docs, Expenses and Sign need Drive, and are off (Mail needs it too, and runs).
+    // Phase 3: CRM, Docs, Expenses and Sign are on, and the last three need Drive (so does Mail).
+    for (const app of ['CRM', 'Docs', 'Expenses', 'Sign']) {
+      await expect(page.getByRole('row', { name: new RegExp(`^${app} `) })).toContainText('Active');
+    }
     for (const app of ['Docs', 'Expenses', 'Sign']) {
-      const row = page.getByRole('row', { name: new RegExp(`^${app} `) });
-      await expect(row).toContainText('Drive');
-      await expect(row).toContainText('Inactive');
+      await expect(page.getByRole('row', { name: new RegExp(`^${app} `) })).toContainText('Drive');
     }
     await page.getByRole('button', { name: 'Désactiver Drive' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Désactiver Drive ?' })).toBeVisible();
-    // The preview counts the apps that run: of the four that need Drive only Mail does, so it goes with
-    // Drive, and People loses its links to Drive.
-    await expect(dialog.getByText('1 appli requiert Drive : elle est désactivée avec lui.')).toBeVisible();
-    await expect(dialog.getByText('Mail', { exact: true })).toBeVisible();
+    // The preview counts the apps that run: Mail, Docs, Expenses and Sign need Drive and go with it, and
+    // People loses its links to Drive.
+    await expect(
+      dialog.getByText('4 applis requièrent Drive : elles sont désactivées avec lui.'),
+    ).toBeVisible();
+    for (const app of ['Mail', 'Docs', 'Expenses', 'Sign'])
+      await expect(dialog.getByText(app, { exact: true })).toBeVisible();
     await expect(dialog.getByText('People', { exact: true })).toBeVisible();
     await expect(dialog.getByText('node scripts/apps.mjs disable drive --yes')).toBeVisible();
 
@@ -258,7 +263,20 @@ test("Home's admin console shows the eight apps on, ID and Home locked, and the 
         .filter((a: { enabled: boolean }) => a.enabled)
         .map((a: { id: string }) => a.id)
         .sort(),
-    ).toEqual(['chat', 'drive', 'home', 'id', 'mail', 'notes', 'people', 'tasks']);
+    ).toEqual([
+      'chat',
+      'crm',
+      'docs',
+      'drive',
+      'expenses',
+      'home',
+      'id',
+      'mail',
+      'notes',
+      'people',
+      'sign',
+      'tasks',
+    ]);
   });
   await as(browser, 'employee', async ({ page }) => {
     await open(page, 'home');

@@ -1451,7 +1451,9 @@ paths:
         ID with the `mail:sender` app role; the mail goes out from `from`, an address of the organization that
         the account was allowed (a mailbox, a shared mailbox or an alias): the sender is therefore the person
         or team that issued the document, as a recipient expects. Attachments are Drive file URNs, shared as for
-        a person (a link; `mode` copy for a client who needs one). It is **queued and spread out**: the queue
+        a person (a link; `mode` copy for a client who needs one). They are read as the person `from` is the mailbox of
+        when the account also holds the Drive app role `drive:act-as` (Sign's signed PDF is in the sender's own space,
+        where a service account sees nothing); otherwise as the service account itself. It is **queued and spread out**: the queue
         sends at the human pace of the admin settings and never refuses for speed; `queuedFor` is the estimated
         wait. `idempotencyKey` makes a retry (an outbox redelivery) send once. The message is kept in the
         sender mailbox's Sent folder, and `source` lets the CRM timeline file it with the object it is about.

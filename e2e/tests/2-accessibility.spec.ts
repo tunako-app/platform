@@ -9,6 +9,7 @@ import {
   open,
   registerPasskey,
   run,
+  setTeamRoles,
   waitForArrival,
 } from './helpers';
 
@@ -20,7 +21,7 @@ async function seriousViolations(page: Page) {
     .map((v) => `${v.impact} ${v.id}: ${v.help} (${v.nodes.length}) e.g. ${v.nodes[0]?.target.join(' ')}`);
 }
 
-/** Mail, Chat, Notes and Tasks show a person what was made for them at their arrival: the axe pass looks at an employee. */
+/** Mail, Chat, Notes, Tasks and the phase 3 apps show a person what was made for them: the axe pass looks at an employee. */
 const axel = {
   id: 'axel-axe',
   name: 'Axel Axe',
@@ -43,6 +44,16 @@ const screens: Array<{ app: App; path: string; ready: string; who?: 'employee' }
   { app: 'mail', path: '/agenda', ready: 'Calendriers', who: 'employee' },
   { app: 'notes', path: '/', ready: 'Accueil de Notes', who: 'employee' },
   { app: 'notes', path: '/s/-', ready: 'Espaces', who: 'employee' },
+  // Phase 3: the main screens of CRM, Docs, Sign and Expenses.
+  { app: 'crm', path: '/', ready: 'Tableau de bord commercial', who: 'employee' },
+  { app: 'crm', path: '/accounts', ready: 'Comptes et contacts', who: 'employee' },
+  { app: 'crm', path: '/pipeline', ready: 'Pipeline', who: 'employee' },
+  { app: 'docs', path: '/', ready: 'Nouveau document', who: 'employee' },
+  { app: 'docs', path: '/templates', ready: 'Modèles', who: 'employee' },
+  { app: 'sign', path: '/', ready: 'Mes demandes', who: 'employee' },
+  { app: 'expenses', path: '/', ready: 'Mes dépenses', who: 'employee' },
+  { app: 'expenses', path: '/depenses/nouvelle', ready: 'Nouvelle dépense', who: 'employee' },
+  { app: 'expenses', path: '/notes', ready: 'Mes notes de frais', who: 'employee' },
 ];
 
 test.describe('axe, serious or critical', () => {
@@ -54,6 +65,11 @@ test.describe('axe, serious or critical', () => {
       await page.getByLabel('Nouvelle équipe').fill(axel.team);
       await page.getByRole('button', { name: 'Créer l’équipe' }).click();
       await expect(page.getByText(axel.team, { exact: true }).first()).toBeVisible();
+      // CRM and Sign show nothing to somebody who has no role in them: the team gives Axel a seller's.
+      await setTeamRoles(page, axel.team, [
+        { app: 'crm', role: 'sales' },
+        { app: 'sign', role: 'sender' },
+      ]);
       await createEmployee(page, { ...axel, email: axel.email });
       await waitForArrival(page);
     });

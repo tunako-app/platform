@@ -5,6 +5,7 @@ export * from './chat-channel-archived.js';
 export * from './chat-channel-created.js';
 export * from './chat-conversation-notified.js';
 export * from './chat-message-created.js';
+export * from './crm-account-changed.js';
 export * from './crm-opportunity-closed.js';
 export * from './deleted.js';
 export * from './devices-equipment-returned.js';
