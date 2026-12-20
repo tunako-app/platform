@@ -5,7 +5,9 @@ const jwt = (payload) => `x.${Buffer.from(JSON.stringify(payload)).toString('bas
 
 describe('addresses', () => {
   it('the default pattern is one name per app on the loopback, with the app port', () => {
-    expect(addressOf('http://<app>.localhost:<port>', 'drive', 5103)).toBe('http://drive.localhost:5103');
+    expect(addressOf('http://<app>.tunako.localhost:<port>', 'drive', 5103)).toBe(
+      'http://drive.tunako.localhost:5103',
+    );
   });
 
   it('a pattern with no port gives the address behind a TLS proxy', () => {
@@ -13,12 +15,12 @@ describe('addresses', () => {
   });
 
   it('the relying party is the pattern without its app label', () => {
-    expect(parentDomain('http://<app>.localhost:<port>')).toBe('localhost');
+    expect(parentDomain('http://<app>.tunako.localhost:<port>')).toBe('tunako.localhost');
     expect(parentDomain('https://<app>.example.com')).toBe('example.com');
   });
 
   it('escapes the dots of an address for a regular expression', () => {
-    expect(asRegex('http://docs.localhost:5108')).toBe('http://docs\\.localhost:5108');
+    expect(asRegex('http://docs.tunako.localhost:5108')).toBe('http://docs\\.tunako\\.localhost:5108');
   });
 });
 
@@ -48,9 +50,9 @@ describe('suite.env', () => {
     const env = buildEnv({});
     for (const name of Object.keys(PUBLIC)) {
       expect(env[`APP_URL_${name.toUpperCase()}`]).toMatch(/^(http|ws):\/\//);
-      expect(env[`${name.toUpperCase()}_HOST`]).toBe(`${name}.localhost`);
+      expect(env[`${name.toUpperCase()}_HOST`]).toBe(`${name}.tunako.localhost`);
     }
-    expect(env.LIVEKIT_URL).toBe('ws://livekit.localhost:5134');
+    expect(env.LIVEKIT_URL).toBe('ws://livekit.tunako.localhost:5134');
     expect(env.COMPOSE_PROFILES.split(',')).toEqual(['suite', ...Object.keys(APPS)]);
     expect(env.WEBAUTHN_ORIGINS.split(',')).toHaveLength(12);
   });

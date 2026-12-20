@@ -29,4 +29,4 @@ createServer((req, res) => {
       ],
     }),
   );
-}).listen(port, '127.0.0.1');
+}).listen(port, process.env.HOST ?? '127.0.0.1');

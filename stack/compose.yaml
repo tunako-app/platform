@@ -13,7 +13,7 @@ name: tunako-platform
 # One address per app, used both by a browser on the host and by the other containers (the kit has one `APP_URL_<APP>`
 # per app and no second one). It works because every app listens on the same port inside and outside, and its
 # container carries the public host name as a network alias (`networks: aliases`): from another container the name
-# resolves to the container, from the host (a browser, curl) `<app>.localhost` resolves to the loopback and the
+# resolves to the container, from the host (a browser, curl) `<app>.tunako.localhost` resolves to the loopback and the
 # published port answers. scripts/suite.mjs writes these variables from one pattern; the defaults are the kit's own.
 x-app-env: &app-env
   HOST: 0.0.0.0
@@ -164,7 +164,7 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${HUB_HOST:-hub.localhost}"]
+        aliases: ["${HUB_HOST:-hub.tunako.localhost}"]
     ports:
       - "127.0.0.1:5104:5104"
 
@@ -187,13 +187,13 @@ services:
       OIDC_ALLOW_PRIVATE_FETCH: "1"
       # One relying party for every app: a passkey step-up (Sign asks it of a colleague who signs) is made on the page
       # of the app, not on ID's. The relying party is the parent domain of the apps, the origins are the apps.
-      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-tunako.localhost}
       WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-http://localhost:5100}
     depends_on: *depends
     healthcheck: *health
     networks:
       default:
-        aliases: ["${ID_HOST:-id.localhost}"]
+        aliases: ["${ID_HOST:-id.tunako.localhost}"]
     ports:
       - "127.0.0.1:5100:5100"
 
@@ -215,7 +215,7 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${CHAT_HOST:-chat.localhost}"]
+        aliases: ["${CHAT_HOST:-chat.tunako.localhost}"]
     ports:
       - "127.0.0.1:5101:5101"
 
@@ -230,7 +230,7 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${TASKS_HOST:-tasks.localhost}"]
+        aliases: ["${TASKS_HOST:-tasks.tunako.localhost}"]
     ports:
       - "127.0.0.1:5102:5102"
 
@@ -251,7 +251,7 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${DRIVE_HOST:-drive.localhost}"]
+        aliases: ["${DRIVE_HOST:-drive.tunako.localhost}"]
     ports:
       - "127.0.0.1:5103:5103"
 
@@ -273,7 +273,7 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${MAIL_HOST:-mail.localhost}"]
+        aliases: ["${MAIL_HOST:-mail.tunako.localhost}"]
     ports:
       - "127.0.0.1:5105:5105"
 
@@ -292,7 +292,7 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${CRM_HOST:-crm.localhost}"]
+        aliases: ["${CRM_HOST:-crm.tunako.localhost}"]
     ports:
       - "127.0.0.1:5106:5106"
 
@@ -318,7 +318,7 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${DOCS_HOST:-docs.localhost}"]
+        aliases: ["${DOCS_HOST:-docs.tunako.localhost}"]
     ports:
       - "127.0.0.1:5108:5108"
 
@@ -333,7 +333,7 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${NOTES_HOST:-notes.localhost}"]
+        aliases: ["${NOTES_HOST:-notes.tunako.localhost}"]
     ports:
       - "127.0.0.1:5109:5109"
 
@@ -348,7 +348,7 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${HOME_HOST:-home.localhost}"]
+        aliases: ["${HOME_HOST:-home.tunako.localhost}"]
     ports:
       - "127.0.0.1:5111:5111"
 
@@ -369,7 +369,7 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${EXPENSES_HOST:-expenses.localhost}"]
+        aliases: ["${EXPENSES_HOST:-expenses.tunako.localhost}"]
     ports:
       - "127.0.0.1:5112:5112"
 
@@ -384,7 +384,7 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${PEOPLE_HOST:-people.localhost}"]
+        aliases: ["${PEOPLE_HOST:-people.tunako.localhost}"]
     ports:
       - "127.0.0.1:5113:5113"
 
@@ -406,7 +406,7 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${SIGN_HOST:-sign.localhost}"]
+        aliases: ["${SIGN_HOST:-sign.tunako.localhost}"]
     ports:
       - "127.0.0.1:5115:5115"
 
@@ -417,7 +417,7 @@ services:
   # environment (the same one dev/s3.example.json describes: all actions). The key-encryption key is for
   # server-side encryption at rest, which Drive asks for.
   seaweedfs:
-    image: chrislusf/seaweedfs
+    image: chrislusf/seaweedfs:4.57
     profiles: ["drive"]
     command:
       - server
@@ -441,7 +441,7 @@ services:
   # Chat's call engine: LiveKit, signalling on 5134, media on 5135/tcp and 5136/udp. It tells Chat who joined a call
   # through Chat's public address (a name in its network). Its whole configuration is the LIVEKIT_CONFIG variable.
   livekit:
-    image: livekit/livekit-server
+    image: livekit/livekit-server:v1.14.0
     profiles: ["chat"]
     command: ["--dev", "--bind", "0.0.0.0"]
     environment:
@@ -459,7 +459,7 @@ services:
             - ${APP_URL_CHAT:-http://localhost:5101}/api/livekit/webhook
     networks:
       default:
-        aliases: ["${LIVEKIT_HOST:-livekit.localhost}"]
+        aliases: ["${LIVEKIT_HOST:-livekit.tunako.localhost}"]
     ports:
       - "127.0.0.1:5134:5134"
       - "127.0.0.1:5135:5135"
@@ -472,7 +472,7 @@ services:
   # restarts it, as `npm run dev:stalwart` does in the Mail repository. 5190 is JMAP, the management API and
   # CalDAV/CardDAV; 5125 is SMTP, where a test delivers "outside" mail (it never relays to the Internet).
   stalwart:
-    image: stalwartlabs/stalwart:v1
+    image: stalwartlabs/stalwart:v1.2.4
     profiles: ["mail"]
     init: true
     environment:
@@ -509,7 +509,7 @@ services:
       - MKNOD
     networks:
       default:
-        aliases: ["${COLLABORA_HOST:-collabora.localhost}"]
+        aliases: ["${COLLABORA_HOST:-collabora.tunako.localhost}"]
     ports:
       - "127.0.0.1:5140:9980"
     healthcheck:

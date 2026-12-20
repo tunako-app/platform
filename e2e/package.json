@@ -14,7 +14,10 @@
     "demo": "node scripts/demo.mjs",
     "test": "node scripts/run.mjs",
     "lint": "biome ci .",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "up:suite": "node scripts/up-suite.mjs",
+    "down:suite": "node scripts/down-suite.mjs",
+    "test:suite": "E2E_MODE=suite node scripts/run.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "~4.10.2",

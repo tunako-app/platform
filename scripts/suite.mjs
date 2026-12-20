@@ -16,10 +16,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-export const envFile = join(root, 'stack', 'suite.env');
-export const stateFile = join(root, 'stack', 'suite.state.json');
-// Its own project: the suite never touches the containers or volumes of the development stack (`stack:up`).
-const project = 'tunako-suite';
+// The end-to-end suite runs the same script on a project, a secrets file and extra compose files of its own (the
+// test-only environment lives in e2e/), so that it never touches an installation: these three variables, nothing else.
+export const envFile = process.env.TUNAKO_SUITE_ENV_FILE ?? join(root, 'stack', 'suite.env');
+export const stateFile = envFile.replace(/\.env$/, '.state.json');
+const project = process.env.TUNAKO_SUITE_PROJECT ?? 'tunako-suite';
+const extraFiles = (process.env.TUNAKO_SUITE_COMPOSE_FILES ?? '').split(',').filter(Boolean);
 
 /** The twelve apps and their ports (DEFAULT_PORTS of packages/nest/src/config.ts), in the order they are listed. */
 export const APPS = {
@@ -39,7 +41,10 @@ export const APPS = {
 /** What a browser reaches besides the apps: the hub (always on) and the two engines the browser talks to itself. */
 export const PUBLIC = { ...APPS, hub: 5104, livekit: 5134, collabora: 5140 };
 
-/** The address of a name from a pattern: `http://<app>.localhost:<port>` or, behind a proxy, `https://<app>.example.com`. */
+// Why `tunako.localhost` and not `localhost`: Chrome refuses a passkey on `id.localhost` ("The RP ID "localhost" is
+// invalid for this domain"), because `localhost` acts as a public suffix and cannot be the relying party of its
+// subdomains. `tunako.localhost` can, and browsers still resolve it to the loopback by themselves.
+/** The address of a name from a pattern: `http://<app>.tunako.localhost:<port>` or, behind a proxy, `https://<app>.example.com`. */
 export function addressOf(pattern, name, port) {
   return pattern.replaceAll('<app>', name).replaceAll('<port>', String(port));
 }
@@ -125,7 +130,7 @@ const RENEW_BEFORE_SECONDS = 7 * 86_400;
 export function buildEnv(old, wanted = {}) {
   const pick = (key, fallback) => wanted[key] ?? old[key] ?? fallback;
   const org = pick('TUNAKO_ORG', 'acme');
-  const pattern = pick('TUNAKO_URL_PATTERN', 'http://<app>.localhost:<port>');
+  const pattern = pick('TUNAKO_URL_PATTERN', 'http://<app>.tunako.localhost:<port>');
   const mailDomain = pick('TUNAKO_MAIL_DOMAIN', `${org}.test`);
   const env = {
     TUNAKO_ORG: org,
@@ -170,11 +175,13 @@ const writeEnv = (env) =>
     { mode: 0o600 },
   );
 
+const composeFiles = () => [join(root, 'stack', 'compose.yaml'), ...extraFiles].flatMap((f) => ['-f', f]);
+
 /** `docker compose` for this suite. Output goes to the terminal unless `capture` is set. */
 function compose(args, { capture = false, env = {} } = {}) {
   const run = spawnSync(
     'docker',
-    ['compose', '-p', project, '--env-file', envFile, '-f', join(root, 'stack', 'compose.yaml'), ...args],
+    ['compose', '-p', project, '--env-file', envFile, ...composeFiles(), ...args],
     {
       cwd: root,
       encoding: 'utf8',
@@ -363,7 +370,7 @@ async function up() {
 
   const state = {
     project,
-    envFile: 'stack/suite.env',
+    envFile,
     org: env.TUNAKO_ORG,
     urlPattern: env.TUNAKO_URL_PATTERN,
     urls: Object.fromEntries(Object.keys(PUBLIC).map((name) => [name, env[`APP_URL_${name.toUpperCase()}`]])),
@@ -389,13 +396,13 @@ async function up() {
       `\nCreate the passkey of the administrator (${env.ID_ADMIN_EMAIL}), the link is valid for one hour:\n  ${link}`,
     );
     console.log(
-      'A new link later: docker compose -p tunako-suite --env-file stack/suite.env -f stack/compose.yaml exec id node dist/cli.js enrol admin',
+      `A new link later: docker compose -p ${project} --env-file ${envFile} -f stack/compose.yaml exec id node dist/cli.js enrol ${env.ID_ADMIN_ID}`,
     );
   }
 }
 
 function down(args) {
-  if (!existsSync(envFile)) return console.log('nothing to stop: stack/suite.env does not exist');
+  if (!existsSync(envFile)) return console.log(`nothing to stop: ${envFile} does not exist`);
   // Containers go, data and secrets stay. `down --volumes` also deletes the data.
   compose(['down', ...args]);
 }

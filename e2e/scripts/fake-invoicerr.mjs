@@ -60,4 +60,4 @@ createServer(async (req, res) => {
     return send(res, 200, { document: { id: body?.documentId ?? `doc-${++seq}` } });
   }
   return send(res, 404, { message: 'not in the fake' });
-}).listen(port, '127.0.0.1');
+}).listen(port, process.env.HOST ?? '127.0.0.1');

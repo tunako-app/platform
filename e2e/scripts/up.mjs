@@ -14,8 +14,10 @@ import {
   pgAdminUrl,
   runDir,
   services,
+  startFakes,
   stateFile,
   url,
+  waitFake,
   writeState,
 } from './stack.mjs';
 
@@ -400,34 +402,6 @@ async function makeExpensesMailbox() {
     throw new Error(`Mail refused the shared mailbox of Expenses: ${res.status} ${await res.text()}`);
 }
 
-/** The two fakes: plain Node servers, started like the apps (detached, pid kept for `down`). */
-function startFakes() {
-  for (const [name, f] of Object.entries(fakes)) {
-    const log = join(logDir, `fake-${name}.log`);
-    const fd = openSync(log, 'w');
-    const child = spawn(process.execPath, [join(runDir, '..', 'scripts', f.file)], {
-      env: { ...process.env, PORT: String(f.port) },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    });
-    child.unref();
-    state.pids[`fake-${name}`] = child.pid;
-    state.logs[`fake-${name}`] = log;
-  }
-  writeState(state);
-}
-
-async function waitFake(name) {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    try {
-      if ((await fetch(`${state.fakes[name]}/api/health`)).ok) return;
-    } catch {}
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error(`the fake ${name} did not start, see ${state.logs[`fake-${name}`]}`);
-}
-
 try {
   // ID first. The admin is the only account made by hand: the CLI prints the one-time passkey link.
   const boot = spawnSync(process.execPath, ['dist/cli.js', 'bootstrap-admin'], {
@@ -441,8 +415,8 @@ try {
   state.admin.enrolUrl = link;
   writeState(state);
 
-  startFakes();
-  await Promise.all(Object.keys(fakes).map(waitFake));
+  startFakes(state, logDir);
+  await Promise.all(Object.keys(fakes).map((name) => waitFake(state, name)));
   start('id');
   await waitHealth('id');
   await makeServiceAccounts();
