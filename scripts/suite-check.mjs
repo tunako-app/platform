@@ -8,6 +8,9 @@
 //      development stack? (A published port is not the only way: another process could listen there.)
 //   3. does PostgreSQL refuse a connection over TCP with no password?
 // Only the apps, the hub, the engines a browser talks to (LiveKit, Collabora) and the `caddy` proxy may be published.
+// With TUNAKO_PROXY=cloudflare it is the other way round: NOTHING may be published (the tunnel is the only way in, and
+// it goes out from inside the stack network), except LiveKit's two media ports when TUNAKO_PUBLIC_IP is set, and the
+// `cloudflared` container must be running and healthy.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
@@ -29,6 +32,29 @@ const INTERNAL = [
 ];
 /** The host ports these services had in the development stack (compose.yaml): nothing may answer on them. */
 const INTERNAL_PORTS = [5132, 5122, 5182, 5180, 5177, 5133, 5190, 5125, 5150];
+
+/** The host ports of the apps, the hub and the two engines in the other modes: in Cloudflare Tunnel mode nothing answers on them either. */
+const PUBLIC_PORTS = [
+  5100, 5101, 5102, 5103, 5104, 5105, 5106, 5108, 5109, 5111, 5112, 5113, 5115, 5134, 5140,
+];
+
+/**
+ * What is published and must not be, in Cloudflare Tunnel mode (an empty list in any other mode). `containers` is the
+ * JSON of `docker compose ps`. LiveKit's media ports (5135/tcp, 5136/udp) are allowed when TUNAKO_PUBLIC_IP is set.
+ */
+export function tunnelPublished(containers, env) {
+  if (env.TUNAKO_PROXY !== 'cloudflare') return [];
+  return containers.flatMap((c) =>
+    (c.Publishers ?? [])
+      .filter((p) => p.PublishedPort)
+      .filter(
+        (p) => !(env.TUNAKO_PUBLIC_IP && c.Service === 'livekit' && [5135, 5136].includes(p.TargetPort)),
+      )
+      .map(
+        (p) => `${c.Service.padEnd(10)} ${p.URL || '*'}:${p.PublishedPort}/${p.Protocol} -> ${p.TargetPort}`,
+      ),
+  );
+}
 
 const open = (host, port) =>
   new Promise((resolve) => {
@@ -72,9 +98,23 @@ export async function check({ project, envFile, env, log = console.log }) {
     .split('\n')
     .filter(Boolean)
     .map((l) => JSON.parse(l));
+  const tunnel = env.TUNAKO_PROXY === 'cloudflare';
+  const forbidden = tunnelPublished(containers, env);
+  for (const line of forbidden) fail(`${line}   (nothing may be published in Cloudflare Tunnel mode)`);
+  if (tunnel) {
+    const cloudflared = containers.find((c) => c.Service === 'cloudflared');
+    if (cloudflared?.State !== 'running' || cloudflared.Health !== 'healthy')
+      fail(
+        `cloudflared is ${cloudflared ? `${cloudflared.State} (${cloudflared.Health || 'no healthcheck'})` : 'not started'}: the tunnel is down`,
+      );
+    else log('  ok   cloudflared: running, the tunnel has a connection to Cloudflare');
+    if (!forbidden.length)
+      log('  ok   nothing is published on this machine (expected in Cloudflare Tunnel mode)');
+  }
   for (const c of containers) {
     for (const p of c.Publishers ?? []) {
       if (!p.PublishedPort) continue;
+      if (tunnel) continue;
       const line = `${c.Service.padEnd(10)} ${p.URL || '*'}:${p.PublishedPort}/${p.Protocol} -> ${p.TargetPort}`;
       if (INTERNAL.includes(c.Service)) fail(`${line}   (an internal service is published)`);
       else log(`  ok   ${line}`);
@@ -91,10 +131,13 @@ export async function check({ project, envFile, env, log = console.log }) {
   const hosts = outsideAddresses(env.TUNAKO_BIND);
   for (const host of hosts) {
     const answering = [];
-    for (const port of INTERNAL_PORTS) if (await open(host, port)) answering.push(port);
+    const ports = tunnel ? [...INTERNAL_PORTS, ...PUBLIC_PORTS] : INTERNAL_PORTS;
+    for (const port of ports) if (await open(host, port)) answering.push(port);
     if (answering.length)
-      fail(`${host} answers on ${answering.join(', ')}, the ports of the internal services`);
-    else log(`  ok   ${host}: nothing answers on ${INTERNAL_PORTS.join(', ')}`);
+      fail(
+        `${host} answers on ${answering.join(', ')}, the ports of the ${tunnel ? 'apps and ' : ''}internal services`,
+      );
+    else log(`  ok   ${host}: nothing answers on ${ports.join(', ')}`);
   }
 
   // 3. PostgreSQL over the network with no password. `-w` never asks for one; POSTGRES_PASSWORD is not PGPASSWORD.

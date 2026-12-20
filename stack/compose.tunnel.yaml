@@ -1,0 +1,35 @@
+# What `npm run suite:up` adds to compose.yaml when TUNAKO_PROXY=cloudflare: nothing is published on the machine.
+# Only `cloudflared` (compose.yaml) talks to the outside, from inside the stack network, through an outbound connection
+# to Cloudflare, and it reaches each app by its service name. A published port would be a second way in, around the
+# tunnel, for no use: so every service that compose.yaml publishes loses its ports here (`!reset []` empties the
+# list, so a port added there later is not published by mistake either). The services compose.secure.yaml already
+# hides are listed again so that this file stands alone in the end-to-end tests, which leave that one out.
+# LiveKit's media ports come back only when TUNAKO_PUBLIC_IP is set (stack/compose.tunnel-media.yaml): a tunnel does
+# not carry them.
+services:
+  postgres: { ports: !reset [] }
+  nats: { ports: !reset [] }
+  openfga: { ports: !reset [] }
+  meilisearch: { ports: !reset [] }
+  seaweedfs: { ports: !reset [] }
+  stalwart: { ports: !reset [] }
+  hub: { ports: !reset [] }
+  id: { ports: !reset [] }
+  chat: { ports: !reset [] }
+  tasks: { ports: !reset [] }
+  drive: { ports: !reset [] }
+  mail: { ports: !reset [] }
+  crm: { ports: !reset [] }
+  docs: { ports: !reset [] }
+  notes: { ports: !reset [] }
+  home: { ports: !reset [] }
+  expenses: { ports: !reset [] }
+  people: { ports: !reset [] }
+  sign: { ports: !reset [] }
+  livekit: { ports: !reset [] }
+  collabora: { ports: !reset [] }
+  caddy: { ports: !reset [] }
+  ai: { ports: !reset [] }
+  forms: { ports: !reset [] }
+  vault: { ports: !reset [] }
+  devices: { ports: !reset [] }

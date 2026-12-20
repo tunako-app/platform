@@ -50,13 +50,14 @@ To wipe everything: `node scripts/suite.mjs down --volumes`.
 
 ## Deploy on a server
 
-On a machine that other people reach, passkeys need HTTPS (only `*.localhost` is a secure context without it), and nothing but the apps may be reachable from the network. `suite:up` does both. Two ways, chosen by what is already in front of the machine. Both use `https://<app>.<domain>` with no port: one name per app, 15 in all (the 12 apps, `hub`, `livekit`, `collabora`), all under one parent domain (the passkeys' relying party). Make a DNS record for each, or one wildcard, pointing where the TLS ends.
+On a machine that other people reach, passkeys need HTTPS (only `*.localhost` is a secure context without it), and nothing but the apps may be reachable from the network. `suite:up` does both. Three ways, chosen by what is already in front of the machine. All use `https://<app>.<domain>` with no port: one name per app, 15 in all (the 12 apps, `hub`, `livekit`, `collabora`), all under one parent domain (the passkeys' relying party). Make a DNS record for each, or one wildcard, pointing where the TLS ends (mode 3 makes them for you).
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `TUNAKO_URL_PATTERN` | `http://<app>.tunako.localhost:<port>` | `https://<app>.example.com` for a server |
 | `TUNAKO_BIND` | `127.0.0.1` | The address the ports of the apps and engines are published on: `0.0.0.0` or one LAN IP when a proxy on another machine forwards to them |
-| `TUNAKO_PROXY` | `none` | `caddy` starts the built-in proxy (mode 2) |
+| `TUNAKO_PROXY` | `none` | `caddy` starts the built-in proxy (mode 2), `cloudflare` starts a Cloudflare Tunnel and publishes nothing (mode 3) |
+| `TUNNEL_TOKEN` | none | Mode 3 only: the tunnel's token. Written by hand in `stack/suite.env`, never on a command line |
 | `TUNAKO_CA_FILE` | empty | Mode 1 with a private CA: the root certificate (PEM, `chmod 644`) your proxy's certificates chain to |
 | `TUNAKO_PUBLIC_IP` | empty | LiveKit's media address, when the machine is behind NAT or a cloud address |
 | `TUNAKO_SERVICE_KEYS` | `off` | See "What is protected" below |
@@ -65,7 +66,7 @@ Settings are read on the first run, then kept in `stack/suite.env`; to change on
 
 ### Mode 1: behind your own reverse proxy
 
-Nginx Proxy Manager (DNS-01 Let's Encrypt), a Cloudflare tunnel, Traefik, anything. TLS is its business. Leave `TUNAKO_PROXY=none`, set `TUNAKO_BIND` to the address your proxy reaches (`0.0.0.0`, or the machine's LAN IP), and forward each name to the address of its port:
+Nginx Proxy Manager (DNS-01 Let's Encrypt), Traefik, anything (a Cloudflare tunnel has its own mode, 3). TLS is its business. Leave `TUNAKO_PROXY=none`, set `TUNAKO_BIND` to the address your proxy reaches (`0.0.0.0`, or the machine's LAN IP), and forward each name to the address of its port:
 
 ```sh
 TUNAKO_URL_PATTERN='https://<app>.example.com' TUNAKO_BIND=192.168.1.20 ID_ADMIN_EMAIL=you@example.org npm run suite:up
@@ -97,7 +98,7 @@ Turn websockets on for every name, turn response buffering off (the SSE streams)
 - **A private CA**: set `TUNAKO_CA_FILE` to its root, so that every container trusts it (`NODE_EXTRA_CA_CERTS`) and Collabora verifies Docs with it. A public certificate (Let's Encrypt) needs nothing.
 - **LiveKit media** (calls) does not go through an HTTP proxy: open `5135/tcp` and `5136/udp` on `TUNAKO_BIND` to the clients, and set `TUNAKO_PUBLIC_IP` when that address is not the one the container sees.
 - **Nginx Proxy Manager**: per host, tick *Websockets Support*; in *Advanced* add `client_max_body_size 0; proxy_buffering off; proxy_read_timeout 3600s; proxy_send_timeout 3600s;`. Certificate: Let's Encrypt with the DNS challenge, one wildcard `*.example.com` covers all 15 names.
-- **Cloudflare** (orange cloud or a tunnel): websockets are on by default. A proxied request is limited to 100 MB of body (free and Pro plans) and 100 s without a response: large Drive uploads need the grey cloud (DNS only) for `drive.<domain>` or a plan with a higher limit. A tunnel (`cloudflared`) needs one ingress rule per name, `service: http://<BIND>:<port>`. Cloudflare does not carry UDP: `livekit` media uses the public IP directly.
+- **Cloudflare** (orange cloud or a tunnel): websockets are on by default. A proxied request is limited to 100 MB of body (free and Pro plans) and 100 s without a response: large Drive uploads need the grey cloud (DNS only) for `drive.<domain>` or a plan with a higher limit. For a tunnel run by you, use mode 3. Cloudflare does not carry UDP: `livekit` media uses the public IP directly.
 
 ### Mode 2: built-in Caddy, nothing in front
 
@@ -125,6 +126,62 @@ docker compose -p tunako-suite --env-file stack/suite.env -f stack/compose.yaml 
 
 The root lasts 10 years and its private key stays in Caddy's volume (`caddy-data`), never in the volume the apps mount. Only the Linux, Chromium and Node lines were run in tests; the others are the platforms' documented steps.
 
+### Mode 3: Cloudflare Tunnel
+
+The first real deployment: a `cloudflared` container of the stack opens an outbound connection to Cloudflare, Cloudflare answers on `https://<app>.<domain>` with its own public certificate, and sends each request back through the tunnel to the app. **Nothing is published on the machine** (no app port, no 80/443, nothing opened on your network): `compose.tunnel.yaml` removes every published port, and `suite:check` fails if one comes back. The domain must be on Cloudflare (its DNS). There is no Cloudflare Access in front: the suite is open on the Internet.
+
+```sh
+TUNAKO_URL_PATTERN='https://<app>.chevrier.dev' TUNAKO_PROXY=cloudflare ID_ADMIN_EMAIL=you@example.org npm run suite:up
+```
+
+1. **First run.** It writes `stack/suite.env`, then stops with the line to add, because the token is not there yet. Nothing is started.
+2. **In the Cloudflare dashboard**: Networking, Tunnels (Zero Trust, Networks, Tunnels in older dashboards), Create a tunnel, name it. The page shows an install command for your system; the tunnel's token is the long text in it. Do not run that command: the stack runs `cloudflared`.
+3. **Put the token in the env file**, with an editor, on the server: add the line `TUNNEL_TOKEN=<the token>` to `stack/suite.env`. Never on a command line or in a shell variable (history, process list); `suite:up` never prints it, and keeps it when it rewrites the file.
+4. **Run `suite:up` again** (same command). It starts everything, including `cloudflared`, and waits until the tunnel is connected. It then prints the table below with your names.
+5. **Add the routes**: on the tunnel, Routes, Add route, Published application. One per row of the table: the subdomain, the domain, type `HTTP`, the URL from the right column. Nothing else. The name of a route is the compose service, because `cloudflared` runs in the stack network.
+
+| Name | Service URL | Notes |
+| --- | --- | --- |
+| `id.<domain>` | `http://id:5100` | Sign-in and passkeys |
+| `home.<domain>` | `http://home:5111` | |
+| `people.<domain>` | `http://people:5113` | |
+| `drive.<domain>` | `http://drive:5103` | Uploads over 100 MB fail (below) |
+| `chat.<domain>` | `http://chat:5101` | Live messages (SSE) |
+| `tasks.<domain>` | `http://tasks:5102` | |
+| `mail.<domain>` | `http://mail:5105` | |
+| `notes.<domain>` | `http://notes:5109` | Collaborative editing (websocket) |
+| `crm.<domain>` | `http://crm:5106` | |
+| `docs.<domain>` | `http://docs:5108` | Collabora calls it back (WOPI), through the tunnel too |
+| `sign.<domain>` | `http://sign:5115` | |
+| `expenses.<domain>` | `http://expenses:5112` | |
+| `hub.<domain>` | `http://hub:5104` | Search, app bar, live events (SSE) |
+| `livekit.<domain>` | `http://livekit:5134` | Calls, signalling only (websocket) |
+| `collabora.<domain>` | `http://collabora:9980` | Document editing (websocket). The container port is 9980, not 5140 |
+
+The apps call each other on these public names: the request leaves for Cloudflare and comes back through the tunnel (the certificate is public, so no CA setting). The names therefore must resolve from the machine (public DNS) and Cloudflare must let a program through, not only a browser.
+
+**What does not work through a tunnel**
+
+- **Calls (LiveKit media).** Media is not HTTP: it needs UDP (`5136/udp`) and `5135/tcp`, which a tunnel does not carry. Signalling works, so a call will most likely start and then have no audio or video, unless you open both ports on the machine to the Internet and set `TUNAKO_PUBLIC_IP` to its public address: `suite:up` then publishes those two ports (and only those) on `TUNAKO_BIND`. Untested here.
+- **Mail from the Internet.** Stalwart's port 25 is not published, and a tunnel does not carry SMTP: no incoming mail from other servers. Sending out depends on your network letting port 25 out.
+- **Bodies over 100 MB.** Cloudflare refuses a request body over 100 MB on the Free and Pro plans (200 MB Business, up to 5 GB Enterprise): a larger Drive upload fails, with no setting on the tunnel to change it.
+- **Slow requests.** A response that does not start within 125 s ends with Cloudflare's error 524 (only Enterprise can raise it).
+
+**Cloudflare settings that break the apps' calls to each other** (turn them off, or skip them, for `*.<domain>`):
+
+- **Bot Fight Mode**: "may challenge API or mobile app traffic". It cannot be skipped by a WAF rule: on the Free plan, turn it off for the zone. Also named as a cause of websocket handshake failures on tunnels.
+- **"I'm Under Attack" mode** (Security level): it shows a challenge page, and "may affect some actions on your domain, such as your API traffic". A program cannot pass it: keep it off, or exclude these hostnames with a configuration rule.
+- **A WAF custom rule that challenges** (Managed Challenge, JS Challenge) requests that are not from a browser: same effect; add a skip for these hostnames.
+- **Browser Integrity Check** (on by default) "challenges visitors without a user agent or with a non-standard user agent": the apps send one, but turn it off for these hostnames if a call is refused with a challenge page. Selectively: a configuration rule on the hostname.
+- **Websockets** must stay on for the domain (Network, WebSockets); it is the default. If a websocket handshake fails: tunnel down, WebSockets off, SSL/TLS mode Off, or Super Bot Fight Mode.
+- A response is buffered by Cloudflare unless it is `text/event-stream`: the live streams (Chat, hub) are, and do not need a setting.
+
+Outbound from the machine: TCP and UDP `7844` to Cloudflare (`region1.v2.argotunnel.com`, `region2.v2.argotunnel.com`); nothing inbound.
+
+**The machine to create**: Debian 12 or 13, 4 vCPU, 4 GB RAM (8 GB if several people edit documents at once: a judgement, not a measurement), 40 GB disk; Docker Engine with the compose plugin, Node 22 or later, git. Measured with `docker stats --no-stream` on the 22 containers of an installation started from nothing, idle: 1.3 GiB in all (Collabora 290 MiB, PostgreSQL 130 MiB, the 12 apps and the hub 45 to 70 MiB each, the engines 10 to 70 MiB), without `cloudflared` (not started in the measurement: it needs a real token). The images take about 10 GB. Memory grows with use (PostgreSQL, Meilisearch, Collabora with documents open): the 4 GB leave room for that and for Docker. Not measured under load.
+
+Sources, read on 2026-12-20: [create a tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/get-started/create-remote-tunnel/), [`cloudflared` run parameters](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/configure-tunnels/cloudflared-parameters/run-parameters/), [upload limits per plan](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/), [error 524](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/), [Bot Fight Mode](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/), [Security level](https://developers.cloudflare.com/waf/tools/security-level/), [Browser Integrity Check](https://developers.cloudflare.com/waf/tools/browser-integrity-check/), [tunnel errors](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/troubleshoot-tunnels/common-errors/), [firewall](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/configure-tunnels/tunnel-with-firewall/).
+
 ### What is protected
 
 - **Nothing but the apps and the engines a browser talks to is reachable from outside the Docker network.** PostgreSQL, NATS, OpenFGA, Meilisearch, SeaweedFS, Stalwart (management API and SMTP) and the sealer publish no port in a `suite:up` installation (`stack/compose.secure.yaml`); the development stack and the end-to-end suite keep them on the loopback. `npm run suite:check` lists every published port, probes the address they are bound to, and exits 1 if an internal service answers or if PostgreSQL accepts a connection with no password. `suite:up` runs it last. Stalwart's SMTP (port 25) is therefore closed: receiving mail from the Internet is a later step (public address, MX, reverse DNS).
@@ -134,11 +191,11 @@ The root lasts 10 years and its private key stays in Caddy's volume (`caddy-data
 
 ### Checklist
 
-1. A domain, and 15 DNS records (or a wildcard) pointing at the proxy (mode 1) or at the machine (mode 2).
+1. A domain, and 15 DNS records (or a wildcard) pointing at the proxy (mode 1) or at the machine (mode 2); mode 3: the domain on Cloudflare, the routes make the records.
 2. Docker with the compose plugin, Node 22.
 3. Run `suite:up` with the settings above; open the one-hour link it prints to create the administrator's passkey.
-4. Mode 1: forward the 15 names (table above), websockets on, no body limit, long timeouts; private CA: `TUNAKO_CA_FILE`. Mode 2: install Caddy's root on every device.
-5. `npm run suite:check` ends with no `FAIL`. Calls: open `5135/tcp` and `5136/udp`, set `TUNAKO_PUBLIC_IP` if needed.
+4. Mode 1: forward the 15 names (table above), websockets on, no body limit, long timeouts; private CA: `TUNAKO_CA_FILE`. Mode 2: install Caddy's root on every device. Mode 3: the token in `stack/suite.env`, the 15 routes, the Cloudflare settings above.
+5. `npm run suite:check` ends with no `FAIL` (mode 3: nothing published, `cloudflared` healthy). Calls: open `5135/tcp` and `5136/udp`, set `TUNAKO_PUBLIC_IP` if needed.
 6. Back up the Docker volumes of the project and `stack/suite.env` together: the data is encrypted with keys in that file.
 
 ## Run the development stack
