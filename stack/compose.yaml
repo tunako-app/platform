@@ -635,6 +635,24 @@ services:
       <<: *engine-health
       test: ["CMD-SHELL", "test -f /tunako-ca/root.crt"]
 
+  # The Cloudflare Tunnel (TUNAKO_PROXY=cloudflare, profile `cloudflare`): the only thing in this mode that talks to the
+  # outside, and only outward (an outbound connection to Cloudflare, port 7844), so the machine publishes NO port at
+  # all (stack/compose.tunnel.yaml removes the apps' and the engines' ones) and nothing needs opening on the network.
+  # The tunnel is remotely managed: its routes (name -> http://<service>:<port>) are set in the Cloudflare dashboard,
+  # `npm run suite:up` prints the table. TUNNEL_TOKEN is the one secret of the mode and is written by hand in
+  # stack/suite.env (never on a command line). The healthcheck asks cloudflared's own /ready endpoint, which answers
+  # only while the tunnel has a connection to Cloudflare; it needs the metrics address set below.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: ["cloudflare"]
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:2000", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    restart: unless-stopped
+    healthcheck:
+      <<: *engine-health
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:2000", "ready"]
+
   # Sign's sealer (pyHanko behind a small HTTP server). No published port: only Sign, on this network, reaches it,
   # and every call but /health must carry SEALER_TOKEN.
   sealer:

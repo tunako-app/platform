@@ -1,5 +1,19 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { APPS, addressOf, asRegex, buildEnv, expiry, PUBLIC, parentDomain, parseEnv } from './suite.mjs';
+import {
+  APPS,
+  addressOf,
+  asRegex,
+  buildEnv,
+  expiry,
+  PUBLIC,
+  parentDomain,
+  parseEnv,
+  TUNNEL_TARGETS,
+  tunnelRoutes,
+  tunnelTokenProblem,
+} from './suite.mjs';
+import { tunnelPublished } from './suite-check.mjs';
 
 const jwt = (payload) => `x.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.y`;
 
@@ -107,7 +121,7 @@ describe('HTTPS and the shared services', () => {
     expect(() => buildEnv({}, { ...https, TUNAKO_PROXY: 'caddy', TUNAKO_CA_FILE: '/x.pem' })).toThrow(
       'own proxy',
     );
-    expect(() => buildEnv({}, { TUNAKO_PROXY: 'nginx' })).toThrow('none or caddy');
+    expect(() => buildEnv({}, { TUNAKO_PROXY: 'nginx' })).toThrow('none, caddy or cloudflare');
   });
 
   it('every shared service has a generated secret, and OpenFGA reaches PostgreSQL with its password', () => {
@@ -124,5 +138,99 @@ describe('expiry', () => {
     expect(expiry(jwt({ exp: 1234 }))).toBe(1234);
     expect(expiry('')).toBe(0);
     expect(expiry('not a token')).toBe(0);
+  });
+});
+
+describe('Cloudflare Tunnel mode', () => {
+  const cf = { TUNAKO_URL_PATTERN: 'https://<app>.chevrier.dev', TUNAKO_PROXY: 'cloudflare' };
+
+  it('turns on the cloudflare profile, keeps the apps without their public alias, needs no root certificate', () => {
+    const env = buildEnv({}, cf);
+    expect(env.COMPOSE_PROFILES.split(',')).toContain('cloudflare');
+    expect(env.COMPOSE_PROFILES.split(',')).not.toContain('caddy');
+    expect(env.ID_ALIAS).toBe('id');
+    expect(env.APP_URL_DRIVE).toBe('https://drive.chevrier.dev');
+    expect(env.WEBAUTHN_RP_ID).toBe('chevrier.dev');
+    expect(env.TUNAKO_NODE_CA).toBeUndefined();
+    expect(env.COLLABORA_EXTRA).not.toContain('ca_file_path');
+  });
+
+  it('needs an https pattern with no port and has no use for a private CA', () => {
+    expect(() => buildEnv({}, { TUNAKO_PROXY: 'cloudflare' })).toThrow('https pattern');
+    expect(() => buildEnv({}, { ...cf, TUNAKO_CA_FILE: '/x.pem' })).toThrow('public certificate');
+  });
+
+  it('refuses to start without the token, says where to put it, and never prints one', () => {
+    const message = tunnelTokenProblem(buildEnv({}, cf), 'stack/suite.env');
+    expect(message).toContain('Nothing was started');
+    expect(message).toContain('TUNNEL_TOKEN=<the token of the tunnel>');
+    expect(message).toContain('stack/suite.env');
+    expect(tunnelTokenProblem(buildEnv({ TUNNEL_TOKEN: 'secret-value' }, cf), 'f')).toBeNull();
+    expect(
+      tunnelTokenProblem(buildEnv({}, { TUNAKO_URL_PATTERN: 'https://<app>.example.com' }), 'f'),
+    ).toBeNull();
+  });
+
+  it('keeps the token written by hand when the file is rewritten, and never invents one', () => {
+    expect(buildEnv({ TUNNEL_TOKEN: 'secret-value' }, cf).TUNNEL_TOKEN).toBe('secret-value');
+    expect(buildEnv({}, cf).TUNNEL_TOKEN).toBeUndefined();
+  });
+
+  it('routes the 15 names to the service and the container port, Collabora on 9980', () => {
+    const routes = tunnelRoutes(buildEnv({}, cf));
+    expect(routes).toHaveLength(15);
+    expect(routes[0]).toEqual({ host: 'id.chevrier.dev', service: 'http://id:5100' });
+    expect(routes.find((r) => r.host === 'livekit.chevrier.dev').service).toBe('http://livekit:5134');
+    expect(routes.find((r) => r.host === 'collabora.chevrier.dev').service).toBe('http://collabora:9980');
+    expect(routes.find((r) => r.host === 'hub.chevrier.dev').service).toBe('http://hub:5104');
+  });
+
+  it('every target is a service of compose.yaml listening on that port', () => {
+    const compose = readFileSync(new URL('../stack/compose.yaml', import.meta.url), 'utf8');
+    const block = (name) => compose.split(new RegExp(`^  ${name}:$`, 'm'))[1]?.split(/^ {2}\S/m)[0] ?? '';
+    for (const [name, { service, port }] of Object.entries(TUNNEL_TARGETS)) {
+      expect(service).toBe(name);
+      expect(block(name), name).toMatch(
+        name === 'collabora'
+          ? /:9980"/
+          : name === 'livekit'
+            ? new RegExp(`port: ${port}`)
+            : new RegExp(`PORT: "${port}"`),
+      );
+    }
+  });
+
+  it('no service publishes a port: compose.tunnel.yaml resets every list compose.yaml has', () => {
+    const base = readFileSync(new URL('../stack/compose.yaml', import.meta.url), 'utf8');
+    const tunnel = readFileSync(new URL('../stack/compose.tunnel.yaml', import.meta.url), 'utf8');
+    const publishing = [];
+    let service = '';
+    for (const line of base.split('\n')) {
+      const name = line.match(/^ {2}([a-z-]+):$/)?.[1];
+      if (name) service = name;
+      else if (/^ {4}ports:/.test(line) && service) publishing.push(service);
+    }
+    expect(publishing.length).toBeGreaterThan(15);
+    for (const service of publishing) expect(tunnel, service).toContain(`  ${service}: { ports: !reset [] }`);
+  });
+
+  it('suite:check: published ports are the failure, LiveKit media is allowed with a public IP', () => {
+    const containers = [
+      {
+        Service: 'id',
+        Publishers: [{ URL: '127.0.0.1', PublishedPort: 5100, TargetPort: 5100, Protocol: 'tcp' }],
+      },
+      {
+        Service: 'livekit',
+        Publishers: [{ URL: '0.0.0.0', PublishedPort: 5136, TargetPort: 5136, Protocol: 'udp' }],
+      },
+      { Service: 'cloudflared', Publishers: [] },
+    ];
+    expect(tunnelPublished(containers, { TUNAKO_PROXY: 'none' })).toEqual([]);
+    expect(tunnelPublished(containers, { TUNAKO_PROXY: 'cloudflare' })).toHaveLength(2);
+    expect(
+      tunnelPublished(containers, { TUNAKO_PROXY: 'cloudflare', TUNAKO_PUBLIC_IP: '203.0.113.7' }),
+    ).toHaveLength(1);
+    expect(tunnelPublished([containers[2]], { TUNAKO_PROXY: 'cloudflare' })).toEqual([]);
   });
 });

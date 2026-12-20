@@ -10,12 +10,16 @@
 //   4. starts everything else and waits until every container is healthy
 // Running it again changes nothing that already works: the secrets, the accounts and the data are reused.
 //
-// Three ways to reach the apps, chosen by TUNAKO_URL_PATTERN and TUNAKO_PROXY (README, "Deploy on a server"):
+// Four ways to reach the apps, chosen by TUNAKO_URL_PATTERN and TUNAKO_PROXY (README, "Deploy on a server"):
 //   http://<app>.tunako.localhost:<port>   the default, one machine, no TLS (passkeys work on `*.localhost`)
 //   https://<app>.<domain>, TUNAKO_PROXY=caddy   a Caddy service of the stack serves the names with its own certificate
 //                                          authority (the administrator installs its root on each device)
 //   https://<app>.<domain>, TUNAKO_PROXY=none   the administrator's own reverse proxy forwards each name to
 //                                          TUNAKO_BIND:<port> (the table `suite:up` prints, and the README)
+//   https://<app>.<domain>, TUNAKO_PROXY=cloudflare   a `cloudflared` service of the stack opens a Cloudflare Tunnel;
+//                                          nothing is published on the machine, the routes are set in the Cloudflare
+//                                          dashboard (the table `suite:up` prints) and TUNNEL_TOKEN is written by hand
+//                                          in the env file
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -67,6 +71,38 @@ export function addressOf(pattern, name, port) {
 export function parentDomain(pattern) {
   const host = new URL(addressOf(pattern, 'id', 0)).hostname;
   return pattern.includes('//<app>.') ? host.slice('id.'.length) : host;
+}
+
+/**
+ * The compose service and the container port each public name is routed to in Cloudflare Tunnel mode: the tunnel
+ * runs in the stack network, so it reaches the service itself. It is the app's port, except Collabora, which listens on
+ * 9980 inside (5140 is only the port the other modes publish it on).
+ */
+export const TUNNEL_TARGETS = Object.fromEntries(
+  Object.entries(PUBLIC).map(([name, port]) => [
+    name,
+    { service: name, port: name === 'collabora' ? 9980 : port },
+  ]),
+);
+
+/** The routes to enter in the Cloudflare dashboard: one `host -> service URL` per public name. */
+export function tunnelRoutes(env) {
+  return Object.entries(TUNNEL_TARGETS).map(([name, { service, port }]) => ({
+    host: new URL(env[`APP_URL_${name.toUpperCase()}`].replace(/^ws/, 'http')).hostname,
+    service: `http://${service}:${port}`,
+  }));
+}
+
+/** What to tell the administrator when the tunnel's token is not in the env file, or null when it is. Never the token. */
+export function tunnelTokenProblem(env, file) {
+  if (env.TUNAKO_PROXY !== 'cloudflare' || env.TUNNEL_TOKEN) return null;
+  return [
+    `TUNAKO_PROXY=cloudflare needs the token of the tunnel, and ${file} has none. Nothing was started.`,
+    `Create the tunnel in the Cloudflare dashboard (Networking, Tunnels; Zero Trust, Networks, Tunnels in older dashboards),`,
+    `then add this line to ${file} with an editor, on this server (never on a command line, the token is a secret):`,
+    '  TUNNEL_TOKEN=<the token of the tunnel>',
+    'and run `npm run suite:up` again.',
+  ].join('\n');
 }
 
 /** A URL as the text of a regular expression, for the one setting that is one (Collabora's WOPI hosts). */
@@ -151,12 +187,17 @@ export function buildEnv(old, wanted = {}) {
   const mailDomain = pick('TUNAKO_MAIL_DOMAIN', `${org}.test`);
   const tls = pattern.startsWith('https://');
   const proxy = pick('TUNAKO_PROXY', 'none');
-  if (!['none', 'caddy'].includes(proxy)) throw new Error(`TUNAKO_PROXY is none or caddy, not ${proxy}`);
-  if (proxy === 'caddy' && (!tls || pattern.includes('<port>')))
-    throw new Error('TUNAKO_PROXY=caddy needs an https pattern with no port, e.g. https://<app>.example.com');
+  if (!['none', 'caddy', 'cloudflare'].includes(proxy))
+    throw new Error(`TUNAKO_PROXY is none, caddy or cloudflare, not ${proxy}`);
+  if (proxy !== 'none' && (!tls || pattern.includes('<port>')))
+    throw new Error(
+      `TUNAKO_PROXY=${proxy} needs an https pattern with no port, e.g. https://<app>.example.com`,
+    );
   const caFile = pick('TUNAKO_CA_FILE', '');
   if (caFile && proxy === 'caddy')
     throw new Error('TUNAKO_CA_FILE is for your own proxy: Caddy brings its root');
+  if (caFile && proxy === 'cloudflare')
+    throw new Error('TUNAKO_CA_FILE is for your own proxy: Cloudflare presents a public certificate');
   const env = {
     TUNAKO_ORG: org,
     TUNAKO_URL_PATTERN: pattern,
@@ -172,12 +213,15 @@ export function buildEnv(old, wanted = {}) {
     ID_ADMIN_NAME: pick('ID_ADMIN_NAME', 'Administrator'),
     ID_ADMIN_EMAIL: pick('ID_ADMIN_EMAIL', `admin@${mailDomain}`),
     TUNAKO_APPS: Object.keys(APPS).join(','),
-    COMPOSE_PROFILES: ['suite', ...Object.keys(APPS), ...(proxy === 'caddy' ? ['caddy'] : [])].join(','),
+    COMPOSE_PROFILES: ['suite', ...Object.keys(APPS), ...(proxy === 'none' ? [] : [proxy])].join(','),
     OPENFGA_DATASTORE_ENGINE: 'postgres',
     // A service token lives as long as ID's `token` command was told: apps forget a revocation only after this.
     TOKEN_MAX_AGE_SECONDS: String(TOKEN_SECONDS),
   };
   for (const [key, make] of Object.entries(SECRETS)) env[key] = old[key] || make();
+  // The tunnel's token is the one secret that is not made here: the administrator writes it in the file by hand (it is
+  // never read from the environment of a command, where it would end in a shell history), and a rewrite keeps it.
+  if (old.TUNNEL_TOKEN) env.TUNNEL_TOKEN = old.TUNNEL_TOKEN;
   env.OPENFGA_DATASTORE_URI = `postgres://postgres:${env.POSTGRES_PASSWORD}@postgres:5432/openfga?sslmode=disable`;
   for (const app of Object.keys(SERVICE_ACCOUNTS))
     env[tokenKey(app)] = wanted[tokenKey(app)] ?? old[tokenKey(app)] ?? '';
@@ -236,6 +280,11 @@ function composeFiles(env = {}) {
   return [
     stack('compose.yaml'),
     ...(openServices ? [] : [stack('compose.secure.yaml')]),
+    // Cloudflare Tunnel: no port at all, LiveKit's media ones only when a public IP is given for them.
+    ...(env.TUNAKO_PROXY === 'cloudflare' ? [stack('compose.tunnel.yaml')] : []),
+    ...(env.TUNAKO_PROXY === 'cloudflare' && env.TUNAKO_PUBLIC_IP
+      ? [stack('compose.tunnel-media.yaml')]
+      : []),
     ...(env.TUNAKO_SERVICE_KEYS === 'on' ? [stack('compose.service-keys.yaml')] : []),
     ...extraFiles,
   ].flatMap((f) => ['-f', f]);
@@ -263,10 +312,6 @@ function compose(args, { capture = false, env = {}, input } = {}) {
     throw new Error(`docker compose ${args.join(' ')} failed${capture ? `: ${run.stderr}` : ''}`);
   return run.stdout?.trim();
 }
-
-/** A published port, seen from this machine: the address it is bound to, or the loopback when it is bound to all. */
-const local = (port) =>
-  `http://${!currentEnv.TUNAKO_BIND || currentEnv.TUNAKO_BIND === '0.0.0.0' ? '127.0.0.1' : currentEnv.TUNAKO_BIND}:${port}`;
 
 /**
  * Stalwart starts empty and in a "not set up" state: its bootstrap API gives it a hostname and the default domain, and
@@ -347,11 +392,42 @@ function idToken(user) {
   );
 }
 
+/**
+ * A request to ID's API, made from inside its container: in Cloudflare Tunnel mode no port is published on the machine,
+ * so ID is not reachable from here, and this works the same in every mode. The token and the body go in on stdin (never on
+ * a command line). Returns what `fetch` would: `ok`, `status`, `json()` and `text()`.
+ */
+async function idRequest(method, path, { token, body } = {}) {
+  const script =
+    "const i=JSON.parse(require('fs').readFileSync(0,'utf8'));" +
+    "fetch('http://127.0.0.1:5100'+i.path,{method:i.method,headers:i.headers,body:i.body})" +
+    '.then(async r=>process.stdout.write(JSON.stringify({status:r.status,text:await r.text()})))';
+  const headers = {
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+    ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+  };
+  const out = compose(['exec', '-T', 'id', 'node', '-e', script], {
+    capture: true,
+    input: JSON.stringify({
+      method,
+      path,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  });
+  const { status, text } = JSON.parse(out);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => text,
+    json: async () => JSON.parse(text),
+  };
+}
+
 /** Does ID accept this token? A wiped database makes every token of the file stale before it expires. */
 async function accepted(token) {
   if (!token || expiry(token) - Date.now() / 1000 < RENEW_BEFORE_SECONDS) return false;
-  const res = await fetch(`${local(APPS.id)}/api/me`, { headers: { authorization: `Bearer ${token}` } });
-  return res.ok;
+  return (await idRequest('GET', '/api/me', { token })).ok;
 }
 
 /**
@@ -372,11 +448,7 @@ async function makeServiceAccounts(env) {
   if (!stale.length) return {};
   const adminToken = idToken(env.ID_ADMIN_ID);
   const call = async (method, path, body, allow = []) => {
-    const res = await fetch(`${local(APPS.id)}${path}`, {
-      method,
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${adminToken}` },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    const res = await idRequest(method, path, { token: adminToken, body });
     if (!res.ok && !allow.includes(res.status))
       throw new Error(`ID refused ${method} ${path}: ${res.status} ${await res.text()}`);
     return res.ok && res.status !== 204 ? res.json() : null;
@@ -433,6 +505,8 @@ async function up() {
   let env = buildEnv(first ? {} : parseEnv(readFileSync(envFile, 'utf8')), wanted);
   writeEnv(env);
   currentEnv = env;
+  const noToken = tunnelTokenProblem(env, envFile);
+  if (noToken) throw new Error(noToken);
   // The apps and Collabora do not run as root: a certificate (public by nature) they cannot read is ignored by Node and
   // crashes Collabora, so say it here instead of at a container's first log line.
   if (env.TUNAKO_CA_FILE && (!existsSync(env.TUNAKO_CA_FILE) || !(statSync(env.TUNAKO_CA_FILE).mode & 0o004)))
@@ -479,6 +553,15 @@ async function up() {
   if (env.TUNAKO_PROXY === 'caddy') {
     console.log(
       `\nCaddy's root certificate, to install on every device that opens these addresses:\n  docker compose -p ${project} --env-file ${envFile} -f stack/compose.yaml cp caddy:/tunako-ca/root.crt ./tunako-root.crt`,
+    );
+  } else if (env.TUNAKO_PROXY === 'cloudflare') {
+    console.log(
+      '\nIn the Cloudflare dashboard, on the tunnel (Networking, Tunnels, the tunnel, Routes, Add route, Published application),' +
+        '\nadd one route per row, type HTTP, nothing else to set on the route (websockets: keep Network, WebSockets on for the domain):',
+    );
+    for (const { host, service } of tunnelRoutes(env)) console.log(`  ${host.padEnd(30)} -> ${service}`);
+    console.log(
+      'The tunnel is up when `cloudflared` is healthy; a name with no route answers with a Cloudflare error page.',
     );
   } else if (env.TUNAKO_URL_PATTERN.startsWith('https://')) {
     console.log(

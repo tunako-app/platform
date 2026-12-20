@@ -1,0 +1,8 @@
+# Added after compose.tunnel.yaml when TUNAKO_PUBLIC_IP is set in Cloudflare Tunnel mode: LiveKit's media (video calls)
+# is not HTTP and does not go through a tunnel, so these two ports, and only these, are published on TUNAKO_BIND for the
+# clients to reach directly at TUNAKO_PUBLIC_IP. The signalling (5134) stays behind the tunnel.
+services:
+  livekit:
+    ports:
+      - "${TUNAKO_BIND:-127.0.0.1}:5135:5135"
+      - "${TUNAKO_BIND:-127.0.0.1}:5136:5136/udp"
