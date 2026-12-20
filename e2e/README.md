@@ -73,6 +73,14 @@ own loopback, because Expenses sends its key only over https or to localhost), t
 of Expenses and the outside signer's, the fakes (listening on every interface). Node does not resolve
 `<app>.tunako.localhost`, so the runner preloads `scripts/localhost-dns.cjs` for the tests' own `fetch`.
 
+It runs on plain http: `up-suite.mjs` sets `TUNAKO_SUITE_OPEN_SERVICES=1`, which leaves `stack/compose.secure.yaml` out, because
+the tests reach PostgreSQL (`:5132`), NATS (`:5122`) and Stalwart (`:5190`) on the loopback. A run over HTTPS (not done)
+would need: `TUNAKO_URL_PATTERN=https://<app>.<domain>` and `TUNAKO_PROXY=caddy` passed to `suite.mjs` by `up-suite.mjs`, a
+hosts entry for the 15 names on the test machine, Caddy's root (`cp caddy:/tunako-ca/root.crt`) given to the Playwright
+browser (`--ignore-certificate-errors-spki-list`, or an NSS database) and to the tests' own Node (`NODE_EXTRA_CA_CERTS`),
+`scripts/localhost-dns.cjs` replaced by that hosts entry, and the fakes' addresses re-checked (Expenses' relay exists
+because Invoicerr is refused over plain http).
+
 ### What a run is
 
 Every `up` makes a **fresh organisation**: a new slug (`e2e<run>`), one new database per service, its own

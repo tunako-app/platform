@@ -1,0 +1,17 @@
+# Opt-in (TUNAKO_SERVICE_KEYS=on): the credentials of NATS, OpenFGA and Meilisearch, which stack/suite.env always
+# generates. OFF BY DEFAULT because no app can present them yet: the shared kit (packages/nest) connects to NATS with
+# `connect({ servers })` only, builds the OpenFGA client with `{ apiUrl }` only, and the hub builds Meilisearch's with
+# `{ host }` only. nats.js ignores a token or user:password in the server URL (measured), so there is no setting that
+# makes today's images authenticate. Once the kit reads NATS_TOKEN, OPENFGA_API_KEY and MEILI_MASTER_KEY, delete the
+# opt-in and merge this file into compose.secure.yaml (README, "Deploy on a server").
+services:
+  nats:
+    command: ["-js", "-sd", "/data", "-m", "8222", "--auth", "${NATS_TOKEN:?}"]
+  openfga:
+    environment:
+      OPENFGA_AUTHN_METHOD: preshared
+      OPENFGA_AUTHN_PRESHARED_KEYS: ${OPENFGA_API_KEY:?}
+  meilisearch:
+    environment:
+      MEILI_ENV: production
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?}

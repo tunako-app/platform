@@ -9,11 +9,19 @@
 //   3. starts ID, then makes the ID service accounts CRM, Docs, Sign and Expenses act with and their tokens
 //   4. starts everything else and waits until every container is healthy
 // Running it again changes nothing that already works: the secrets, the accounts and the data are reused.
+//
+// Three ways to reach the apps, chosen by TUNAKO_URL_PATTERN and TUNAKO_PROXY (README, "Deploy on a server"):
+//   http://<app>.tunako.localhost:<port>   the default, one machine, no TLS (passkeys work on `*.localhost`)
+//   https://<app>.<domain>, TUNAKO_PROXY=caddy   a Caddy service of the stack serves the names with its own certificate
+//                                          authority (the administrator installs its root on each device)
+//   https://<app>.<domain>, TUNAKO_PROXY=none   the administrator's own reverse proxy forwards each name to
+//                                          TUNAKO_BIND:<port> (the table `suite:up` prints, and the README)
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { check } from './suite-check.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 // The end-to-end suite runs the same script on a project, a secrets file and extra compose files of its own (the
@@ -22,6 +30,9 @@ export const envFile = process.env.TUNAKO_SUITE_ENV_FILE ?? join(root, 'stack', 
 export const stateFile = envFile.replace(/\.env$/, '.state.json');
 const project = process.env.TUNAKO_SUITE_PROJECT ?? 'tunako-suite';
 const extraFiles = (process.env.TUNAKO_SUITE_COMPOSE_FILES ?? '').split(',').filter(Boolean);
+// Test only (the end-to-end suite sets it): keep the development rules, which the tests rely on: the shared services
+// published on the loopback, PostgreSQL on its own port with the password it was made with (the file always has one).
+const openServices = process.env.TUNAKO_SUITE_OPEN_SERVICES === '1';
 
 /** The twelve apps and their ports (DEFAULT_PORTS of packages/nest/src/config.ts), in the order they are listed. */
 export const APPS = {
@@ -100,6 +111,12 @@ const SECRETS = {
   SIGN_SECRET_KEY: () => b64(32),
   // What the sealer asks of its caller: the sealing certificate's private key travels in the request.
   SEALER_TOKEN: () => hex(18),
+  // The shared services. PostgreSQL's password is in every DATABASE_URL (compose.yaml). The three below are for
+  // compose.service-keys.yaml (opt-in, TUNAKO_SERVICE_KEYS=on): the kit cannot present them yet.
+  POSTGRES_PASSWORD: () => hex(24),
+  NATS_TOKEN: () => hex(24),
+  OPENFGA_API_KEY: () => hex(24),
+  MEILI_MASTER_KEY: () => hex(24),
 };
 
 /** The ID service accounts, and the app roles each needs (what each app's README asks of its token). */
@@ -132,28 +149,44 @@ export function buildEnv(old, wanted = {}) {
   const org = pick('TUNAKO_ORG', 'acme');
   const pattern = pick('TUNAKO_URL_PATTERN', 'http://<app>.tunako.localhost:<port>');
   const mailDomain = pick('TUNAKO_MAIL_DOMAIN', `${org}.test`);
+  const tls = pattern.startsWith('https://');
+  const proxy = pick('TUNAKO_PROXY', 'none');
+  if (!['none', 'caddy'].includes(proxy)) throw new Error(`TUNAKO_PROXY is none or caddy, not ${proxy}`);
+  if (proxy === 'caddy' && (!tls || pattern.includes('<port>')))
+    throw new Error('TUNAKO_PROXY=caddy needs an https pattern with no port, e.g. https://<app>.example.com');
+  const caFile = pick('TUNAKO_CA_FILE', '');
+  if (caFile && proxy === 'caddy')
+    throw new Error('TUNAKO_CA_FILE is for your own proxy: Caddy brings its root');
   const env = {
     TUNAKO_ORG: org,
     TUNAKO_URL_PATTERN: pattern,
     TUNAKO_MAIL_DOMAIN: mailDomain,
+    // The address the apps' ports are published on, and the public IP LiveKit tells a browser to send media to.
+    TUNAKO_BIND: pick('TUNAKO_BIND', '127.0.0.1'),
+    TUNAKO_PROXY: proxy,
+    TUNAKO_PUBLIC_IP: pick('TUNAKO_PUBLIC_IP', ''),
+    TUNAKO_CA_FILE: caFile,
+    TUNAKO_SERVICE_KEYS: pick('TUNAKO_SERVICE_KEYS', 'off'),
     ID_ORG_NAME: pick('ID_ORG_NAME', 'Tunako'),
     ID_ADMIN_ID: pick('ID_ADMIN_ID', 'admin'),
     ID_ADMIN_NAME: pick('ID_ADMIN_NAME', 'Administrator'),
     ID_ADMIN_EMAIL: pick('ID_ADMIN_EMAIL', `admin@${mailDomain}`),
     TUNAKO_APPS: Object.keys(APPS).join(','),
-    COMPOSE_PROFILES: ['suite', ...Object.keys(APPS)].join(','),
+    COMPOSE_PROFILES: ['suite', ...Object.keys(APPS), ...(proxy === 'caddy' ? ['caddy'] : [])].join(','),
     OPENFGA_DATASTORE_ENGINE: 'postgres',
-    OPENFGA_DATASTORE_URI: 'postgres://postgres@postgres:5432/openfga?sslmode=disable',
     // A service token lives as long as ID's `token` command was told: apps forget a revocation only after this.
     TOKEN_MAX_AGE_SECONDS: String(TOKEN_SECONDS),
   };
   for (const [key, make] of Object.entries(SECRETS)) env[key] = old[key] || make();
+  env.OPENFGA_DATASTORE_URI = `postgres://postgres:${env.POSTGRES_PASSWORD}@postgres:5432/openfga?sslmode=disable`;
   for (const app of Object.keys(SERVICE_ACCOUNTS))
     env[tokenKey(app)] = wanted[tokenKey(app)] ?? old[tokenKey(app)] ?? '';
   for (const [name, port] of Object.entries(PUBLIC)) {
     const url = addressOf(pattern, name, port);
     env[`APP_URL_${name.toUpperCase()}`] = name === 'livekit' ? url.replace(/^http/, 'ws') : url;
     env[`${name.toUpperCase()}_HOST`] = new URL(url).hostname;
+    // Behind HTTPS the public name leads to the proxy, never to the app: the app keeps only its service name.
+    if (tls) env[`${name.toUpperCase()}_ALIAS`] = name;
   }
   env.LIVEKIT_URL = env.APP_URL_LIVEKIT;
   env.WEBAUTHN_RP_ID = parentDomain(pattern);
@@ -163,6 +196,28 @@ export function buildEnv(old, wanted = {}) {
   env.COLLABORA_WOPI_HOST = asRegex(env.APP_URL_DOCS);
   env.MAIL_SERVER_HOST = `mail.${mailDomain}`;
   env.EXPENSES_MAIL_FROM = `frais@${mailDomain}`;
+  // Who must trust whom. A Node container reads one root certificate file (NODE_EXTRA_CA_CERTS) from /tunako-ca, which
+  // is the volume Caddy copies its root certificate to, or the directory of the administrator's file; Collabora gets the same file for its WOPI
+  // calls to Docs, and is told that a proxy ends the TLS in front of it and under which name.
+  if (proxy === 'caddy') {
+    env.TUNAKO_CA_DIR = 'tunako-ca';
+    env.TUNAKO_NODE_CA = '/tunako-ca/root.crt';
+  } else if (caFile) {
+    env.TUNAKO_CA_DIR = dirname(caFile);
+    env.TUNAKO_NODE_CA = `/tunako-ca/${basename(caFile)}`;
+  }
+  if (tls) {
+    env.COLLABORA_TERMINATION = 'true';
+    env.COLLABORA_EXTRA = [
+      `--o:server_name=${new URL(env.APP_URL_COLLABORA).host}`,
+      // Its default is not to verify the hosts it calls (a warning in the log, nothing more): verify, against our root.
+      '--o:ssl.ssl_verification=true',
+      env.TUNAKO_NODE_CA && `--o:ssl.ca_file_path=${env.TUNAKO_NODE_CA}`,
+      env.TUNAKO_NODE_CA && `--o:storage.ssl.ca_file_path=${env.TUNAKO_NODE_CA}`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
   return env;
 }
 
@@ -175,18 +230,33 @@ const writeEnv = (env) =>
     { mode: 0o600 },
   );
 
-const composeFiles = () => [join(root, 'stack', 'compose.yaml'), ...extraFiles].flatMap((f) => ['-f', f]);
+/** compose.yaml, then what makes it an installation (hidden ports, the opt-in service keys), then the caller's files. */
+function composeFiles(env = {}) {
+  const stack = (f) => join(root, 'stack', f);
+  return [
+    stack('compose.yaml'),
+    ...(openServices ? [] : [stack('compose.secure.yaml')]),
+    ...(env.TUNAKO_SERVICE_KEYS === 'on' ? [stack('compose.service-keys.yaml')] : []),
+    ...extraFiles,
+  ].flatMap((f) => ['-f', f]);
+}
+let currentEnv = {};
 
 /** `docker compose` for this suite. Output goes to the terminal unless `capture` is set. */
-function compose(args, { capture = false, env = {} } = {}) {
+function compose(args, { capture = false, env = {}, input } = {}) {
   const run = spawnSync(
     'docker',
-    ['compose', '-p', project, '--env-file', envFile, ...composeFiles(), ...args],
+    ['compose', '-p', project, '--env-file', envFile, ...composeFiles(currentEnv), ...args],
     {
       cwd: root,
+      input,
       encoding: 'utf8',
       env: { ...process.env, ...env },
-      stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+      stdio: [
+        input === undefined ? 'ignore' : 'pipe',
+        capture ? 'pipe' : 'inherit',
+        capture ? 'pipe' : 'inherit',
+      ],
     },
   );
   if (run.status !== 0)
@@ -194,17 +264,9 @@ function compose(args, { capture = false, env = {} } = {}) {
   return run.stdout?.trim();
 }
 
-const local = (port) => `http://127.0.0.1:${port}`;
-
-async function waitFor(what, test) {
-  for (let i = 0; i < 90; i++) {
-    try {
-      if (await test()) return;
-    } catch {}
-    await new Promise((r) => setTimeout(r, 1000));
-  }
-  throw new Error(`${what} did not answer in time`);
-}
+/** A published port, seen from this machine: the address it is bound to, or the loopback when it is bound to all. */
+const local = (port) =>
+  `http://${!currentEnv.TUNAKO_BIND || currentEnv.TUNAKO_BIND === '0.0.0.0' ? '127.0.0.1' : currentEnv.TUNAKO_BIND}:${port}`;
 
 /**
  * Stalwart starts empty and in a "not set up" state: its bootstrap API gives it a hostname and the default domain, and
@@ -213,19 +275,32 @@ async function waitFor(what, test) {
  * receives mail from made-up senders, which fails SPF and DKIM and would land in Junk.
  */
 async function setUpStalwart(env) {
-  const url = local(5190);
-  const auth = `Basic ${Buffer.from(`admin:${env.STALWART_ADMIN_PASSWORD}`).toString('base64')}`;
-  const jmap = async (method, args) => {
-    const res = await fetch(`${url}/jmap/`, {
-      method: 'POST',
-      headers: { Authorization: auth, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        using: ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'],
-        methodCalls: [[method, args, 'a']],
-      }),
-    });
-    return (await res.json()).methodResponses[0][1];
-  };
+  // Through `docker compose exec`, with the container's own copy of the administrator's login (the image has curl):
+  // an installation does not publish Stalwart's management port, and the password is never on a command line.
+  const stalwart = (path, body) =>
+    JSON.parse(
+      compose(
+        [
+          'exec',
+          '-T',
+          'stalwart',
+          'sh',
+          '-c',
+          `curl -s -u "$STALWART_RECOVERY_ADMIN" ${body === undefined ? '' : '-H "Content-Type: application/json" --data-binary @-'} "http://127.0.0.1:8080${path}"`,
+        ],
+        { capture: true, input: body },
+      ),
+    );
+  const jmap = async (method, args) =>
+    (
+      await stalwart(
+        '/jmap/',
+        JSON.stringify({
+          using: ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'],
+          methodCalls: [[method, args, 'a']],
+        }),
+      )
+    ).methodResponses[0][1];
   const noSpamFilter = async () => {
     const set = await jmap('x:SpamSettings/set', { update: { singleton: { enable: false } } });
     if (!set.updated)
@@ -234,7 +309,7 @@ async function setUpStalwart(env) {
     if (!reload.created)
       throw new Error(`Stalwart refused to reload its settings: ${JSON.stringify(reload)}`);
   };
-  const account = await (await fetch(`${url}/api/account`, { headers: { Authorization: auth } })).json();
+  const account = await stalwart('/api/account');
   if (account.permissions?.includes('sysBootstrapUpdate')) {
     const set = await jmap('x:Bootstrap/set', {
       update: {
@@ -247,7 +322,7 @@ async function setUpStalwart(env) {
     });
     if (!set.updated) throw new Error(`Stalwart refused its bootstrap: ${JSON.stringify(set)}`);
     compose(['restart', 'stalwart']);
-    await waitFor('Stalwart', async () => (await fetch(`${url}/healthz/live`)).ok);
+    compose(['up', '-d', '--wait', 'stalwart']);
   }
   await noSpamFilter();
 }
@@ -344,6 +419,11 @@ async function up() {
     'TUNAKO_ORG',
     'TUNAKO_URL_PATTERN',
     'TUNAKO_MAIL_DOMAIN',
+    'TUNAKO_BIND',
+    'TUNAKO_PROXY',
+    'TUNAKO_PUBLIC_IP',
+    'TUNAKO_CA_FILE',
+    'TUNAKO_SERVICE_KEYS',
     'ID_ORG_NAME',
     'ID_ADMIN_ID',
     'ID_ADMIN_NAME',
@@ -352,6 +432,13 @@ async function up() {
   const wanted = Object.fromEntries(settings.filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
   let env = buildEnv(first ? {} : parseEnv(readFileSync(envFile, 'utf8')), wanted);
   writeEnv(env);
+  currentEnv = env;
+  // The apps and Collabora do not run as root: a certificate (public by nature) they cannot read is ignored by Node and
+  // crashes Collabora, so say it here instead of at a container's first log line.
+  if (env.TUNAKO_CA_FILE && (!existsSync(env.TUNAKO_CA_FILE) || !(statSync(env.TUNAKO_CA_FILE).mode & 0o004)))
+    throw new Error(
+      `TUNAKO_CA_FILE ${env.TUNAKO_CA_FILE} must exist and be readable by everyone (chmod 644)`,
+    );
 
   console.log('shared services and engines');
   compose(['up', '-d', '--wait', 'postgres', 'nats', 'openfga', 'meilisearch']);
@@ -364,6 +451,7 @@ async function up() {
   compose(['up', '-d', '--wait', 'id']);
   env = buildEnv(env, await makeServiceAccounts(env));
   writeEnv(env);
+  currentEnv = env;
 
   console.log('the other apps');
   compose(['up', '-d', '--wait']);
@@ -388,6 +476,23 @@ async function up() {
   for (const app of Object.keys(APPS))
     console.log(`  ${app.padEnd(9)} ${env[`APP_URL_${app.toUpperCase()}`]}`);
   console.log(`  hub       ${env.APP_URL_HUB}`);
+  if (env.TUNAKO_PROXY === 'caddy') {
+    console.log(
+      `\nCaddy's root certificate, to install on every device that opens these addresses:\n  docker compose -p ${project} --env-file ${envFile} -f stack/compose.yaml cp caddy:/tunako-ca/root.crt ./tunako-root.crt`,
+    );
+  } else if (env.TUNAKO_URL_PATTERN.startsWith('https://')) {
+    console.log(
+      '\nForward each name to the address of its port (websockets on, no body limit, long timeouts):',
+    );
+    for (const [name, port] of Object.entries(PUBLIC))
+      console.log(
+        `  ${env[`APP_URL_${name.toUpperCase()}`].replace(/^ws/, 'http').padEnd(40)} -> ${env.TUNAKO_BIND}:${port}`,
+      );
+  }
+  if (!openServices) {
+    console.log('\nwhat is reachable from outside the Docker network:');
+    if (!(await check({ project, envFile, env }))) process.exitCode = 1;
+  }
   if (first) {
     const link = compose(['exec', '-T', 'id', 'node', 'dist/cli.js', 'enrol', env.ID_ADMIN_ID, 'invite'], {
       capture: true,
@@ -403,6 +508,7 @@ async function up() {
 
 function down(args) {
   if (!existsSync(envFile)) return console.log(`nothing to stop: ${envFile} does not exist`);
+  currentEnv = parseEnv(readFileSync(envFile, 'utf8'));
   // Containers go, data and secrets stay. `down --volumes` also deletes the data.
   compose(['down', ...args]);
 }

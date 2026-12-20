@@ -1,0 +1,28 @@
+# What `npm run suite:up` adds to compose.yaml for an installation (not for development, not for the end-to-end suite,
+# which sets TUNAKO_SUITE_OPEN_SERVICES=1 to leave this file out): nothing but the apps and their engines is reachable
+# from outside the Docker network, and PostgreSQL asks for a password.
+#
+# The shared services and the engines the apps reach on the stack network lose their published ports. `!reset` empties
+# the list the base file sets, so that a port added there later is not published by mistake: the apps' own ports (the
+# proxy forwards to them), LiveKit's and Collabora's stay, in compose.yaml, on TUNAKO_BIND.
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      # No `trust`: the image then asks scram-sha-256 of every connection that comes over the network (the Unix
+      # socket and the loopback inside the container stay trusted, as in any postgres container). The password is POSTGRES_PASSWORD
+      # of stack/suite.env. It is set when the data directory is made: an existing volume keeps its old rules.
+      POSTGRES_HOST_AUTH_METHOD: !reset null
+  nats:
+    ports: !reset []
+  openfga:
+    ports: !reset []
+  meilisearch:
+    ports: !reset []
+  seaweedfs:
+    ports: !reset []
+  stalwart:
+    # Mail reaches Stalwart's management API (8080) on the stack network, and so does `suite:up`, through
+    # `docker compose exec`. Port 25 (SMTP) is not published either: receiving mail from the Internet is a decision of
+    # its own (a public address, MX records, a reverse DNS), not something an installation does by default.
+    ports: !reset []
