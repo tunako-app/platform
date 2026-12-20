@@ -1,0 +1,9 @@
+# Development only (`npm run stack:up`): builds the hub from this checkout instead of pulling its image. The build
+# context is the repository root, the Dockerfile copies the workspace packages. The image gets its own name, so it
+# never shadows a published `ghcr.io/tunako-app/hub`.
+services:
+  hub:
+    image: tunako-platform-hub
+    build:
+      context: ..
+      dockerfile: services/hub/Dockerfile

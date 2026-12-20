@@ -10,6 +10,7 @@
       "!**/dist",
       "!**/generated",
       "!**/package-lock.json",
+      "!stack/suite.state.json",
       "!**/*.svg",
       "!**/*.md",
       "!packages/ui/src/tokens.css"
