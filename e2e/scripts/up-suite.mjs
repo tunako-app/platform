@@ -106,6 +106,8 @@ try {
       TUNAKO_SUITE_PROJECT: project,
       TUNAKO_SUITE_ENV_FILE: suiteEnvFile,
       TUNAKO_SUITE_COMPOSE_FILES: composeFile,
+      // The tests reach PostgreSQL, NATS and Stalwart on the loopback, as in development: no stack/compose.secure.yaml.
+      TUNAKO_SUITE_OPEN_SERVICES: '1',
       TUNAKO_ORG: org,
       ID_ORG_NAME: 'Acme E2E',
       ID_ADMIN_ID: state.admin.id,

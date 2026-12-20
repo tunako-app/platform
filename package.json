@@ -21,7 +21,8 @@
     "stack:up": "docker compose -f stack/compose.yaml -f stack/compose.build.yaml up -d --wait",
     "stack:down": "docker compose -f stack/compose.yaml -f stack/compose.build.yaml down",
     "suite:up": "node scripts/suite.mjs up",
-    "suite:down": "node scripts/suite.mjs down"
+    "suite:down": "node scripts/suite.mjs down",
+    "suite:check": "node scripts/suite-check.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

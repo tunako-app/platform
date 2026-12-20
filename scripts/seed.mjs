@@ -11,10 +11,16 @@ const MEILI = process.env.MEILI_URL ?? 'http://127.0.0.1:5177';
 const STORE_NAME = process.env.OPENFGA_STORE_NAME ?? 'tunako';
 const INDEX = process.env.MEILI_INDEX ?? 'objects';
 
+// Set by the suite once the shared services ask for keys (stack/compose.service-keys.yaml); empty in development.
+const key = (url) => (url.startsWith(FGA) ? process.env.OPENFGA_API_KEY : process.env.MEILI_MASTER_KEY);
+
 async function call(method, url, body, okStatuses = [200]) {
   const res = await fetch(url, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: {
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      ...(key(url) ? { authorization: `Bearer ${key(url)}` } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();

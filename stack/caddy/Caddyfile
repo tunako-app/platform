@@ -1,0 +1,62 @@
+# The built-in TLS proxy of `npm run suite:up` with TUNAKO_PROXY=caddy. One site per public name, every certificate
+# from Caddy's own authority (`tls internal`): the administrator installs its root certificate on each device
+# (README, "Deploy on a server"). No port in the address: the proxy listens on 443, the apps on their own ports on
+# the stack network. WebSocket upgrades (Notes collaboration, Chat, LiveKit signalling, Collabora) need nothing here:
+# `reverse_proxy` passes them, and sends no timeout of its own to a long request or a large upload.
+{
+	# Only the internal authority, never ACME: nothing here can be reached from the Internet to prove a name.
+	local_certs
+	# Caddy runs in a container: there is no trust store of the host to install its root into.
+	skip_install_trust
+}
+
+(app) {
+	tls internal
+	reverse_proxy {args[0]}
+}
+
+{$ID_HOST} {
+	import app id:5100
+}
+{$HOME_HOST} {
+	import app home:5111
+}
+{$PEOPLE_HOST} {
+	import app people:5113
+}
+{$DRIVE_HOST} {
+	import app drive:5103
+}
+{$CHAT_HOST} {
+	import app chat:5101
+}
+{$TASKS_HOST} {
+	import app tasks:5102
+}
+{$MAIL_HOST} {
+	import app mail:5105
+}
+{$NOTES_HOST} {
+	import app notes:5109
+}
+{$CRM_HOST} {
+	import app crm:5106
+}
+{$DOCS_HOST} {
+	import app docs:5108
+}
+{$SIGN_HOST} {
+	import app sign:5115
+}
+{$EXPENSES_HOST} {
+	import app expenses:5112
+}
+{$HUB_HOST} {
+	import app hub:5104
+}
+{$LIVEKIT_HOST} {
+	import app livekit:5134
+}
+{$COLLABORA_HOST} {
+	import app collabora:9980
+}

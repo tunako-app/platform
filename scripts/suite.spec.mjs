@@ -66,6 +66,59 @@ describe('suite.env', () => {
   });
 });
 
+describe('HTTPS and the shared services', () => {
+  const https = { TUNAKO_URL_PATTERN: 'https://<app>.example.com' };
+
+  it('behind HTTPS the apps keep only their service name, the public name leads to the proxy', () => {
+    const env = buildEnv({}, https);
+    expect(env.ID_ALIAS).toBe('id');
+    expect(env.COLLABORA_ALIAS).toBe('collabora');
+    expect(buildEnv({}).ID_ALIAS).toBeUndefined();
+  });
+
+  it('Caddy brings its own root: its profile, the volume it copies it to, the file Node and Collabora read', () => {
+    const env = buildEnv({}, { ...https, TUNAKO_PROXY: 'caddy' });
+    expect(env.COMPOSE_PROFILES.split(',')).toContain('caddy');
+    expect(env.TUNAKO_CA_DIR).toBe('tunako-ca');
+    expect(env.TUNAKO_NODE_CA).toBe('/tunako-ca/root.crt');
+    expect(env.COLLABORA_TERMINATION).toBe('true');
+    expect(env.COLLABORA_EXTRA).toContain('--o:server_name=collabora.example.com');
+    expect(env.COLLABORA_EXTRA).toContain('--o:ssl.ca_file_path=/tunako-ca/root.crt');
+  });
+
+  it("the administrator's own root is mounted from its directory", () => {
+    const env = buildEnv({}, { ...https, TUNAKO_CA_FILE: '/etc/tunako/ca/my-root.pem' });
+    expect(env.TUNAKO_CA_DIR).toBe('/etc/tunako/ca');
+    expect(env.TUNAKO_NODE_CA).toBe('/tunako-ca/my-root.pem');
+    expect(env.COMPOSE_PROFILES.split(',')).not.toContain('caddy');
+  });
+
+  it('a public certificate needs no root at all', () => {
+    const env = buildEnv({}, https);
+    expect(env.TUNAKO_NODE_CA).toBeUndefined();
+    expect(env.COLLABORA_EXTRA).not.toContain('ca_file_path');
+  });
+
+  it('refuses what cannot work', () => {
+    expect(() => buildEnv({}, { TUNAKO_PROXY: 'caddy' })).toThrow('https pattern');
+    expect(() =>
+      buildEnv({}, { TUNAKO_URL_PATTERN: 'https://<app>.example.com:<port>', TUNAKO_PROXY: 'caddy' }),
+    ).toThrow('no port');
+    expect(() => buildEnv({}, { ...https, TUNAKO_PROXY: 'caddy', TUNAKO_CA_FILE: '/x.pem' })).toThrow(
+      'own proxy',
+    );
+    expect(() => buildEnv({}, { TUNAKO_PROXY: 'nginx' })).toThrow('none or caddy');
+  });
+
+  it('every shared service has a generated secret, and OpenFGA reaches PostgreSQL with its password', () => {
+    const env = buildEnv({});
+    for (const key of ['POSTGRES_PASSWORD', 'NATS_TOKEN', 'OPENFGA_API_KEY', 'MEILI_MASTER_KEY'])
+      expect(env[key]).toMatch(/^[0-9a-f]{48}$/);
+    expect(env.OPENFGA_DATASTORE_URI).toContain(`postgres:${env.POSTGRES_PASSWORD}@postgres`);
+    expect(env.TUNAKO_BIND).toBe('127.0.0.1');
+  });
+});
+
 describe('expiry', () => {
   it('reads the exp of a token and is 0 for anything else', () => {
     expect(expiry(jwt({ exp: 1234 }))).toBe(1234);

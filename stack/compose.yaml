@@ -7,7 +7,9 @@
 #                        shared services (what the tests need, no image).
 # Images come from ghcr.io/tunako-app/<name>:${TUNAKO_VERSION}, never built here (stack/compose.build.yaml builds the
 # hub for development). Ports are 51xx so this stack and the proof of concept in poc/ (41xx) can run side by side,
-# all published on 127.0.0.1 only. The shared services have no password yet (a later ticket).
+# all published on 127.0.0.1 only (TUNAKO_BIND moves the apps' ports, see below). The development stack has no
+# password and no TLS; `npm run suite:up` adds both with stack/compose.secure.yaml, the secrets it generates and
+# the `caddy` profile (README, "Deploy on a server").
 name: tunako-platform
 
 # One address per app, used both by a browser on the host and by the other containers (the kit has one `APP_URL_<APP>`
@@ -15,6 +17,11 @@ name: tunako-platform
 # container carries the public host name as a network alias (`networks: aliases`): from another container the name
 # resolves to the container, from the host (a browser, curl) `<app>.tunako.localhost` resolves to the loopback and the
 # published port answers. scripts/suite.mjs writes these variables from one pattern; the defaults are the kit's own.
+# Behind HTTPS the address has no port (`https://<app>.<domain>`) and the apps lose that alias (`<APP>_ALIAS` is then
+# the service's own name): the name must lead to the TLS proxy, which is the `caddy` service here (it carries the
+# names as aliases) or the administrator's own proxy (the name resolves through DNS to it).
+# TUNAKO_BIND is the address the ports of the apps and the browser-facing engines are published on: 127.0.0.1 by
+# default, `0.0.0.0` or one LAN IP when a proxy on another machine forwards to them.
 x-app-env: &app-env
   HOST: 0.0.0.0
   NATS_URL: nats://nats:4222
@@ -22,6 +29,9 @@ x-app-env: &app-env
   MEILI_URL: http://meilisearch:7700
   OIDC_JWKS_URL: http://id:5100/jwks
   OIDC_ISSUER: ${APP_URL_ID:-http://localhost:5100}
+  # The root certificate that signed the apps' public addresses, when it is not a public one (Caddy's internal
+  # authority, or the administrator's own): a path under /tunako-ca, mounted below. Empty = Node's own list only.
+  NODE_EXTRA_CA_CERTS: ${TUNAKO_NODE_CA:-}
   # Default `id,home`: an empty list would make the hub list all 16 apps as enabled while none runs.
   TUNAKO_APPS: ${TUNAKO_APPS:-id,home}
   TUNAKO_ORG: ${TUNAKO_ORG:-acme}
@@ -40,7 +50,13 @@ x-app-env: &app-env
   APP_URL_PEOPLE: ${APP_URL_PEOPLE:-http://localhost:5113}
   APP_URL_SIGN: ${APP_URL_SIGN:-http://localhost:5115}
 
+# The CA volume every Node container mounts (see TUNAKO_NODE_CA above): `./ca` is an
+# empty directory unless the suite points TUNAKO_CA_DIR at Caddy's data volume or at the administrator's directory.
+x-ca-volume: &ca-volume "${TUNAKO_CA_DIR:-./ca}:/tunako-ca:ro"
+
+# `caddy` is in the profiles only when TUNAKO_PROXY=caddy: the apps then wait for its root certificate to exist.
 x-depends: &depends
+  caddy: { condition: service_healthy, required: false }
   postgres: { condition: service_healthy }
   nats: { condition: service_healthy }
   openfga: { condition: service_healthy }
@@ -69,6 +85,8 @@ services:
     image: postgres:17-alpine
     environment:
       POSTGRES_HOST_AUTH_METHOD: trust
+      # Development: trust, no password. compose.secure.yaml removes the line above and sets this one.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
       - postgres-data:/var/lib/postgresql/data
@@ -147,6 +165,8 @@ services:
     environment:
       OPENFGA_URL: http://openfga:8080
       MEILI_URL: http://meilisearch:7700
+      OPENFGA_API_KEY: ${OPENFGA_API_KEY:-}
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-}
     volumes:
       - ..:/platform:ro
     depends_on:
@@ -159,14 +179,16 @@ services:
     environment:
       <<: *app-env
       PORT: "5104"
-      DATABASE_URL: postgres://postgres@postgres:5432/hub
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/hub
+    volumes:
+      - *ca-volume
     depends_on: *depends
     healthcheck: *health
     networks:
       default:
-        aliases: ["${HUB_HOST:-hub.tunako.localhost}"]
+        aliases: ["${HUB_ALIAS:-${HUB_HOST:-hub.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5104:5104"
+      - "${TUNAKO_BIND:-127.0.0.1}:5104:5104"
 
   # One service and one profile per app; the engines an app needs carry the profile of that app, so enabling the app
   # starts them. The ports are the ones of DEFAULT_PORTS in packages/nest/src/config.ts.
@@ -177,7 +199,7 @@ services:
     environment:
       <<: *app-env
       PORT: "5100"
-      DATABASE_URL: postgres://postgres@postgres:5432/id
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/id
       # The first administrator, made at boot when there is none (the image's command runs `bootstrap-admin`).
       ID_ORG_NAME: ${ID_ORG_NAME:-Tunako}
       ID_ADMIN_ID: ${ID_ADMIN_ID:-admin}
@@ -189,13 +211,15 @@ services:
       # of the app, not on ID's. The relying party is the parent domain of the apps, the origins are the apps.
       WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-tunako.localhost}
       WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-http://localhost:5100}
+    volumes:
+      - *ca-volume
     depends_on: *depends
     healthcheck: *health
     networks:
       default:
-        aliases: ["${ID_HOST:-id.tunako.localhost}"]
+        aliases: ["${ID_ALIAS:-${ID_HOST:-id.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5100:5100"
+      - "${TUNAKO_BIND:-127.0.0.1}:5100:5100"
 
   chat:
     image: ghcr.io/tunako-app/chat:${TUNAKO_VERSION:-latest}
@@ -203,21 +227,23 @@ services:
     environment:
       <<: *app-env
       PORT: "5101"
-      DATABASE_URL: postgres://postgres@postgres:5432/chat
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/chat
       # The browser joins a call on LIVEKIT_URL; Chat itself signs tokens and calls the API on the stack network.
       LIVEKIT_URL: ${LIVEKIT_URL:-ws://localhost:5134}
       LIVEKIT_API_URL: http://livekit:5134
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+    volumes:
+      - *ca-volume
     depends_on:
       <<: *depends-app
       livekit: { condition: service_healthy }
     healthcheck: *health
     networks:
       default:
-        aliases: ["${CHAT_HOST:-chat.tunako.localhost}"]
+        aliases: ["${CHAT_ALIAS:-${CHAT_HOST:-chat.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5101:5101"
+      - "${TUNAKO_BIND:-127.0.0.1}:5101:5101"
 
   tasks:
     image: ghcr.io/tunako-app/tasks:${TUNAKO_VERSION:-latest}
@@ -225,14 +251,16 @@ services:
     environment:
       <<: *app-env
       PORT: "5102"
-      DATABASE_URL: postgres://postgres@postgres:5432/tasks
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/tasks
+    volumes:
+      - *ca-volume
     depends_on: *depends-app
     healthcheck: *health
     networks:
       default:
-        aliases: ["${TASKS_HOST:-tasks.tunako.localhost}"]
+        aliases: ["${TASKS_ALIAS:-${TASKS_HOST:-tasks.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5102:5102"
+      - "${TUNAKO_BIND:-127.0.0.1}:5102:5102"
 
   drive:
     image: ghcr.io/tunako-app/drive:${TUNAKO_VERSION:-latest}
@@ -240,20 +268,22 @@ services:
     environment:
       <<: *app-env
       PORT: "5103"
-      DATABASE_URL: postgres://postgres@postgres:5432/drive
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/drive
       # Drive makes its bucket (`tunako-drive`) at boot with these keys. Tesseract is in the image: no service.
       S3_ENDPOINT: http://seaweedfs:5133
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+    volumes:
+      - *ca-volume
     depends_on:
       <<: *depends-app
       seaweedfs: { condition: service_healthy }
     healthcheck: *health
     networks:
       default:
-        aliases: ["${DRIVE_HOST:-drive.tunako.localhost}"]
+        aliases: ["${DRIVE_ALIAS:-${DRIVE_HOST:-drive.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5103:5103"
+      - "${TUNAKO_BIND:-127.0.0.1}:5103:5103"
 
   mail:
     image: ghcr.io/tunako-app/mail:${TUNAKO_VERSION:-latest}
@@ -261,11 +291,13 @@ services:
     environment:
       <<: *app-env
       PORT: "5105"
-      DATABASE_URL: postgres://postgres@postgres:5432/mail
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/mail
       STALWART_URL: http://stalwart:8080
       STALWART_ADMIN_PASSWORD: ${STALWART_ADMIN_PASSWORD:-}
       MAIL_SERVER_HOST: ${MAIL_SERVER_HOST:-}
       MAIL_JOBS: "on"
+    volumes:
+      - *ca-volume
     depends_on:
       <<: *depends-app
       drive: { condition: service_healthy, required: false }
@@ -273,9 +305,9 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${MAIL_HOST:-mail.tunako.localhost}"]
+        aliases: ["${MAIL_ALIAS:-${MAIL_HOST:-mail.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5105:5105"
+      - "${TUNAKO_BIND:-127.0.0.1}:5105:5105"
 
   crm:
     image: ghcr.io/tunako-app/crm:${TUNAKO_VERSION:-latest}
@@ -283,18 +315,20 @@ services:
     environment:
       <<: *app-env
       PORT: "5106"
-      DATABASE_URL: postgres://postgres@postgres:5432/crm
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/crm
       CRM_SECRET_KEY: ${CRM_SECRET_KEY:-}
       CRM_SERVICE_TOKEN: ${CRM_SERVICE_TOKEN:-}
+    volumes:
+      - *ca-volume
     depends_on:
       <<: *depends-app
       drive: { condition: service_healthy, required: false }
     healthcheck: *health
     networks:
       default:
-        aliases: ["${CRM_HOST:-crm.tunako.localhost}"]
+        aliases: ["${CRM_ALIAS:-${CRM_HOST:-crm.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5106:5106"
+      - "${TUNAKO_BIND:-127.0.0.1}:5106:5106"
 
   docs:
     image: ghcr.io/tunako-app/docs:${TUNAKO_VERSION:-latest}
@@ -302,7 +336,7 @@ services:
     environment:
       <<: *app-env
       PORT: "5108"
-      DATABASE_URL: postgres://postgres@postgres:5432/docs
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/docs
       # The browser frames the engine on its public address; Docs reaches it on the stack network. The engine calls
       # Docs back (WOPI) on Docs' own public address, which is also a name in the engine's network.
       DOCS_ENGINE_PUBLIC_URL: ${APP_URL_COLLABORA:-http://localhost:5140}
@@ -311,6 +345,8 @@ services:
       DOCS_ENGINE_ADMIN_PASSWORD: ${COLLABORA_ADMIN_PASSWORD:-}
       DOCS_SECRET_KEY: ${DOCS_SECRET_KEY:-}
       DOCS_SERVICE_TOKEN: ${DOCS_SERVICE_TOKEN:-}
+    volumes:
+      - *ca-volume
     depends_on:
       <<: *depends-app
       drive: { condition: service_healthy, required: false }
@@ -318,9 +354,9 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${DOCS_HOST:-docs.tunako.localhost}"]
+        aliases: ["${DOCS_ALIAS:-${DOCS_HOST:-docs.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5108:5108"
+      - "${TUNAKO_BIND:-127.0.0.1}:5108:5108"
 
   notes:
     image: ghcr.io/tunako-app/notes:${TUNAKO_VERSION:-latest}
@@ -328,14 +364,16 @@ services:
     environment:
       <<: *app-env
       PORT: "5109"
-      DATABASE_URL: postgres://postgres@postgres:5432/notes
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/notes
+    volumes:
+      - *ca-volume
     depends_on: *depends-app
     healthcheck: *health
     networks:
       default:
-        aliases: ["${NOTES_HOST:-notes.tunako.localhost}"]
+        aliases: ["${NOTES_ALIAS:-${NOTES_HOST:-notes.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5109:5109"
+      - "${TUNAKO_BIND:-127.0.0.1}:5109:5109"
 
   home:
     image: ghcr.io/tunako-app/home:${TUNAKO_VERSION:-latest}
@@ -343,14 +381,16 @@ services:
     environment:
       <<: *app-env
       PORT: "5111"
-      DATABASE_URL: postgres://postgres@postgres:5432/home
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/home
+    volumes:
+      - *ca-volume
     depends_on: *depends-app
     healthcheck: *health
     networks:
       default:
-        aliases: ["${HOME_HOST:-home.tunako.localhost}"]
+        aliases: ["${HOME_ALIAS:-${HOME_HOST:-home.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5111:5111"
+      - "${TUNAKO_BIND:-127.0.0.1}:5111:5111"
 
   expenses:
     image: ghcr.io/tunako-app/expenses:${TUNAKO_VERSION:-latest}
@@ -358,20 +398,22 @@ services:
     environment:
       <<: *app-env
       PORT: "5112"
-      DATABASE_URL: postgres://postgres@postgres:5432/expenses
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/expenses
       EXPENSES_SECRET_KEY: ${EXPENSES_SECRET_KEY:-}
       EXPENSES_SERVICE_TOKEN: ${EXPENSES_SERVICE_TOKEN:-}
       # Its confirmations leave from a shared mailbox of the organisation: the administrator makes it in Mail.
       EXPENSES_MAIL_FROM: ${EXPENSES_MAIL_FROM:-}
+    volumes:
+      - *ca-volume
     depends_on:
       <<: *depends-app
       drive: { condition: service_healthy, required: false }
     healthcheck: *health
     networks:
       default:
-        aliases: ["${EXPENSES_HOST:-expenses.tunako.localhost}"]
+        aliases: ["${EXPENSES_ALIAS:-${EXPENSES_HOST:-expenses.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5112:5112"
+      - "${TUNAKO_BIND:-127.0.0.1}:5112:5112"
 
   people:
     image: ghcr.io/tunako-app/people:${TUNAKO_VERSION:-latest}
@@ -379,14 +421,16 @@ services:
     environment:
       <<: *app-env
       PORT: "5113"
-      DATABASE_URL: postgres://postgres@postgres:5432/people
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/people
+    volumes:
+      - *ca-volume
     depends_on: *depends-app
     healthcheck: *health
     networks:
       default:
-        aliases: ["${PEOPLE_HOST:-people.tunako.localhost}"]
+        aliases: ["${PEOPLE_ALIAS:-${PEOPLE_HOST:-people.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5113:5113"
+      - "${TUNAKO_BIND:-127.0.0.1}:5113:5113"
 
   sign:
     image: ghcr.io/tunako-app/sign:${TUNAKO_VERSION:-latest}
@@ -394,11 +438,13 @@ services:
     environment:
       <<: *app-env
       PORT: "5115"
-      DATABASE_URL: postgres://postgres@postgres:5432/sign
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/sign
       SIGN_SECRET_KEY: ${SIGN_SECRET_KEY:-}
       SIGN_SERVICE_TOKEN: ${SIGN_SERVICE_TOKEN:-}
       SEALER_URL: http://sealer:5150
       SEALER_TOKEN: ${SEALER_TOKEN:-}
+    volumes:
+      - *ca-volume
     depends_on:
       <<: *depends-app
       drive: { condition: service_healthy, required: false }
@@ -406,9 +452,9 @@ services:
     healthcheck: *health
     networks:
       default:
-        aliases: ["${SIGN_HOST:-sign.tunako.localhost}"]
+        aliases: ["${SIGN_ALIAS:-${SIGN_HOST:-sign.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5115:5115"
+      - "${TUNAKO_BIND:-127.0.0.1}:5115:5115"
 
   # The engines. Same images and settings as each app's own compose.dev.yaml (SeaweedFS, LiveKit, Stalwart,
   # Collabora), same host ports, but the keys come from the generated stack/suite.env: no file is written.
@@ -451,19 +497,24 @@ services:
           tcp_port: 5135
           udp_port: 5136
           use_external_ip: false
+          # The address a browser sends media to when the machine is behind NAT or a cloud address: the public IP
+          # (TUNAKO_PUBLIC_IP). Empty = what the container sees, which is right on a LAN and on the loopback.
+          node_ip: "${TUNAKO_PUBLIC_IP:-}"
         keys:
           ${LIVEKIT_API_KEY:-devkey}: ${LIVEKIT_API_SECRET:-secret}
         webhook:
           api_key: ${LIVEKIT_API_KEY:-devkey}
           urls:
-            - ${APP_URL_CHAT:-http://localhost:5101}/api/livekit/webhook
+            # Chat on the stack network, not its public address: the engine then needs no certificate store, and the
+            # webhook is signed with the API key anyway.
+            - http://chat:5101/api/livekit/webhook
     networks:
       default:
-        aliases: ["${LIVEKIT_HOST:-livekit.tunako.localhost}"]
+        aliases: ["${LIVEKIT_ALIAS:-${LIVEKIT_HOST:-livekit.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5134:5134"
-      - "127.0.0.1:5135:5135"
-      - "127.0.0.1:5136:5136/udp"
+      - "${TUNAKO_BIND:-127.0.0.1}:5134:5134"
+      - "${TUNAKO_BIND:-127.0.0.1}:5135:5135"
+      - "${TUNAKO_BIND:-127.0.0.1}:5136:5136/udp"
     healthcheck:
       <<: *engine-health
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5134/ || exit 1"]
@@ -488,33 +539,101 @@ services:
       test: ["CMD-SHELL", "curl -fs http://127.0.0.1:8080/healthz/live -o /dev/null || exit 1"]
 
   # Docs' editing engine: Collabora Online (CODE), pinned like Docs' own compose.dev.yaml. TLS off: the reverse proxy
-  # of a later ticket does it. Only Docs may be a WOPI host and only Docs may frame it. Macros off, always: "never run
-  # macros" is a product rule.
+  # does it (COLLABORA_EXTRA, written by scripts/suite.mjs for an https address, says so to the engine and gives it
+  # the root certificate to trust when it calls Docs back). Only Docs may be a WOPI host and only Docs may frame it.
+  # Macros off, always: "never run macros" is a product rule.
   collabora:
     image: collabora/code:25.04.7.1.1
     profiles: ["docs"]
     environment:
       extra_params: >-
-        --o:ssl.enable=false --o:ssl.termination=false --o:net.proto=IPv4
+        --o:ssl.enable=false --o:ssl.termination=${COLLABORA_TERMINATION:-false} --o:net.proto=IPv4
         --o:mount_jail_tree=false
         --o:storage.wopi.host[0]=${COLLABORA_WOPI_HOST:-http://localhost:5108}
         --o:storage.wopi.host[0][@allow]=true
         --o:net.frame_ancestors=${APP_URL_DOCS:-http://localhost:5108}
         --o:security.macro_security_level=3 --o:security.enable_macros_execution=false
-        --o:logging.level=warning --o:welcome.enable=false
+        --o:logging.level=warning --o:welcome.enable=false ${COLLABORA_EXTRA:-}
       username: admin
       password: ${COLLABORA_ADMIN_PASSWORD:-}
       dictionaries: en_US fr_FR
+    volumes:
+      - *ca-volume
+    # Behind Caddy it reads Caddy's root at start (a missing file makes it abort): wait for the copy.
+    depends_on:
+      caddy: { condition: service_healthy, required: false }
     cap_add:
       - MKNOD
     networks:
       default:
-        aliases: ["${COLLABORA_HOST:-collabora.tunako.localhost}"]
+        aliases: ["${COLLABORA_ALIAS:-${COLLABORA_HOST:-collabora.tunako.localhost}}"]
     ports:
-      - "127.0.0.1:5140:9980"
+      - "${TUNAKO_BIND:-127.0.0.1}:5140:9980"
     healthcheck:
       <<: *engine-health
       test: ["CMD-SHELL", "curl -fs http://127.0.0.1:9980/hosting/discovery -o /dev/null || exit 1"]
+
+  # The built-in TLS proxy (TUNAKO_PROXY=caddy, profile `caddy`): serves https://<app>.<domain> for the apps, the hub,
+  # LiveKit's signalling and Collabora with Caddy's own certificate authority (`tls internal`, stack/caddy/Caddyfile).
+  # It carries the public names as network aliases, so the apps reach each other on the same address a browser uses,
+  # and the Node containers trust it through a volume that holds its root CERTIFICATE only (`tunako-ca`): Caddy's own
+  # data directory also holds the root's private key and is mode 0700, so it is never mounted anywhere else. The
+  # root is made at first start; the command copies it where the apps read it, the healthcheck waits for the copy,
+  # and the apps wait for the healthcheck.
+  caddy:
+    image: caddy:2.10-alpine
+    profiles: ["caddy"]
+    command:
+      - sh
+      - -c
+      - >-
+        R=/data/caddy/pki/authorities/local/root.crt;
+        (until [ -f $$R ]; do sleep 1; done; cp $$R /tunako-ca/root.crt; chmod 644 /tunako-ca/root.crt) &
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    environment:
+      ID_HOST: ${ID_HOST:-id.tunako.localhost}
+      HOME_HOST: ${HOME_HOST:-home.tunako.localhost}
+      PEOPLE_HOST: ${PEOPLE_HOST:-people.tunako.localhost}
+      DRIVE_HOST: ${DRIVE_HOST:-drive.tunako.localhost}
+      CHAT_HOST: ${CHAT_HOST:-chat.tunako.localhost}
+      TASKS_HOST: ${TASKS_HOST:-tasks.tunako.localhost}
+      MAIL_HOST: ${MAIL_HOST:-mail.tunako.localhost}
+      NOTES_HOST: ${NOTES_HOST:-notes.tunako.localhost}
+      CRM_HOST: ${CRM_HOST:-crm.tunako.localhost}
+      DOCS_HOST: ${DOCS_HOST:-docs.tunako.localhost}
+      SIGN_HOST: ${SIGN_HOST:-sign.tunako.localhost}
+      EXPENSES_HOST: ${EXPENSES_HOST:-expenses.tunako.localhost}
+      HUB_HOST: ${HUB_HOST:-hub.tunako.localhost}
+      LIVEKIT_HOST: ${LIVEKIT_HOST:-livekit.tunako.localhost}
+      COLLABORA_HOST: ${COLLABORA_HOST:-collabora.tunako.localhost}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - tunako-ca:/tunako-ca
+    networks:
+      default:
+        aliases:
+          - ${ID_HOST:-id.tunako.localhost}
+          - ${HOME_HOST:-home.tunako.localhost}
+          - ${PEOPLE_HOST:-people.tunako.localhost}
+          - ${DRIVE_HOST:-drive.tunako.localhost}
+          - ${CHAT_HOST:-chat.tunako.localhost}
+          - ${TASKS_HOST:-tasks.tunako.localhost}
+          - ${MAIL_HOST:-mail.tunako.localhost}
+          - ${NOTES_HOST:-notes.tunako.localhost}
+          - ${CRM_HOST:-crm.tunako.localhost}
+          - ${DOCS_HOST:-docs.tunako.localhost}
+          - ${SIGN_HOST:-sign.tunako.localhost}
+          - ${EXPENSES_HOST:-expenses.tunako.localhost}
+          - ${HUB_HOST:-hub.tunako.localhost}
+          - ${LIVEKIT_HOST:-livekit.tunako.localhost}
+          - ${COLLABORA_HOST:-collabora.tunako.localhost}
+    ports:
+      - "${TUNAKO_BIND:-127.0.0.1}:80:80"
+      - "${TUNAKO_BIND:-127.0.0.1}:443:443"
+    healthcheck:
+      <<: *engine-health
+      test: ["CMD-SHELL", "test -f /tunako-ca/root.crt"]
 
   # Sign's sealer (pyHanko behind a small HTTP server). No published port: only Sign, on this network, reaches it,
   # and every call but /health must carry SEALER_TOKEN.
@@ -536,10 +655,12 @@ services:
     environment:
       <<: *app-env
       PORT: "5107"
-      DATABASE_URL: postgres://postgres@postgres:5432/ai
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/ai
+    volumes:
+      - *ca-volume
     depends_on: *depends
     ports:
-      - "127.0.0.1:5107:5107"
+      - "${TUNAKO_BIND:-127.0.0.1}:5107:5107"
 
   forms:
     image: ghcr.io/tunako-app/forms:latest
@@ -547,10 +668,12 @@ services:
     environment:
       <<: *app-env
       PORT: "5110"
-      DATABASE_URL: postgres://postgres@postgres:5432/forms
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/forms
+    volumes:
+      - *ca-volume
     depends_on: *depends
     ports:
-      - "127.0.0.1:5110:5110"
+      - "${TUNAKO_BIND:-127.0.0.1}:5110:5110"
 
   vault:
     image: ghcr.io/tunako-app/vault:latest
@@ -558,10 +681,12 @@ services:
     environment:
       <<: *app-env
       PORT: "5114"
-      DATABASE_URL: postgres://postgres@postgres:5432/vault
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/vault
+    volumes:
+      - *ca-volume
     depends_on: *depends
     ports:
-      - "127.0.0.1:5114:5114"
+      - "${TUNAKO_BIND:-127.0.0.1}:5114:5114"
 
   devices:
     image: ghcr.io/tunako-app/devices:latest
@@ -569,12 +694,16 @@ services:
     environment:
       <<: *app-env
       PORT: "5116"
-      DATABASE_URL: postgres://postgres@postgres:5432/devices
+      DATABASE_URL: postgres://postgres${POSTGRES_PASSWORD:+:${POSTGRES_PASSWORD}}@postgres:5432/devices
+    volumes:
+      - *ca-volume
     depends_on: *depends
     ports:
-      - "127.0.0.1:5116:5116"
+      - "${TUNAKO_BIND:-127.0.0.1}:5116:5116"
 
 volumes:
+  caddy-data:
+  tunako-ca:
   postgres-data:
   nats-data:
   meili-data:
