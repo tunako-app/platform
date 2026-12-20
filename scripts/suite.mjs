@@ -487,6 +487,9 @@ async function up() {
     throw new Error('docker compose is not available: install Docker with the compose plugin');
   }
   const first = !existsSync(envFile);
+  // Cloudflare mode refuses a missing TUNNEL_TOKEN after writing the env file, so the run that
+  // really starts the suite can be the second: the link follows the state file, not the env file.
+  const neverStarted = !existsSync(stateFile);
   const settings = [
     'TUNAKO_ORG',
     'TUNAKO_URL_PATTERN',
@@ -576,7 +579,7 @@ async function up() {
     console.log('\nwhat is reachable from outside the Docker network:');
     if (!(await check({ project, envFile, env }))) process.exitCode = 1;
   }
-  if (first) {
+  if (neverStarted) {
     const link = compose(['exec', '-T', 'id', 'node', 'dist/cli.js', 'enrol', env.ID_ADMIN_ID, 'invite'], {
       capture: true,
     });
