@@ -1,5 +1,6 @@
 // What up.mjs, down.mjs and the tests share: where things are, and the state file of the current run.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -75,4 +76,32 @@ export function readState() {
 export function writeState(state) {
   mkdirSync(runDir, { recursive: true });
   writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`);
+}
+
+/** The two fakes: plain Node servers, detached, pid kept in the state for `down`. `host` is where they listen. */
+export function startFakes(state, logDir, host = '127.0.0.1') {
+  for (const [name, f] of Object.entries(fakes)) {
+    const log = join(logDir, `fake-${name}.log`);
+    const fd = openSync(log, 'w');
+    const child = spawn(process.execPath, [join(runDir, '..', 'scripts', f.file)], {
+      env: { ...process.env, PORT: String(f.port), HOST: host },
+      detached: true,
+      stdio: ['ignore', fd, fd],
+    });
+    child.unref();
+    state.pids[`fake-${name}`] = child.pid;
+    state.logs[`fake-${name}`] = log;
+  }
+  writeState(state);
+}
+
+export async function waitFake(state, name) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    try {
+      if ((await fetch(`http://127.0.0.1:${fakes[name].port}/api/health`)).ok) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`the fake ${name} did not start, see ${state.logs[`fake-${name}`]}`);
 }

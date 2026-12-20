@@ -2,3 +2,5 @@ node_modules
 dist
 *.tsbuildinfo
 .env
+stack/suite.env
+stack/suite.state.json

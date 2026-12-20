@@ -1,4 +1,4 @@
--- One database per service: the hub and each of the sixteen apps. Run once by the postgres image on first start.
+-- One database per service: the hub and each of the sixteen apps, and OpenFGA's own (the suite uses it). Run once by the postgres image on first start.
 CREATE DATABASE hub;
 CREATE DATABASE chat;
 CREATE DATABASE mail;
@@ -16,3 +16,4 @@ CREATE DATABASE vault;
 CREATE DATABASE id;
 CREATE DATABASE sign;
 CREATE DATABASE devices;
+CREATE DATABASE openfga;

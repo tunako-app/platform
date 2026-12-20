@@ -34,6 +34,15 @@ export const run = JSON.parse(readFileSync(join(e2eDir, '.run', 'state.json'), '
   fakes: { invoicerr: string; register: string };
   admin: { id: string; name: string; enrolUrl: string };
   cli: { cwd: string; env: Record<string, string> };
+  /** Only in suite mode (`npm run up:suite`, the containers of the suite stack): see scripts/up-suite.mjs. */
+  mode?: 'suite';
+  /** The prefix of the apps' database names (`e2e_<run>_` from checkouts, none in the suite). */
+  dbPrefix?: string;
+  natsStream?: string;
+  natsPrefix?: string;
+  /** `docker compose ...` on the suite stack, to reach ID's CLI in its container. */
+  compose?: string[];
+  stalwart?: { url: string; envFile: string };
 };
 export const urls = run.urls;
 export type App = keyof typeof urls;
@@ -98,11 +107,17 @@ export async function openPerson(
 
 /** The one-hour link ID gives for an account: `node dist/cli.js enrol <user>`, as an administrator would. */
 export function enrolLink(userId: string): string {
-  const out = execFileSync(process.execPath, ['dist/cli.js', 'enrol', userId, 'invite'], {
-    cwd: run.cli.cwd,
-    env: { ...process.env, ...run.cli.env },
-    encoding: 'utf8',
-  });
+  const out = run.compose
+    ? execFileSync(
+        run.compose[0],
+        [...run.compose.slice(1), 'exec', '-T', 'id', 'node', 'dist/cli.js', 'enrol', userId, 'invite'],
+        { encoding: 'utf8' },
+      )
+    : execFileSync(process.execPath, ['dist/cli.js', 'enrol', userId, 'invite'], {
+        cwd: run.cli.cwd,
+        env: { ...process.env, ...run.cli.env },
+        encoding: 'utf8',
+      });
   const link = out.match(/https?:\/\/\S+/)?.[0];
   if (!link) throw new Error(`enrol printed no link: ${out}`);
   return link;
@@ -274,8 +289,8 @@ export interface BusEvent {
 export async function events(type: string): Promise<BusEvent[]> {
   const nc = await connect({ servers: process.env.NATS_URL ?? 'nats://127.0.0.1:5122' });
   try {
-    const consumer = await jetstream(nc).consumers.get(`E2E${run.run.toUpperCase()}`, {
-      filter_subjects: [`e2e${run.run}.${type}`],
+    const consumer = await jetstream(nc).consumers.get(run.natsStream ?? `E2E${run.run.toUpperCase()}`, {
+      filter_subjects: [`${run.natsPrefix ?? `e2e${run.run}`}.${type}`],
       deliver_policy: 'all',
     });
     const out: BusEvent[] = [];
@@ -297,7 +312,7 @@ export async function sql<T = Record<string, unknown>>(
     /\/[^/]*$/,
     '',
   );
-  const client = new pg.Client({ connectionString: `${base}/e2e_${run.run}_${app}` });
+  const client = new pg.Client({ connectionString: `${base}/${run.dbPrefix ?? `e2e_${run.run}_`}${app}` });
   await client.connect();
   try {
     return (await client.query(text, values)).rows as T[];
@@ -314,9 +329,9 @@ export async function sql<T = Record<string, unknown>>(
 export async function mailsOf(
   accountId: string,
 ): Promise<Array<{ subject: string; text: string; at: string }>> {
-  const stalwart = process.env.STALWART_URL ?? 'http://127.0.0.1:5190';
+  const stalwart = run.stalwart?.url ?? process.env.STALWART_URL ?? 'http://127.0.0.1:5190';
   const password = readFileSync(
-    join(process.env.MAIL_DIR ?? join(e2eDir, '..', '..', 'mail'), '.env.dev'),
+    run.stalwart?.envFile ?? join(process.env.MAIL_DIR ?? join(e2eDir, '..', '..', 'mail'), '.env.dev'),
     'utf8',
   ).match(/^STALWART_ADMIN_PASSWORD=(.*)$/m)?.[1];
   const res = await fetch(`${stalwart}/jmap/`, {

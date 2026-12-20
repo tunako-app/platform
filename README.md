@@ -11,13 +11,44 @@ What every Tunako app shares: the contracts between the apps, the `@tunako/*` pa
 | `packages/react` | `@tunako/react`: the Tunako bar, reference cards, links panel, live updates, comment threads |
 | `packages/ui` | `@tunako/ui`: the Récif design tokens, fonts and base CSS, built from [tunako-app/brand](https://github.com/tunako-app/brand) |
 | `services/hub` | the shared platform service: link graph, unified search, inbox, live events. Always on |
-| `stack/` | the Docker Compose stack: PostgreSQL, NATS, OpenFGA, Meilisearch, the hub, and one profile per app |
+| `stack/` | the Docker Compose stack: PostgreSQL, NATS, OpenFGA, Meilisearch, the hub, one profile per app and the engines they need |
 | `poc/` | the proof of concept the packages grew from, kept untouched as a reference |
-| `scripts/` | `apps.mjs` (choose the apps) and `readme-table.mjs` (the table below) |
+| `scripts/` | `suite.mjs` (install the suite), `apps.mjs` (choose the apps) and `readme-table.mjs` (the table below) |
 
 Other planned packages: `sdk` (typed clients), `crypto` (post-quantum primitives), `migrate` (Microsoft Graph client), `testing` (test doubles of the other apps).
 
-## Run the stack
+## Install the suite
+
+One machine with Docker (compose plugin) and Node 22 or later. From a checkout of this repository, no `npm ci` needed:
+
+```sh
+ID_ADMIN_EMAIL=you@example.org npm run suite:up    # 1 to 2 minutes the first time
+npm run suite:down                                    # stops the containers, keeps data and secrets
+```
+
+`suite:up` starts the twelve apps (`id`, `home`, `people`, `drive`, `chat`, `tasks`, `mail`, `notes`, `crm`, `docs`, `sign`, `expenses`), the hub, the shared services and the engines, from the images `ghcr.io/tunako-app/<name>:${TUNAKO_VERSION:-latest}`, and returns when every container is healthy. It prints the address of each app and, the first time, a one-hour link where the administrator creates their passkey. Running it again reuses the secrets and the data and changes nothing that works. It makes, in order: `stack/suite.env`, the shared services and engines, ID and the service accounts of CRM, Docs, Sign and Expenses, then the other apps. The compose project is `tunako-suite`, apart from the development stack.
+
+| Engine | Serves | Started with |
+| --- | --- | --- |
+| SeaweedFS (S3) | Drive's files (bucket `tunako-drive`, made by Drive) | `drive` |
+| LiveKit | Chat's calls | `chat` |
+| Stalwart | Mail's mailboxes, set up once for `TUNAKO_MAIL_DOMAIN` | `mail` |
+| Collabora (`collabora/code:25.04.7.1.1`) | Docs' editor, only Docs may be its WOPI host | `docs` |
+| pyHanko sealer | Sign's seals, no published port, every call needs its token | `sign` |
+
+Tesseract is inside the Drive image. The browser-facing engines are `livekit` and `collabora`; the others are reached only by their app.
+
+**Settings** (environment of the first run, then kept in `stack/suite.env`, which is git-ignored, mode 0600 and holds every generated secret: never commit or share it): `TUNAKO_ORG` (default `acme`), `TUNAKO_MAIL_DOMAIN` (default `<org>.test`), `ID_ADMIN_EMAIL`, `ID_ADMIN_NAME`, `ID_ORG_NAME`, `TUNAKO_URL_PATTERN`. Delete a secret line to have a new one made, but not one that already encrypted data (the `*_SECRET_KEY`, `WEED_S3_SSE_KEK`).
+
+**Addresses.** Every app has one address, used by a browser and by the other containers alike. `TUNAKO_URL_PATTERN` gives it: the default `http://<app>.tunako.localhost:<port>` needs no DNS and no hosts file, because browsers resolve `*.localhost` to the loopback and treat it as a secure context (passkeys work; the apps are not on plain `<app>.localhost` because Chrome refuses a passkey whose relying party would be `localhost`, a public suffix for it). Each container carries that name as a network alias and listens on the same port inside and outside. Chrome, Edge and Firefox resolve `*.localhost` themselves, and so does `curl`. Where a tool does not (Node's `dns.lookup`, some system resolvers, possibly Safari), add `127.0.0.1 id.tunako.localhost drive.tunako.localhost ...` to the hosts file, or use `127.0.0.1:<port>` for a call that is not a browser's. Behind a TLS reverse proxy the pattern is `https://<app>.example.com` (no `<port>`; the proxy must then answer those names on the stack network, which a later ticket does). After a run, `stack/suite.state.json` lists the addresses, the organisation, the administrator and the service accounts, without any secret, for the end-to-end suite.
+
+**Service accounts.** CRM, Docs, Sign and Expenses act for people with nobody signed in, each through an ID service account (`svc-<app>`, owned by the administrator, in a group giving it its app roles). ID has no way yet to issue a token to a service account other than its demo command (`token`, which needs `ID_SEED_DEMO=1`): `scripts/suite.mjs` runs that command inside the ID container, for that one command, and makes the token again 7 days before its 30-day end. This is a known gap, to close in ID.
+
+**Mail.** Stalwart answers for `TUNAKO_MAIL_DOMAIN`, but Mail only makes mailboxes on a domain the administrator added in ID and proved with its DNS record. Do that once, then turn mail on for it (`PUT /api/admin/domains/<domain>` in Mail) and make the shared mailbox Expenses sends from (`frais@<domain>`).
+
+To wipe everything: `node scripts/suite.mjs down --volumes`.
+
+## Run the development stack
 
 ```sh
 npm ci
@@ -28,7 +59,7 @@ npm run stack:up         # the whole stack: the four above, the seed job, the hu
 npm run stack:down
 ```
 
-`npm run seed` creates the OpenFGA store and model and the search index settings (the stack does it itself through its `seed` service; running it twice changes nothing). With no profile only the shared services, the seed job and the hub run, and only `id` and `home` are listed as enabled. The app images (`ghcr.io/tunako-app/<app>`) are placeholders until each app is published.
+`npm run seed` creates the OpenFGA store and model and the search index settings (the stack does it itself through its `seed` service; running it twice changes nothing). With no profile only the shared services, the seed job and the hub run, and only `id` and `home` are listed as enabled. The apps of `stack/.env` run from their published images (`ghcr.io/tunako-app/<app>:${TUNAKO_VERSION:-latest}`); forms, vault, devices and ai are placeholders until they are built. The development stack and the suite publish the same ports: stop one before starting the other.
 
 ## Choose the apps
 

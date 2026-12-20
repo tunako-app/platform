@@ -52,6 +52,27 @@ The browser is `PW_CHROMIUM_PATH` (default `/opt/pw-browsers/chromium`); `playwr
 `MAIL_DIR`, `NOTES_DIR`, `CRM_DIR`, `DOCS_DIR`, `SIGN_DIR`, `EXPENSES_DIR`, `HUB_DIR`. `E2E_PG_URL` and `NATS_URL` point
 at another PostgreSQL or NATS, `LIVEKIT_HEALTH_URL`, `STALWART_URL`, `COLLABORA_URL` and `SEALER_URL` at other engines.
 
+### Run it against the suite stack (the images)
+
+The same tests can run against the containers of the platform's suite (`npm run suite:up` in the platform repository),
+which proves the published images and the stack, not the checkouts. Needs Docker and the images (`TUNAKO_VERSION=<tag>`),
+and Node; no checkout of the apps is built or run (only `sign/sealer/validate.py` is read from `../sign` to check a
+signed PDF).
+
+| Command | What it does |
+| --- | --- |
+| `npm run test:suite [-- <playwright args>]` | `up:suite`, the whole Playwright suite, `down:suite` |
+| `npm run up:suite` | runs `scripts/suite.mjs up` on the compose project `tunako-e2e` with `compose.e2e.yaml`, then the test shortcuts |
+| `npm run down:suite` | stops the fakes and removes the containers **and volumes** of `tunako-e2e` |
+
+It has a project and a secrets file of its own (`.run/suite.env`), so an installation made by `suite:up` (project
+`tunako-suite`) is never touched, but both publish the same ports: stop it first (`npm run suite:down`). Every `up:suite`
+wipes the volumes of `tunako-e2e` (a new organisation needs new data). Every test shortcut is in this folder:
+`compose.e2e.yaml` (shorter timers, jobs off, the run's NATS stream, a relay that puts the fake Invoicerr on Expenses'
+own loopback, because Expenses sends its key only over https or to localhost), the verified mail domain row, the mailbox
+of Expenses and the outside signer's, the fakes (listening on every interface). Node does not resolve
+`<app>.tunako.localhost`, so the runner preloads `scripts/localhost-dns.cjs` for the tests' own `fetch`.
+
 ### What a run is
 
 Every `up` makes a **fresh organisation**: a new slug (`e2e<run>`), one new database per service, its own

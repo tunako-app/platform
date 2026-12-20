@@ -1,0 +1,54 @@
+# Test-only settings of the suite mode (`npm run up:suite`), added to stack/compose.yaml by TUNAKO_SUITE_COMPOSE_FILES.
+# Everything here is a shortcut for tests, which an installation must never have: it is the part of `envFor` in
+# scripts/up.mjs that the default stack does not already set.
+x-e2e-bus: &bus # The run's own JetStream stream and subject prefix: the tests read the events of this run from them (`events`).
+  NATS_STREAM: ${E2E_NATS_STREAM}
+  NATS_SUBJECT_PREFIX: ${E2E_NATS_PREFIX}
+
+services:
+  hub: { environment: *bus }
+  id:
+    environment:
+      <<: *bus
+      # ID checks what an invited person did every 5 s instead of every 30 s.
+      ID_TICK_MS: "5000"
+  chat: { environment: *bus }
+  tasks: { environment: *bus }
+  drive: { environment: *bus }
+  mail: { environment: *bus }
+  home: { environment: *bus }
+  sign: { environment: *bus }
+  people:
+    environment:
+      <<: *bus
+      PEOPLE_JOBS: "off"
+  notes:
+    environment:
+      <<: *bus
+      # A page is written back 0.3 s after the last keystroke (2 s by default) and tells the search every 2 s (a minute).
+      COLLAB_DEBOUNCE_MS: "300"
+      PAGE_EVENT_SECONDS: "2"
+  crm:
+    environment:
+      <<: *bus
+      CRM_JOBS: "off"
+  docs: { environment: *bus }
+  expenses:
+    environment: *bus
+
+  # Expenses sends its Invoicerr key only over https, or over http to localhost (connector.ts). The fake Invoicerr runs
+  # on the host, so this relay (in Expenses' own network namespace) makes it answer on the container's 127.0.0.1:5160:
+  # the address the test types in the settings is then the same for the browser's host and for the container.
+  invoicerr-relay:
+    image: node:24-alpine
+    network_mode: service:expenses
+    depends_on:
+      expenses: { condition: service_healthy }
+    command:
+      - sh
+      - -c
+      - >-
+        exec node -e 'const net = require("net");
+        net.createServer((c) => { const s = net.connect(5160, process.argv[1]); c.pipe(s); s.pipe(c);
+        s.on("error", () => c.destroy()); c.on("error", () => s.destroy()); }).listen(5160, "127.0.0.1")'
+        $$(ip route | awk '/^default/ {print $$3}')
